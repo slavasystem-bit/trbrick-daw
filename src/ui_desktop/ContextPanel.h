@@ -53,7 +53,8 @@ private:
     // ---- chord / preset UI state ----
     char presetName_[48] = "";
     int chordTab_ = 0;         // 0 = CHORDS, 1 = SOUND
-    int drumTab_ = 0;          // DRUM / sampler tabs: 0 = VOICE, 1 = CHANNEL, 2 = AUTO
+    int drumTab_ = 0;          // DRUM tabs: 0 = VOICE, 1 = CHANNEL, 2 = AUTO
+    int samplerTab_ = 0;       // SAMPLER tabs: 0 = VOICE, 1 = FILTER, 2 = ENV + LFO, 3 = CHANNEL, 4 = AUTO (the same order as a synth)
     int eqDrag_ = -1;          // EQ curve node being dragged (0 HPF, 1 low, 2 mid, 3 high), -1 = none
     int synthTab_ = 0;         // SOUND tabs: 0 = OSC, 1 = FILTER, 2 = ENV + LFO, 3 = CHANNEL, 4 = AUTO
     int autoParam_ = 0;        // v44.39: the knob the AUTO tab draws (an AutoParam)
@@ -79,8 +80,10 @@ private:
     std::string DrumVariantLabel(AppState& app, int ti, int v, int nVar);   // C4b: kick.wav, kick_2.wav ... of the edited scene's kit
     void HearDrum(AppState& app, const Track& t, const std::shared_ptr<const SampleBuffer>& buf);
     std::vector<SamplePtr> hearKeep_;   // C4b: the last few HEAR samples stay alive here (the audio thread may hold the one that plays)
-    void DrawSampler(AppState& app, int ti);        // v44.50: the 11th instrument -- SAMPLE block + OUTPUT | VOICE / EQ / FX / AUTO
+    void DrawSampler(AppState& app, int ti);        // v44.50: the 11th instrument -- SAMPLE block + OUTPUT | VOICE / FILTER / ENV + LFO / CHANNEL / AUTO
     void DrawSamplerVoice(AppState& app, int ti);
+    void DrawSamplerFilter(AppState& app, int ti);  // the sampler's FILTER tab (format 15), the same cells as a synth's FILTER
+    void DrawSamplerEnvLfo(AppState& app, int ti);  // the sampler's ENV + LFO tab (format 17)
     void DrawSampleBlock(AppState& app, int ti, float width);
     // v44.52: ONE editor for the sample of a drum track and of the sampler -- the same card, the same knobs, the same words.
     // `ed` is the track's SampleEdit (the sampler's patch is copied in and out by the caller through onChange).
