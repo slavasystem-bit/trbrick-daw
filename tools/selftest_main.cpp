@@ -7340,6 +7340,19 @@ int main(int argc, char** argv) {
         check(a.SceneGroupOf(0) == 0 && a.SceneGroupOf(1) == 0, "link: a group of one is not a group");
         a.LinkScenes(5, 4); a.LinkScenes(9, 4);
         { Project p2; a.project.name = "linktest"; check(SaveProject(a.project, "selftest_link.t8proj") && LoadProject(p2, "selftest_link.t8proj") && p2.sceneLink == a.project.sceneLink && p2.sceneLink[4] != 0 && p2.sceneLink[4] == p2.sceneLink[9], "link: the groups are saved with the project"); std::filesystem::remove("selftest_link.t8proj"); }
+        {   // the performer's own LIVE mute buttons are saved with the project; a free slot writes nothing; names with commas survive
+            Project lp; lp.name = "livegroups";
+            lp.liveGroups[0] = {static_cast<uint16_t>((1u << 0) | (1u << 6)), ""};
+            lp.liveGroups[2] = {static_cast<uint16_t>(0x0300), "PADS, LEAD"};
+            Project l2;
+            check(SaveProject(lp, "selftest_lg.t8proj") && LoadProject(l2, "selftest_lg.t8proj") && l2.liveGroups == lp.liveGroups, "live groups: own mute buttons round-trip through save / load");
+            check(ProjectToString(Project{}).find("liveGroup") == std::string::npos, "live groups: a project without own buttons writes no liveGroup key");
+            std::filesystem::remove("selftest_lg.t8proj");
+            a.SetLiveGroup(1, 0xFFFF, "ABCDEFGHIJKLMNOP");
+            check(a.project.liveGroups[1].bits == kMuteAllTracks && a.project.liveGroups[1].name.size() == static_cast<size_t>(Project::kLiveGroupNameMax), "live groups: SetLiveGroup keeps real instruments and a short name");
+            a.SetLiveGroup(1, 0, "X");
+            check(a.project.liveGroups[1].bits == 0 && a.project.liveGroups[1].name.empty(), "live groups: bits 0 frees the slot");
+        }
         a.UnlinkScene(5); a.UnlinkScene(9);
         // --- EDIT: open a scene without launching it
         a.sequencer.Stop(); a.sequencer.SetLaunchQuantize(2); a.project.currentPattern = 0; a.sequencer.Play();
