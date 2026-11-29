@@ -658,61 +658,140 @@ void BottomPanel::DrawLive(AppState& app) {
         if (ImGui::IsItemHovered()) Hint("Stutter density: length of the looped slice in steps\n(fractions of a step = glitchy, 2 / 4 / 6 / 8 = beat repeat)");
     }
 
-    // row 2: FILL picker + trigger
+    // rows 2 + 3: FILL and RISER. Built for playing: < > step to the next / previous sound in one click, the name opens the list (where
+    // your own samples are added before the show). FILL: BEAT = a generated one-bar drum break, SMPL = one of your own fill samples for
+    // the length beside it (drums silent meanwhile). Smaller type so both rows fit next to the mute buttons at 1440 points.
     const auto& breaks = AllDrumBreaks();
+    ImGui::PushFont(nullptr, 11.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 4.0f));
+    constexpr float kArrowW = 14.0f, kNameW = 72.0f, kLenW = 46.0f, kGoW = 46.0f, kGap = 2.0f;
+    const ImVec2 kArrow(kArrowW, btnH - 2), kGo(kGoW, btnH - 2);
     {
-        ImGui::SetNextItemWidth(92);
-        std::string cur = app.rndBreakIndex <= 0 ? "RANDOM" : breaks[std::min<int>(app.rndBreakIndex - 1, breaks.size() - 1)].name;
-        if (ChoiceBegin("##fill", cur.c_str())) {
-            if (ImGui::Selectable("RANDOM", app.rndBreakIndex <= 0)) app.rndBreakIndex = 0;
-            for (int i = 0; i < kNumDrumBreaks; ++i) {
-                if (ImGui::Selectable(breaks[i].name, app.rndBreakIndex == i + 1)) app.rndBreakIndex = i + 1;
+        if (ToggleButton(app.liveFillSampleMode ? "SMPL##fillMode" : "BEAT##fillMode", app.liveFillSampleMode, ImVec2(34, btnH - 2), ToggleTab()))
+            app.liveFillSampleMode = !app.liveFillSampleMode;
+        if (ImGui::IsItemHovered()) Hint("What FILL plays: BEAT = a generated one-bar drum break, SMPL = one of your own samples. Click to switch.");
+        ImGui::SameLine(0, kGap);
+        const auto& mine = app.project.liveFillSamples;
+        const int nMine = static_cast<int>(mine.size());
+        auto step = [&](int dir) {
+            if (app.liveFillSampleMode) { if (nMine > 0) app.liveFillPick = ((std::clamp(app.liveFillPick, 0, nMine - 1) + dir) % nMine + nMine) % nMine; }
+            else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = ((std::clamp(app.rndBreakIndex, 0, n - 1) + dir) % n + n) % n; }   // 0 = RANDOM
+        };
+        if (ImGui::Button("<##fillPrev", kArrow)) step(-1);
+        if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The previous of your fill samples" : "The previous drum break (RANDOM comes before the first)");
+        ImGui::SameLine(0, kGap);
+        ImGui::SetNextItemWidth(kNameW);
+        if (app.liveFillSampleMode) {
+            const std::string cur = nMine ? app.LiveFillPicked() : std::string("CHOOSE...");
+            if (ChoiceBegin("##fillSmp", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
+                ImGui::TextDisabled("MY FILLS (THIS PROJECT)");
+                int removeAt = -1;
+                for (int i = 0; i < nMine; ++i) {
+                    ImGui::PushID(i);
+                    const bool missing = app.SampleMissing(mine[static_cast<size_t>(i)]);
+                    if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.35f, 0.3f, 1.0f));
+                    if (ImGui::Selectable(mine[static_cast<size_t>(i)].c_str(), i == app.liveFillPick)) app.liveFillPick = i;
+                    if (missing) ImGui::PopStyleColor();
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) removeAt = i;
+                    if (ImGui::IsItemHovered()) Hint(missing ? "This file is not in the project's samples/ folder any more. Right-click = take it out of the list." : "Click = play this one on FILL.  Right-click = take it out of the list (the file stays).");
+                    ImGui::PopID();
+                }
+                if (nMine == 0) ImGui::TextDisabled("  none yet");
+                ImGui::Separator();
+                if (ImGui::Selectable("+ ADD A SAMPLE...")) app.OpenLibrary(AppState::LibTarget::LiveFill);
+                if (ImGui::IsItemHovered()) Hint("Choose from this project's samples, MY LIBRARY or Finder (a file from outside is copied into the project).");
+                ChoiceEnd();
+                if (removeAt >= 0) app.RemoveLiveFillSample(removeAt);
             }
+            if (ImGui::IsItemHovered()) Hint("%s", nMine ? (cur + ": your fill sample. Click for the list (add / take out).").c_str() : "No fill samples yet: click to add one.");
+        } else {
+            const std::string cur = app.rndBreakIndex <= 0 ? "RANDOM" : breaks[std::min<int>(app.rndBreakIndex - 1, breaks.size() - 1)].name;
+            if (ChoiceBegin("##fill", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
+                if (ImGui::Selectable("RANDOM", app.rndBreakIndex <= 0)) app.rndBreakIndex = 0;
+                for (int i = 0; i < kNumDrumBreaks; ++i) {
+                    if (ImGui::Selectable(breaks[i].name, app.rndBreakIndex == i + 1)) app.rndBreakIndex = i + 1;
+                }
+                ChoiceEnd();
+            }
+            if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the drum break FILL plays. Click for the list.").c_str());
+        }
+        ImGui::SameLine(0, kGap);
+        if (ImGui::Button(">##fillNext", kArrow)) step(1);
+        if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The next of your fill samples" : "The next drum break");
+        ImGui::SameLine(0, kGap);
+        ImGui::BeginDisabled(!app.liveFillSampleMode);   // a drum break is always one bar
+        ImGui::SetNextItemWidth(kLenW);
+        const int li = app.liveFillSampleMode ? std::clamp(app.liveFillLenIdx, 0, Sequencer::kNumLiveFillLens - 1) : 3;
+        static const char* const kLenShort[Sequencer::kNumLiveFillLens] = {"1/2 B", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS"};
+        if (ChoiceBegin("##fillLen", kLenShort[li], ImGuiComboFlags_NoArrowButton)) {
+            for (int i = 0; i < Sequencer::kNumLiveFillLens; ++i) if (ImGui::Selectable(AppState::kLiveFillLenLabel[i], i == li)) app.liveFillLenIdx = i;
             ChoiceEnd();
         }
-        ImGui::SameLine(0, 4);
-        bool pending = app.sequencer.IsLiveBreakPending();
-        bool active = app.sequencer.IsLiveBreakActive();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(app.liveFillSampleMode ? "How long the fill sample plays (at its own speed; cut there with a short fade). The drums are silent for this time."
+                                                                                                  : "A drum break is always one bar. SMPL fills can be 1/2 beat to 2 bars.");
+        ImGui::SameLine(0, kGap);
+        const bool pending = app.LiveFillPending();
+        const bool active = app.LiveFillActive();
         const char* lbl = pending ? "QUEUED" : active ? "PLAYING" : "FILL";
-        if (ToggleButton(lbl, pending || active, ImVec2(62, btnH - 2), ToggleTeal())) {
-            if (pending) app.DeactivateLiveBreak(); else app.ArmLiveBreak();
+        if (ToggleButton(lbl, pending || active, kGo, ToggleTeal())) {
+            if (pending) app.CancelLiveFill(); else app.ArmLiveFill();
         }
         if (ImGui::IsItemHovered()) Hint(pending ? "Queued for the next bar - click to cancel"
-                                                              : "Queue the selected one-bar drum break at the next bar");
+                                                 : app.liveFillSampleMode ? "Play the chosen fill sample from the next bar" : "Queue the selected one-bar drum break at the next bar");
     }
-    // row 3: RISER picker + trigger
+    // row 3: RISER  < name > | drop bar | trigger
     {
-        int n = app.engine.Risers().Count();
-        ImGui::SetNextItemWidth(92);
-        if (app.rndRiserIndex > n) app.rndRiserIndex = n;
-        std::string cur = app.rndRiserIndex <= 0 ? "RANDOM" : app.engine.Risers().NameAt(app.rndRiserIndex - 1);
-        if (ChoiceBegin("##riser", cur.c_str())) {
+        if (ImGui::Button("<##riserPrev", kArrow)) app.StepLiveRiser(-1);
+        if (ImGui::IsItemHovered()) Hint("The previous riser (RANDOM comes before the first)");
+        ImGui::SameLine(0, kGap);
+        const int ri = app.rndRiserIndex - 1;
+        const bool valid = ri >= 0 && ri < RiserPlayer::kMaxSounds && !app.engine.Risers().NameAt(ri).empty();
+        const std::string cur = app.rndRiserIndex <= 0 ? "RANDOM" : valid ? app.engine.Risers().NameAt(ri) : "(NOT LOADED)";
+        ImGui::SetNextItemWidth(kNameW);
+        if (ChoiceBegin("##riser", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
             if (ImGui::Selectable("RANDOM", app.rndRiserIndex <= 0)) app.rndRiserIndex = 0;
-            for (int i = 0; i < n; ++i) {
-                if (ImGui::Selectable(app.engine.Risers().NameAt(i).c_str(), app.rndRiserIndex == i + 1)) app.rndRiserIndex = i + 1;
+            const std::vector<int> list = app.LiveRiserList();
+            bool mineHdr = false;
+            ImGui::TextDisabled("READY-MADE");
+            for (int idx : list) {
+                if (idx >= RiserPlayer::kFirstUser && !mineHdr) { mineHdr = true; ImGui::TextDisabled("MINE (THIS PROJECT)"); }
+                ImGui::PushID(idx);
+                if (ImGui::Selectable(app.engine.Risers().NameAt(idx).c_str(), app.rndRiserIndex == idx + 1)) app.rndRiserIndex = idx + 1;
+                ImGui::PopID();
             }
+            if (!mineHdr) { ImGui::TextDisabled("MINE (THIS PROJECT)"); ImGui::TextDisabled("  none yet"); }
+            ImGui::Separator();
+            if (ImGui::Selectable("+ ADD A SAMPLE...##riserAdd")) app.OpenLibrary(AppState::LibTarget::LiveRiser);
+            if (ImGui::IsItemHovered()) Hint("Choose from MY LIBRARY or Finder: the file is copied into the project's transitions and its peak lands on the DROP bar.");
             ChoiceEnd();
         }
-        ImGui::SameLine(0, 4);
+        if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the riser. Click for the list (built-in, MINE, + ADD A SAMPLE...).").c_str());
+        ImGui::SameLine(0, kGap);
+        if (ImGui::Button(">##riserNext", kArrow)) app.StepLiveRiser(1);
+        if (ImGui::IsItemHovered()) Hint("The next riser");
+        ImGui::SameLine(0, kGap);
         {
             static const char* const kDropLbl[4] = {"1 BAR", "2 BARS", "4 BARS", "8 BARS"};   // v44.48: the word DROP is in the hint
-            ImGui::SetNextItemWidth(66);
-            if (ChoiceBegin("##riserdrop", kDropLbl[std::clamp(app.riserDropIdx, 0, 3)])) {
+            ImGui::SetNextItemWidth(kLenW);
+            if (ChoiceBegin("##riserdrop", kDropLbl[std::clamp(app.riserDropIdx, 0, 3)], ImGuiComboFlags_NoArrowButton)) {
                 for (int i = 0; i < 4; ++i) if (ImGui::Selectable(kDropLbl[i], i == app.riserDropIdx)) app.riserDropIdx = i;
                 ChoiceEnd();
             }
             if (ImGui::IsItemHovered()) Hint("DROP: the riser's peak lands exactly on this bar line.\n1 BAR = the next bar line (at least half a second away).");
         }
-        ImGui::SameLine(0, 4);
+        ImGui::SameLine(0, kGap);
         bool pending = app.sequencer.IsRiserPending();
         bool active = app.engine.Risers().AnyActive();
         const char* lbl = pending ? "QUEUED" : active ? "PLAYING" : "RISER";
-        if (ToggleButton(lbl, pending || active, ImVec2(62, btnH - 2), ToggleTeal())) {
+        if (ToggleButton(lbl, pending || active, kGo, ToggleTeal())) {
             if (pending) app.CancelPendingRiser(); else app.TriggerRiser();
         }
         if (ImGui::IsItemHovered()) Hint(pending ? "Waiting for its start - click to cancel"
                                                               : "Build to the drop: the riser starts so that its peak lands on the chosen bar line");
     }
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
     ImGui::EndGroup();
     ImGui::EndGroup();
 }

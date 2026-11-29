@@ -3369,6 +3369,7 @@ struct AppState {
         for (int i = 0; i < kNumPatterns; ++i) if (SlotInUse(i)) add(project.patterns[static_cast<size_t>(i)].fill);
         const int n = std::clamp(project.songChainLength, 0, kMaxChainSteps);
         for (int i = 0; i < n; ++i) { const ChainStep& cs = project.songChain[static_cast<size_t>(i)]; if (cs.fillMode == FillMode::Own) add(cs.fill); }
+        for (const std::string& f : project.liveFillSamples) if (!f.empty()) v.push_back(f);   // the LIVE panel's own fill samples
         std::sort(v.begin(), v.end());
         v.erase(std::unique(v.begin(), v.end()), v.end());
         if (v.size() > static_cast<size_t>(Sequencer::kMaxFillSamples) + 1) v.resize(static_cast<size_t>(Sequencer::kMaxFillSamples) + 1);   // one more = "too many"
@@ -3395,6 +3396,7 @@ struct AppState {
         auto chain = [&](const std::array<ChainStep, kMaxChainSteps>& ch) { for (const ChainStep& cs : ch) if (cs.fill.sample[0]) out.insert(cs.fill.Sample()); };
         for (const Pattern& pt : project.patterns) pattern(pt);
         chain(project.songChain);
+        for (const std::string& f : project.liveFillSamples) if (!f.empty()) out.insert(f);   // the LIVE panel's own fill samples
         for (const SynthPatch& sp : project.baseSynthPatches) patch(sp);   // the sound a loaded file started with
         patch(project.baseChordPatch);
         pattern(patternClipboard);   // a copied scene can be pasted back
@@ -3753,7 +3755,7 @@ struct AppState {
     // ---- SAMPLE LIBRARY (v44.51) -----------------------------------------------------------------------------------------------
     // The user's own folder of samples (see core/SampleLibrary.h). Only listed and auditioned here; a chosen file is COPIED into the
     // project (the sampler's samples/, or the kit of the drum scene) by the same code that handles a dropped WAV.
-    enum class LibTarget { None, Drum, Sampler, Transition, Fill };   // Fill (C4b): libraryBrowserBrick = the brick, or -1 - scene for a scene's fill
+    enum class LibTarget { None, Drum, Sampler, Transition, Fill, LiveFill, LiveRiser };   // LiveFill / LiveRiser: the LIVE panel's FILL (SAMPLE) and RISER lists   // Fill (C4b): libraryBrowserBrick = the brick, or -1 - scene for a scene's fill
     LibTarget libraryBrowserRequest = LibTarget::None;   // set by a button, taken by BottomPanel::DrawBrowsers
     int libraryBrowserBrick = -1;                        // Transition: the brick whose transition is chosen
     std::vector<LibSample> libSamples_;
@@ -4880,6 +4882,86 @@ struct AppState {
         SetStatus(std::string("LIVE BREAK QUEUED: ") + all[idx].name);
     }
 
+    // ---- LIVE FILL in SAMPLE mode --------------------------------------------------------------------------------------------
+    // FILL plays either a generated drum break (BEAT, above) or one of the performer's own samples (SAMPLE): Project::liveFillSamples,
+    // stepped with < >, played from the next bar line for kLiveFillLenLabel[liveFillLenIdx] at its own speed, drums silent meanwhile
+    // (Sequencer::SetLiveSampleFill). The mode, the pick and the length are session-only like rndBreakIndex; the list is saved.
+    bool liveFillSampleMode = false;
+    int liveFillPick = 0;      // index into project.liveFillSamples
+    int liveFillLenIdx = 3;    // 1 BAR
+    static constexpr const char* kLiveFillLenLabel[Sequencer::kNumLiveFillLens] = {"1/2 BEAT", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS"};
+    std::string LiveFillPicked() const {
+        const auto& v = project.liveFillSamples;
+        return v.empty() ? std::string() : v[static_cast<size_t>(std::clamp(liveFillPick, 0, static_cast<int>(v.size()) - 1))];
+    }
+    // A file already in samples/ joins the list (or is picked when it is there already); SAMPLE mode comes on.
+    bool AddLiveFillSample(const std::string& file) {
+        if (file.empty() || file.size() >= static_cast<size_t>(FillRule::kSampleMax) || file.find('/') != std::string::npos) { SetStatus("THAT SAMPLE CANNOT BE USED FOR A FILL"); return false; }
+        {
+            SceneLock lock(sequencer.PatternMutex(), "AddLiveFillSample");
+            auto& v = project.liveFillSamples;
+            auto it = std::find(v.begin(), v.end(), file);
+            if (it == v.end()) {
+                if (v.size() >= static_cast<size_t>(Project::kMaxLiveFills)) { SetStatus("THE FILL LIST IS FULL (" + std::to_string(Project::kMaxLiveFills) + "): RIGHT-CLICK ONE IN THE LIST TO TAKE IT OUT"); statusMessageTimer = 6.0f; return false; }
+                v.push_back(file);
+                it = v.end() - 1;
+            }
+            liveFillPick = static_cast<int>(it - v.begin());
+        }
+        liveFillSampleMode = true;
+        SyncSceneSamples(true);
+        SetStatus("LIVE FILL: " + file);
+        return true;
+    }
+    void RemoveLiveFillSample(int i) {
+        std::string gone;
+        {
+            SceneLock lock(sequencer.PatternMutex(), "RemoveLiveFillSample");
+            auto& v = project.liveFillSamples;
+            if (i < 0 || i >= static_cast<int>(v.size())) return;
+            gone = v[static_cast<size_t>(i)];
+            v.erase(v.begin() + i);
+            if (liveFillPick > i || liveFillPick >= static_cast<int>(v.size())) liveFillPick = std::max(0, liveFillPick - 1);
+        }
+        SyncSceneSamples(true);
+        SetStatus("TAKEN OUT OF THE FILL LIST: " + gone + " (THE FILE STAYS IN samples/)");
+    }
+    // A library / Finder file is copied into samples/ on the loader thread first, then added -- only if the same project is still open
+    // and no newer choice was made meanwhile (as AssignSampleToFill).
+    bool AssignSampleToLiveFill(const std::string& wavPath) {
+        auto res = std::make_shared<SamplerCopy>();
+        const std::string dir = SamplesDir(), key = "livefill";
+        const int rate = engine.SampleRate();
+        const unsigned gen = docGen_, tok = BumpRequest(key);
+        loader.Post([res, wavPath, dir, rate] { *res = CopySamplerFile(wavPath, dir, rate); }, [this, res, dir, gen, key, tok] {
+            if (!res->ok) { SetStatus(res->error); statusMessageTimer = 6.0f; return; }
+            if (gen != docGen_ || dir != SamplesDir()) { SetStatus("FILL NOT ADDED: ANOTHER PROJECT IS OPEN NOW"); return; }
+            {
+                SceneLock lock(sequencer.PatternMutex(), "AssignSampleToLiveFill");
+                if (res->sound) sampleCache_[dir + "/" + res->name] = res->sound;   // the copy is there either way
+                sampleNamesValid_ = false; samplesDirty_ = true;
+            }
+            if (!RequestIsNewest(key, tok)) { SetStatus("FILL NOT ADDED: ANOTHER SAMPLE WAS CHOSEN MEANWHILE"); return; }
+            AddLiveFillSample(res->name);
+        });
+        if (loader.Running()) { SetStatus("READING " + std::filesystem::path(wavPath).filename().string() + "..."); return true; }
+        return res->ok;
+    }
+    void ArmLiveSampleFill() {
+        const std::string f = LiveFillPicked();
+        if (f.empty()) { OpenLibrary(LibTarget::LiveFill); SetStatus("NO FILL SAMPLES YET: CHOOSE ONE"); return; }
+        if (SampleMissing(f)) { SetStatus("FILL SAMPLE NOT FOUND IN samples/: " + f); statusMessageTimer = 6.0f; return; }
+        if (SamplePending(f)) { SetStatus("STILL READING " + f + "..."); return; }
+        sequencer.SetLiveSampleFill(f, liveFillLenIdx);
+        if (!sequencer.IsPlaying()) sequencer.Play();   // tick 0 IS a bar line, so it starts right away
+        SetStatus("LIVE FILL QUEUED: " + f + ", " + kLiveFillLenLabel[std::clamp(liveFillLenIdx, 0, Sequencer::kNumLiveFillLens - 1)] + " FROM THE NEXT BAR");
+    }
+    // FILL button: the mode decides which fill is queued.
+    void ArmLiveFill() { if (liveFillSampleMode) ArmLiveSampleFill(); else ArmLiveBreak(); }
+    bool LiveFillPending() const { return sequencer.IsLiveBreakPending() || sequencer.IsLiveSampleFillPending(); }
+    bool LiveFillActive() const { return sequencer.IsLiveBreakActive() || sequencer.IsLiveSampleFillActive(); }
+    void CancelLiveFill() { sequencer.ClearLiveBreak(); sequencer.ClearLiveSampleFill(); }
+
     // Cancels a pending (not yet started) or in-progress break immediately.
     // NOT used by the hold-Y live trigger above (which always runs to
     // completion on its own once it starts) -- only by RandomView's LIVE
@@ -4922,10 +5004,14 @@ struct AppState {
                 idx = dist(RngEngine());
                 if (idx == lastRiserIndex) idx = (idx + 1) % n; // never repeat
             }
+        } else if (idx - 1 >= RiserPlayer::kFirstUser && idx - 1 < RiserPlayer::kMaxSounds && !engine.Risers().NameAt(idx - 1).empty()) {
+            idx = idx - 1;   // one of the project's own transitions (MINE in the list)
+        } else if (idx - 1 >= RiserPlayer::kFirstUser) {
+            SetStatus("THAT RISER IS NOT LOADED (ITS FILE IN samples/transitions IS GONE?)"); return;
         } else {
             idx = std::min(idx - 1, n - 1);
         }
-        for (int guard = 0; guard < n && engine.Risers().NameAt(idx).empty(); ++guard) idx = (idx + 1) % n;   // v44.51: a missing stock file or an empty user slot is never picked
+        if (idx < n) for (int guard = 0; guard < n && engine.Risers().NameAt(idx).empty(); ++guard) idx = (idx + 1) % n;   // v44.51: a missing stock file or an empty user slot is never picked
         lastRiserIndex = idx;
         if (sequencer.IsPlaying()) {
             const int bars = kRiserDropBars[std::clamp(riserDropIdx, 0, 3)];
@@ -4936,6 +5022,45 @@ struct AppState {
             engine.Risers().TriggerAligned(idx, 0.0, 0.0, 1.0);
             SetStatus(std::string("RISER: ") + engine.Risers().NameAt(idx));
         }
+    }
+
+    // The RISER list of the LIVE panel in order: the built-in sounds (stock + generated), then the project's own transitions (MINE).
+    // Values are riser indices; rndRiserIndex = index + 1 (0 = RANDOM). < > step through RANDOM and these.
+    std::vector<int> LiveRiserList() {
+        std::vector<int> v;
+        const RiserPlayer& r = engine.Risers();
+        for (int i = 0; i < std::min(r.Count(), static_cast<int>(RiserPlayer::kFirstUser)); ++i) if (!r.NameAt(i).empty()) v.push_back(i);
+        for (int i = RiserPlayer::kFirstUser; i < std::min(r.Count(), static_cast<int>(RiserPlayer::kMaxSounds)); ++i) if (!r.NameAt(i).empty()) v.push_back(i);
+        return v;
+    }
+    void StepLiveRiser(int dir) {
+        const std::vector<int> v = LiveRiserList();
+        const int n = static_cast<int>(v.size()) + 1;   // + RANDOM
+        int cur = 0;
+        for (size_t k = 0; k < v.size(); ++k) if (v[k] + 1 == rndRiserIndex) cur = static_cast<int>(k) + 1;
+        cur = (cur + dir % n + n) % n;
+        rndRiserIndex = cur == 0 ? 0 : v[static_cast<size_t>(cur - 1)] + 1;
+    }
+    // A library / Finder file becomes one of the project's own transitions (copied into samples/transitions, as for a brick) and is
+    // picked for the LIVE RISER -- if the same project is still open and no newer choice was made meanwhile.
+    bool AssignLibraryRiserLive(const std::string& rel) {
+        auto res = std::make_shared<TransitionCopy>();
+        const std::string src = LibraryPath(rel), dir = TransitionsDir();
+        const int rate = engine.SampleRate();
+        const std::string key = "liveriser";
+        const unsigned tok = BumpRequest(key), gen = docGen_;
+        auto stillWanted = [this, key, tok, gen, dir] { return gen == docGen_ && dir == TransitionsDir() && RequestIsNewest(key, tok); };
+        loader.Post([res, src, rel, dir, rate] { *res = CopyTransitionFile(src, rel, dir, rate); }, [this, res, stillWanted] {
+            if (!res->ok) { SetStatus(res->error); statusMessageTimer = 6.0f; return; }
+            if (!stillWanted()) { SetStatus("RISER NOT SET: THE PROJECT CHANGED OR ANOTHER ONE WAS CHOSEN MEANWHILE"); return; }
+            ReloadUserTransitions([this, res, stillWanted] {
+                if (!stillWanted()) { SetStatus("RISER NOT SET: THE PROJECT CHANGED OR ANOTHER ONE WAS CHOSEN MEANWHILE"); return; }
+                rndRiserIndex = RiserPlayer::kFirstUser + res->slot + 1;
+                SetStatus("LIVE RISER: " + engine.Risers().NameAt(RiserPlayer::kFirstUser + res->slot) + " (COPIED INTO samples/transitions)");
+            });
+        });
+        if (loader.Running()) { SetStatus("READING " + rel + "..."); return true; }
+        return res->ok;
     }
 
     // Cancels a riser that's armed (queued for the next bar) but hasn't
