@@ -7,5 +7,5 @@
   to the nearest whole number of beats (1/2 .. 16) only when that moves it by 2 semitones at most; an own transition
   without one keeps its native speed. Like the sampler's tempo fit, the pitch moves with the speed. The tempo in the
   name is read when the sample is loaded, never on the audio thread.
-- An own transition still lands its peak on the DROP bar; when there is too little time it now enters part-way
+- An own transition still lands its peak on the DROP bar; when there is too little time, one fitted to the tempo enters part-way
   through in tempo instead of speeding up. The built-in risers and impacts are unchanged.
