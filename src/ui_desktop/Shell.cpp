@@ -102,7 +102,10 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         {
             SceneLock lock(app.sequencer.PatternMutex(), "LAYOUT");
             int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
-            if (sel != p.lastSelTrack) { p.lastSelTrack = sel; app.deskRollClosed = false; app.deskLanesClosed = false; }
+            if (sel != p.lastSelTrack) {   // C3 part 3: picked from the EQ shape of a MIXER row: the mixer stays
+                p.lastSelTrack = sel; app.deskRollClosed = app.deskKeepMixer; app.deskLanesClosed = app.deskKeepMixer;
+            }
+            app.deskKeepMixer = false;
             showRoll = app.CurrentPattern().tracks[sel].type != TrackType::Drum && !app.deskRollClosed;
         }
         float seqW = std::min(660.0f, avail.x * 0.45f);

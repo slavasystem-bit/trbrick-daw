@@ -1,5 +1,6 @@
 #include "BrickGlyphs.h"
 #include "MixerPanel.h"
+#include "core/TrackEq.h"
 #include "Visual.h"
 #include "MixerSync.h"
 #include "LiveWidgets.h"
@@ -20,8 +21,8 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
     ImGui::PushID("MixerPanel");
     ImVec2 origin = ImGui::GetCursorPos();
     float innerW = ImGui::GetContentRegionAvail().x;
-    const float kValW = 40.0f, kPanW = std::min(150.0f, innerW * 0.26f), kGap = 8.0f;
-    float volW = innerW - kPanW - kValW * 2 - kGap * 3;
+    const float kValW = 40.0f, kPanW = std::min(150.0f, innerW * 0.26f), kGap = 8.0f, kEqW = 34.0f;
+    float volW = innerW - kPanW - kValW * 2 - kGap * 4 - kEqW;   // C3 part 3: the EQ shape column at the end
     const float rowsTop = origin.y + layout.headerH;
 
     // ---- header: column titles ------------------------------------------
@@ -46,6 +47,8 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
     ImGui::TextDisabled("VOLUME");
     ImGui::SameLine(origin.x + volW + kValW + kGap * 2);
     ImGui::TextDisabled("PAN");
+    ImGui::SameLine(origin.x + innerW - kEqW);
+    ImGui::TextDisabled("EQ");
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 win = ImGui::GetWindowPos();
@@ -94,6 +97,30 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::SetCursorPosY(ry + (layout.rowH - ImGui::GetTextLineHeight()) * 0.5f);
         if (std::abs(mt.pan) < 0.01f) ImGui::TextDisabled("C");
         else ImGui::TextDisabled("%c%d", mt.pan < 0 ? 'L' : 'R', static_cast<int>(std::abs(mt.pan) * 100.0f + 0.5f));
+
+        // C3 part 3: the shape of this instrument's EQ (grey line = flat); a click opens its CHANNEL tab
+        {
+            const float ex = origin.x + innerW - kEqW;
+            ImGui::SetCursorPos(ImVec2(ex, ry + 2.0f));
+            const ImVec2 q0 = ImGui::GetCursorScreenPos(), qs(kEqW, layout.rowH - 4.0f);
+            if (ImGui::InvisibleButton("eq", qs)) {
+                app.seqCursorTrack = i; app.detailOpen = true; app.openChannelTab = true; app.deskKeepMixer = true;
+            }
+            const TrackEqParams ep = TrackEqOf(mt);
+            const bool flat = ep.Flat();
+            const double sr = std::max(8000, app.engine.SampleRate());
+            ImVec2 pts[17];
+            for (int k = 0; k <= 16; ++k) {
+                const float hz = std::pow(10.0f, std::log10(20.0f) + 3.0f * static_cast<float>(k) / 16.0f);
+                const float db = flat ? 0.0f : std::clamp(static_cast<float>(TrackEqResponseDb(ep, sr, hz)), kEqMinDb, kEqMaxDb);
+                pts[k] = ImVec2(q0.x + qs.x * static_cast<float>(k) / 16.0f, q0.y + qs.y * 0.5f - db / kEqMaxDb * (qs.y * 0.5f - 1.0f));
+            }
+            dl->AddPolyline(pts, 17, flat ? IM_COL32(85, 90, 108, 255) : vis::kAccent, ImDrawFlags_None, 1.5f);
+            if (ImGui::IsItemHovered()) {
+                if (flat) Hint("%s EQ: flat. Click = its CHANNEL tab (EQ, sends, insert FX).", TrackDisplayName(t).c_str());
+                else Hint("%s EQ: changed (the line is its shape). Click = its CHANNEL tab (EQ, sends, insert FX).", TrackDisplayName(t).c_str());
+            }
+        }
         ImGui::PopID();
     }
 

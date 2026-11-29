@@ -1457,6 +1457,12 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !keys_.up && !keys_.down) pendingUndo_ = false;
 
+    if (app.openChannelTab) {   // C3 part 3: a click on the EQ shape of a MIXER row
+        app.openChannelTab = false;
+        if (t.type == TrackType::Drum || t.type == TrackType::Sampler) drumTab_ = 1; else synthTab_ = 3;
+        if (t.type == TrackType::Chord) chordTab_ = 1;
+        selCell_ = 0;
+    }
     ImGui::PushID("ContextPanel");
     DrawHeader(app, ti);
     ImGui::Dummy(ImVec2(1, 2));
