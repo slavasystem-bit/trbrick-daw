@@ -704,7 +704,8 @@ void ContextPanel::DrawSampleBlock(AppState& app, int ti, float width) {
     if (sh.hear && smp) {
         const bool live = app.sequencer.IsPlaying() && app.EditIsPlaying();   // the engine holds the sound of the PLAYED scene; the edited one may not be playing
         if (!synthTgt) {
-            if (!live) app.engine.SamplerSet(smp, sp);
+            const SamplePtr keyed = app.SampleForKey(sp.file, sp.keySemi);   // KEY: the shifted copy once it is ready
+            if (!live) app.engine.SamplerSet(keyed ? keyed : smp, sp);
             app.engine.SamplerSetTempo(app.CurrentPattern().bpm);
             if (sp.mode == 2) app.engine.SamplerLoopPreview();   // a LOOP is heard once, at the project tempo
             else app.engine.SamplerNoteOn(sp.root, 0.9f);

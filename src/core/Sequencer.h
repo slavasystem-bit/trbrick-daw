@@ -293,12 +293,14 @@ public:
         if (samplesManaged_) {   // v44.50: the sample of the scene (prepared on the UI thread, like the kit banks)
             const SamplePtr& sp = sceneSamples_[static_cast<size_t>(p)];
             const SamplerPatch cur = engine_->SamplerCurrentPatch();
-            const bool sampleChanged = sp != engine_->SamplerCurrentSample();
+            const SamplePtr was = engine_->SamplerCurrentSample();
+            const bool sampleChanged = sp != was;
+            const bool newSound = sampleChanged && !SameSampleSource(sp, was);   // KEY: a shifted version of the same sample is not a new sound
             if (sampleChanged || pat.samplerPatch != cur) {
                 engine_->SamplerSetTempo(pat.bpm);
                 engine_->SamplerSet(sp, pat.samplerPatch);
-                // a LOOP starts again only when its sample or mode changes; a tweak of START / LENGTH / TUNE is followed live
-                if (playing_ && pat.samplerPatch.mode == 2 && (sampleChanged || cur.mode != 2)) engine_->SamplerLoopRestart();
+                // a LOOP starts again only when its sample (not a KEY version of it) or mode changes; a tweak of START / LENGTH / TUNE is followed live
+                if (playing_ && pat.samplerPatch.mode == 2 && (newSound || cur.mode != 2)) engine_->SamplerLoopRestart();
             }
         }
         if (samplesManaged_) {   // v44.53: the samples of the SAMPLE engines (synth slots 0..2, chord = 3), handed over the same way

@@ -7049,6 +7049,70 @@ int main(int argc, char** argv) {
             SamplerPatch only = plain; only.sustain = 0.5f;
             check(SamplerFromString(SamplerToString(only)) == only && SamplerToString(only).find("es:0.5") != std::string::npos, "sampler ENV: an ENV without a filter is written too");
         }
+        {   // ---- format 18: the sample KEY (pitch shift that keeps the length) ----
+            const int n = kSampleRate * 2;
+            std::vector<float> tone(static_cast<size_t>(n) * 2, 0.0f);
+            std::vector<int> hits;
+            for (int i = 0; i < n; ++i) { const float v = 0.3f * std::sin(6.2831853f * 220.0f * i / kSampleRate); tone[static_cast<size_t>(i) * 2] = v; tone[static_cast<size_t>(i) * 2 + 1] = v; }
+            for (int h = kSampleRate / 4; h < n - kSampleRate / 4; h += kSampleRate / 4) {   // a sharp hit every quarter second (a drum)
+                hits.push_back(h);
+                for (int j = 0; j < 400; ++j) { const float d = 0.9f * std::exp(-j / 60.0f) * (j % 8 < 4 ? 1.0f : -1.0f); tone[static_cast<size_t>(h + j) * 2] += d; tone[static_cast<size_t>(h + j) * 2 + 1] += d; }
+            }
+            auto pitchAt = [&](const std::vector<float>& x, int a) {   // the strongest period between 100 and 1000 Hz, on a stretch with no hit
+                double best = -1; int bl = 0; std::vector<double> ac(static_cast<size_t>(kSampleRate / 100 + 2));
+                for (int lag = kSampleRate / 1000; lag <= kSampleRate / 100; ++lag) { double sum = 0; for (int i = 0; i < 4096; ++i) sum += x[static_cast<size_t>(a + i) * 2] * x[static_cast<size_t>(a + i + lag) * 2]; ac[static_cast<size_t>(lag)] = sum; best = std::max(best, sum); }
+                for (int lag = kSampleRate / 1000 + 1; lag < kSampleRate / 100; ++lag) if (ac[static_cast<size_t>(lag)] > 0.9 * best && ac[static_cast<size_t>(lag)] >= ac[static_cast<size_t>(lag - 1)] && ac[static_cast<size_t>(lag)] >= ac[static_cast<size_t>(lag + 1)]) { bl = lag; break; }
+                const double y0 = ac[static_cast<size_t>(bl - 1)], y1 = ac[static_cast<size_t>(bl)], y2 = ac[static_cast<size_t>(bl + 1)];
+                return kSampleRate / (bl + 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2)); };
+            auto hitError = [&](const std::vector<float>& x) {   // the worst distance (ms) of a hit from where it was
+                double worst = 0;
+                for (int h : hits) {
+                    float pk = 0; for (int j = -2000; j < 2000; ++j) pk = std::max(pk, std::fabs(x[static_cast<size_t>(h + j) * 2]));
+                    int first = -1; for (int j = -2000; j < 2000 && first < 0; ++j) if (std::fabs(x[static_cast<size_t>(h + j) * 2]) > 0.6f * pk) first = h + j;
+                    worst = std::max(worst, std::fabs(first - h) * 1000.0 / kSampleRate);
+                }
+                return worst; };
+            const int quiet = kSampleRate / 4 + kSampleRate / 20;   // 50 ms after a hit, before the next
+            bool allOk = true; std::string why;
+            for (int st : {-12, -5, 3, 7, 12}) {
+                const std::vector<float> y = PitchShiftKeepLength(tone, 2, kSampleRate, st);
+                const double want = 220.0 * std::pow(2.0, st / 12.0), got = pitchAt(y, quiet), cents = 1200.0 * std::log2(got / want), err = hitError(y);
+                if (y.size() != tone.size() || std::fabs(cents) > 10.0 || err > 1.5) { allOk = false; why += " " + std::to_string(st) + ": " + std::to_string(cents) + " ct, " + std::to_string(err) + " ms;"; }
+            }
+            check(allOk, "sample KEY: -12..+12 semitones: the same length, the pitch within 10 cents, every hit within 1.5 ms of its place" + why);
+            {
+                const std::vector<float> same = PitchShiftKeepLength(tone, 2, kSampleRate, 0.0);
+                double d = 0; for (size_t i = 0; i < tone.size(); ++i) d += (same[i] - tone[i]) * (same[i] - tone[i]);
+                check(std::sqrt(d / tone.size()) < 0.02, "sample KEY: 0 semitones gives the sample back (nearly unchanged)");
+                std::atomic<bool> stop{true};
+                check(PitchShiftKeepLength(tone, 2, kSampleRate, 5.0, &stop).empty(), "sample KEY: a cancelled copy stops and gives nothing");
+                std::vector<float> mono(tone.size() / 2); for (size_t i = 0; i < mono.size(); ++i) mono[i] = tone[i * 2];
+                check(PitchShiftKeepLength(mono, 1, kSampleRate, -3.0).size() == mono.size(), "sample KEY: a mono sample stays mono, the same length");
+            }
+            SamplerPatch kp; kp.file = "k.wav"; kp.keySemi = -7;
+            check(SamplerFromString(SamplerToString(kp)) == kp && SamplerToString(kp).find("ky:-7") != std::string::npos, "sample KEY: survives the text form (save / load)");
+            check(SamplerFromString("a.wav|60|0|1|1|0|0|0|0|0|8|-1||ky:40").keySemi == 12 && SamplerFromString("a.wav|60|0|1|1|0|0").keySemi == 0, "sample KEY: clamped to +-12, an old line reads 0");
+            {   // a version of the same sample takes the place of the playing one in place (no restart): here a copy at half the level
+                auto a1 = std::make_shared<SampleData>(); a1->channels = 2; a1->sampleRate = kSampleRate; a1->name = "loop.wav"; a1->data = tone;
+                auto a2 = std::make_shared<SampleData>(*a1); for (float& v : a2->data) v *= 0.5f;
+                auto b1 = std::make_shared<SampleData>(*a1); b1->name = "other.wav";
+                const SamplePtr p1 = a1, p2 = a2, pb = b1;
+                check(SameSampleSource(p1, p2) && !SameSampleSource(p1, pb) && !SameSampleSource(p1, nullptr), "sample KEY: a copy of the same file is the same source, another file is not");
+                SamplerPatch lp; lp.mode = 2; lp.fitBars = -1; lp.attackMs = 0.0f;
+                auto run = [&](bool swap, const SamplePtr& to) {
+                    SamplerVoice v; v.SetSample(p1); v.SetPatch(lp); v.LoopRestart(kSampleRate);
+                    std::vector<float> o(static_cast<size_t>(20000) * 2, 0.0f);
+                    for (int k = 0; k < 20000; k += 256) { if (swap && k == 9984) v.SwapSource(to); v.Render(o.data() + static_cast<size_t>(k) * 2, std::min(256, 20000 - k), kSampleRate); }
+                    return std::make_pair(o, v.LoopRunning()); };
+                const auto ref = run(false, p1), sw = run(true, p2), other = run(true, pb);
+                bool half = true; for (int i = 11000; i < 20000; ++i) half = half && std::fabs(sw.first[static_cast<size_t>(i) * 2] - 0.5f * ref.first[static_cast<size_t>(i) * 2]) < 1e-4f;
+                bool before = true; for (int i = 0; i < 9984; ++i) before = before && sw.first[static_cast<size_t>(i) * 2] == ref.first[static_cast<size_t>(i) * 2];
+                float jump = 0; for (int i = 9984; i < 11000; ++i) jump = std::max(jump, std::fabs(sw.first[static_cast<size_t>(i) * 2] - sw.first[static_cast<size_t>(i - 1) * 2]));
+                float refJump = 0; for (int i = 9984; i < 11000; ++i) refJump = std::max(refJump, std::fabs(ref.first[static_cast<size_t>(i) * 2] - ref.first[static_cast<size_t>(i - 1) * 2]));
+                check(before && half && sw.second && jump <= refJump + 0.01f, "sample KEY: the loop crosses over to the new version where it is, in 10 ms, without a jump");
+                check(!other.second, "sample KEY: another file is a new sound (the loop stops, the sequencer starts it again)");
+            }
+        }
         check(AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Cutoff)) && AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Resonance)) && !AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Tune)),
               "sampler filter: CUTOFF and RESONANCE can be drawn for the sampler (TUNE still cannot)");
     }
@@ -7965,6 +8029,23 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 5; ++i) { a.SyncSceneSamples(); a.loader.Poll(); }
         check(a.SampleMissing("missing.wav") && a.loader.Busy() == 0, "async: a missing file is shown as missing and not read again on every frame");
         a.CurrentPattern().samplerPatch.file = "in.wav"; a.SyncSceneSamples(true); a.loader.FinishAllForTest();
+        {   // Sample KEY: the copy is made off the scene lock; meanwhile the old version plays; a value left is cancelled; back to 0 = the file
+            const SamplePtr file = a.SampleFor("in.wav");
+            a.CurrentPattern().samplerPatch.keySemi = 3; a.SyncSceneSamples();   // no shifter thread yet: made at once
+            const SamplePtr k3 = a.engine.SamplerCurrentSample();
+            check(k3 && k3 != file && SameSampleSource(k3, file) && k3->data != file->data, "async KEY: the sampler plays a shifted copy of the same length");
+            a.shifter.Start();
+            const double keyMs = heldFor([&] { a.CurrentPattern().samplerPatch.keySemi = 5; a.SyncSceneSamples(); });
+            check(keyMs < kBriefMs && a.ShiftPending("in.wav", 5) && a.engine.SamplerCurrentSample() == k3, "async KEY: a new KEY is made off the lock (" + std::to_string(keyMs) + " ms), the old version keeps playing");
+            a.CurrentPattern().samplerPatch.keySemi = 7; a.SyncSceneSamples();
+            for (int i = 0; i < 4000 && (a.shifter.Busy() > 0 || a.samplesDirty_); ++i) { a.shifter.Poll(); a.SyncSceneSamples(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+            const SamplePtr k7 = a.engine.SamplerCurrentSample();
+            check(k7 && k7 != k3 && SameSampleSource(k7, file) && !a.ShiftPending("in.wav", 5) && a.shiftCache_.count(a.ShiftKey("in.wav", 5)) == 0 && a.shiftCache_.size() == 1,
+                  "async KEY: only the last value turned to is kept (5 is dropped, 3 retired)");
+            a.CurrentPattern().samplerPatch.keySemi = 0; a.SyncSceneSamples();
+            check(a.engine.SamplerCurrentSample() == file && a.shiftCache_.empty(), "async KEY: back to 0, the file itself plays");
+            a.CancelShifts(); a.shifter.Stop();
+        }
         // library audition
         SetSamplesRoot(dir + "/lib"); a.libValid_ = false;
         a.LibraryList();   // as in the app: the library list is on screen (scanned) before a file in it can be heard

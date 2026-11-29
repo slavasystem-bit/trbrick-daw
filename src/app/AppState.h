@@ -25,6 +25,7 @@
 #include "core/ChordProgressions.h"
 #include "core/ChordVoice.h"
 #include "core/NotesExport.h"
+#include "core/PitchShift.h"
 #include "core/UserDirs.h"
 #include "ProjectFiles.h"
 #include "KitFolders.h"
@@ -3272,6 +3273,7 @@ struct AppState {
     std::string SamplesDir() const { return DirNameOf(projectPath) + "/samples"; }
     std::map<std::string, SamplePtr> sampleCache_;
     std::array<std::string, kNumPatterns> sampleSyncedFile_{};
+    std::array<int, kNumPatterns> sampleSyncedKey_{};   // KEY of each scene's sample, as last handed over
     std::array<std::array<std::string, kNumSynthTracks + 1>, kNumPatterns> synthSampleSyncedFile_{};   // v44.53: the SAMPLE engines of the synths (0..2) and the chord (3), as last handed over
     std::string sampleSyncedDir_;
     std::vector<std::string> fillSampleSynced_;   // C4b: the SAMPLE fill files as last handed over
@@ -3311,16 +3313,66 @@ struct AppState {
         return nullptr;
     }
     bool SamplePending(const std::string& file) const { return !file.empty() && samplePending_.count(SamplesDir() + "/" + file) != 0; }
+    // ---- Sample KEY (format 18) ----
+    // The SAMPLER track plays a copy of its sample shifted by KEY semitones that keeps the length (core/PitchShift.h). Copies are made on
+    // `shifter`, a thread of their own (a long sample takes a while; the file reads on `loader` must not wait behind it). A copy no
+    // scene wants any more is retired and freed a few seconds later, after the sequencer and the voices have let go of it (the audio
+    // thread never drops the last reference). While a copy is being made the sequencer keeps what it plays (see SyncSceneSamples).
+    AsyncLoader shifter;
+    std::map<std::string, SamplePtr> shiftCache_;                              // "<path>#<key>" -> the shifted copy
+    std::map<std::string, std::shared_ptr<std::atomic<bool>>> shiftPending_;   // "<path>#<key>" -> its cancel flag
+    struct RetiredShift { std::chrono::steady_clock::time_point when; std::string key; SamplePtr sample; };
+    std::vector<RetiredShift> shiftRetired_;
+    static constexpr double kShiftRetireSec = 3.0;
+    std::string ShiftKey(const std::string& file, int key) const { return SamplesDir() + "/" + file + "#" + std::to_string(key); }
+    static SamplePtr ShiftSample(const SampleData& s, int key, const std::atomic<bool>* cancel) {   // any thread
+        std::vector<float> v = PitchShiftKeepLength(s.data, s.channels, s.sampleRate, key, cancel);
+        if (v.empty()) return nullptr;
+        auto sd = std::make_shared<SampleData>();
+        sd->data = std::move(v); sd->channels = s.channels; sd->sampleRate = s.sampleRate; sd->name = s.name;   // same name and length: SameSampleSource
+        return sd;
+    }
+    // The version of `file` the SAMPLER plays with KEY `key`: the sample itself for 0, else its shifted copy; nullptr while the file or
+    // the copy is still being prepared (SamplePending / ShiftPending) or when the file is missing.
+    SamplePtr SampleForKey(const std::string& file, int key) {
+        const SamplePtr base = SampleFor(file);
+        if (!base || key == 0) return base;
+        const std::string k = ShiftKey(file, key);
+        auto it = shiftCache_.find(k);
+        if (it != shiftCache_.end()) return it->second;
+        for (auto r = shiftRetired_.begin(); r != shiftRetired_.end(); ++r)   // turned back to a value just left: no need to make it again
+            if (r->key == k) { SamplePtr back = r->sample; shiftCache_[k] = back; shiftRetired_.erase(r); return back; }
+        if (shiftPending_.count(k)) return nullptr;
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        auto out = std::make_shared<SamplePtr>();
+        shiftPending_[k] = cancel;
+        shifter.Post([out, base, key, cancel] { *out = ShiftSample(*base, key, cancel.get()); }, [this, out, k] {
+            shiftPending_.erase(k);
+            if (*out) shiftCache_[k] = *out;   // cancelled (no scene wanted it any more): nothing; asked again if it is wanted after all
+            samplesDirty_ = true;
+        });
+        return shiftCache_.count(k) ? shiftCache_[k] : nullptr;   // no shifter thread (tests): made at once
+    }
+    bool ShiftPending(const std::string& file, int key) const { return key != 0 && !file.empty() && shiftPending_.count(ShiftKey(file, key)) != 0; }
+    // At quit, before shifter.Stop(): a copy being made stops at its next frame instead of holding the quit up.
+    void CancelShifts() { for (auto& kv : shiftPending_) kv.second->store(true); }
     bool SampleMissing(const std::string& file) { return !file.empty() && SampleFor(file) == nullptr && !SamplePending(file); }
     // Hands the samples of every scene in use to the sequencer when a file name (or the folder) changed. Cheap: names are compared.
     void SyncSceneSamples(bool force = false) {
         if (force) transDirty_ = true;
+        if (!shiftRetired_.empty()) {   // KEY: a retired copy is freed once nothing can still be playing it
+            // (only when this list holds the last reference: the engine, a voice crossing over from it (fadeFrom) or the sequencer may
+            // still hold one, e.g. after HEAR handed a copy over directly; nothing can take a new reference, the caches are UI-only)
+            const auto now = std::chrono::steady_clock::now();
+            shiftRetired_.erase(std::remove_if(shiftRetired_.begin(), shiftRetired_.end(), [&](const RetiredShift& r) {
+                return r.sample.use_count() == 1 && std::chrono::duration<double>(now - r.when).count() > kShiftRetireSec; }), shiftRetired_.end());
+        }
         SyncUserTransitions();   // v44.51
         const std::string dir = SamplesDir();
         bool changed = force || samplesDirty_ || dir != sampleSyncedDir_;
         if (!changed) for (int i = 0; i < kNumPatterns && !changed; ++i) {
-            const std::string& f = project.patterns[static_cast<size_t>(i)].samplerPatch.file;
-            if ((SlotInUse(i) ? f : std::string()) != sampleSyncedFile_[static_cast<size_t>(i)]) changed = true;
+            const SamplerPatch& sp = project.patterns[static_cast<size_t>(i)].samplerPatch;
+            if ((SlotInUse(i) ? sp.file : std::string()) != sampleSyncedFile_[static_cast<size_t>(i)] || (SlotInUse(i) ? sp.keySemi : 0) != sampleSyncedKey_[static_cast<size_t>(i)]) changed = true;
             for (int k = 0; k <= kNumSynthTracks && !changed; ++k)
                 if (SynthSampleWanted(i, k) != synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)]) changed = true;
         }
@@ -3332,16 +3384,24 @@ struct AppState {
         {   // N1: every file this needs must be in the cache first; while one is still being read, the sequencer keeps what it has
             bool waiting = false;
             for (int i = 0; i < kNumPatterns; ++i) {
-                if (SlotInUse(i)) { const std::string& f = project.patterns[static_cast<size_t>(i)].samplerPatch.file; if (!SampleFor(f) && SamplePending(f)) waiting = true; }
+                if (SlotInUse(i)) {
+                    const SamplerPatch& sp = project.patterns[static_cast<size_t>(i)].samplerPatch;
+                    if (!SampleForKey(sp.file, sp.keySemi) && (SamplePending(sp.file) || ShiftPending(sp.file, sp.keySemi))) waiting = true;   // KEY: the copy too
+                }
                 for (int k = 0; k <= kNumSynthTracks; ++k) { const std::string f = SynthSampleWanted(i, k); if (!SampleFor(f) && SamplePending(f)) waiting = true; }
             }
             for (const std::string& f : fillWanted) if (!SampleFor(f) && SamplePending(f)) waiting = true;
             if (waiting) { samplesDirty_ = true; return; }
         }
         std::array<SamplePtr, kNumPatterns> ptrs{};
+        std::set<std::string> keysWanted;   // KEY: the copies some scene plays
         for (int i = 0; i < kNumPatterns; ++i) {
             sampleSyncedFile_[static_cast<size_t>(i)] = SlotInUse(i) ? project.patterns[static_cast<size_t>(i)].samplerPatch.file : std::string();
-            if (!sampleSyncedFile_[static_cast<size_t>(i)].empty()) ptrs[static_cast<size_t>(i)] = SampleFor(sampleSyncedFile_[static_cast<size_t>(i)]);
+            sampleSyncedKey_[static_cast<size_t>(i)] = SlotInUse(i) ? project.patterns[static_cast<size_t>(i)].samplerPatch.keySemi : 0;
+            const std::string& f = sampleSyncedFile_[static_cast<size_t>(i)];
+            const int key = sampleSyncedKey_[static_cast<size_t>(i)];
+            if (!f.empty()) ptrs[static_cast<size_t>(i)] = SampleForKey(f, key);
+            if (!f.empty() && key != 0) keysWanted.insert(ShiftKey(f, key));
         }
         std::array<std::array<SamplePtr, kNumSynthTracks + 1>, kNumPatterns> sptrs{};   // v44.53
         for (int i = 0; i < kNumPatterns; ++i) for (int k = 0; k <= kNumSynthTracks; ++k) {
@@ -3351,6 +3411,13 @@ struct AppState {
         sampleSyncedDir_ = dir; samplesDirty_ = false;
         sequencer.SetSceneSynthSamples(sptrs);
         sequencer.SetSceneSamples(ptrs);
+        {   // KEY: copies no scene plays now are retired (freed kShiftRetireSec later: the voices may still cross over from one), and the
+            // copies still being made for a value that is gone stop (KEY turned through several values: only the last one is made)
+            const auto now = std::chrono::steady_clock::now();
+            for (auto it = shiftCache_.begin(); it != shiftCache_.end();)
+                if (keysWanted.count(it->first)) ++it; else { shiftRetired_.push_back({now, it->first, it->second}); it = shiftCache_.erase(it); }
+            for (auto& kv : shiftPending_) if (!keysWanted.count(kv.first)) kv.second->store(true);
+        }
         std::array<Sequencer::FillSampleEntry, Sequencer::kMaxFillSamples> fills{};   // C4b: the samples of the SAMPLE fills
         for (size_t j = 0; j < fillWanted.size() && j < fills.size(); ++j) {
             std::memcpy(fills[j].name, fillWanted[j].data(), std::min<size_t>(fillWanted[j].size(), FillRule::kSampleMax - 1));

@@ -636,6 +636,9 @@ struct SamplerPatch {
     float lfoRate = 2.0f;        // 0.05..20 Hz
     float lfoDepth = 0.3f;       // 0..1
     uint8_t lfoShape = 0;        // 0 SINE, 1 TRIANGLE, 2 SAW, 3 SQUARE
+    // Sample KEY (format 18): the SAMPLER track plays a copy of the sample shifted by this many semitones that keeps its length (and so
+    // its tempo), prepared off the audio thread (core/PitchShift.h, AppState::SampleForKey). Notes, ROOT and FINE still pitch it like a record.
+    int8_t keySemi = 0;          // -12..12
     bool EnvLfoIsDefault() const { return envDecay == 0.3f && sustain == 1.0f && release == kSamplerReleaseEnd && lfoTarget == 0 && lfoRate == 2.0f && lfoDepth == 0.3f && lfoShape == 0; }
     bool ReleaseIsEnd() const { return release >= kSamplerReleaseEnd; }
     bool FilterIsDefault() const { return cutoffHz == kSamplerFilterOpenHz && resonance == 0.0f && filterType == 0 && filterEnv == 0.0f && filterDecay == 0.2f && keytrack == 0.0f; }
@@ -643,7 +646,8 @@ struct SamplerPatch {
         return file == o.file && root == o.root && start == o.start && attackMs == o.attackMs && decay == o.decay && poly == o.poly && reverse == o.reverse && tuneCents == o.tuneCents && gainDb == o.gainDb
             && mode == o.mode && slices == o.slices && fitBars == o.fitBars && markCount == o.markCount && std::equal(marks.begin(), marks.begin() + markCount, o.marks.begin())
             && cutoffHz == o.cutoffHz && resonance == o.resonance && filterType == o.filterType && filterEnv == o.filterEnv && filterDecay == o.filterDecay && keytrack == o.keytrack
-            && envDecay == o.envDecay && sustain == o.sustain && release == o.release && lfoTarget == o.lfoTarget && lfoRate == o.lfoRate && lfoDepth == o.lfoDepth && lfoShape == o.lfoShape;
+            && envDecay == o.envDecay && sustain == o.sustain && release == o.release && lfoTarget == o.lfoTarget && lfoRate == o.lfoRate && lfoDepth == o.lfoDepth && lfoShape == o.lfoShape
+            && keySemi == o.keySemi;
     }
     bool operator!=(const SamplerPatch& o) const { return !(*this == o); }
 };
