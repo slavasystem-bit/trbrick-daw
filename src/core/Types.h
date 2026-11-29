@@ -591,6 +591,9 @@ struct SynthPatch {
 
 // v44.50: the sound of the SAMPLER track. One sample per scene (a file name inside the project's samples/ folder; empty = none).
 // ONE-SHOT plays the sample at the pitch of the step's note (`root` plays it unchanged); later modes add slices and loops.
+constexpr float kSamplerFilterOpenHz = 20000.0f;   // the top of the sampler's CUTOFF: OPEN, the filter is out of the sound
+constexpr int kNumSamplerFilterTypes = 4;
+inline const char* SamplerFilterTypeName(int t) { static const char* const n[kNumSamplerFilterTypes] = {"LOW 12", "LOW 24", "ACID", "HIGH 12"}; return t >= 0 && t < kNumSamplerFilterTypes ? n[t] : "LOW 12"; }
 struct SamplerPatch {
     std::string file;            // name inside <project folder>/samples/, empty = no sample
     int8_t root = 60;            // MIDI note that plays the sample at its original pitch
@@ -610,9 +613,20 @@ struct SamplerPatch {
     uint8_t markCount = 0;
     std::array<uint16_t, 32> marks{};
     int8_t fitBars = -1;         // -1 = native speed, 0 = AUTO (the nearest whole number of bars at the project tempo), 1 / 2 / 4 / 8 / 16 bars
+    // Sampler FILTER (format 15): the same filter as the synths, on every hit of the SAMPLER track. The defaults leave it out of the
+    // sound (cutoff at kSamplerFilterOpenHz, the very top, no resonance), so a project from before plays exactly as it did. The SAMPLE
+    // engine of a synth never uses these: it has the synth's own filter.
+    float cutoffHz = kSamplerFilterOpenHz;   // 20..20000 Hz (the top = OPEN)
+    float resonance = 0.0f;      // 0..0.99
+    uint8_t filterType = 0;      // 0 LOW 12, 1 LOW 24, 2 ACID, 3 HIGH 12
+    float filterEnv = 0.0f;      // 0..1: how far each hit opens the filter (ENV AMT)
+    float filterDecay = 0.2f;    // 0.01..2 s: how fast it closes again (F.DECAY)
+    float keytrack = 0.0f;       // 0..1: higher notes open it further
+    bool FilterIsDefault() const { return cutoffHz == kSamplerFilterOpenHz && resonance == 0.0f && filterType == 0 && filterEnv == 0.0f && filterDecay == 0.2f && keytrack == 0.0f; }
     bool operator==(const SamplerPatch& o) const {
         return file == o.file && root == o.root && start == o.start && attackMs == o.attackMs && decay == o.decay && poly == o.poly && reverse == o.reverse && tuneCents == o.tuneCents && gainDb == o.gainDb
-            && mode == o.mode && slices == o.slices && fitBars == o.fitBars && markCount == o.markCount && std::equal(marks.begin(), marks.begin() + markCount, o.marks.begin());
+            && mode == o.mode && slices == o.slices && fitBars == o.fitBars && markCount == o.markCount && std::equal(marks.begin(), marks.begin() + markCount, o.marks.begin())
+            && cutoffHz == o.cutoffHz && resonance == o.resonance && filterType == o.filterType && filterEnv == o.filterEnv && filterDecay == o.filterDecay && keytrack == o.keytrack;
     }
     bool operator!=(const SamplerPatch& o) const { return !(*this == o); }
 };

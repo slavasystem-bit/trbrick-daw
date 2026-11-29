@@ -476,7 +476,7 @@ static void WriteProject(std::ostream& f, const Project& project) {
         const size_t a = g.name.find_first_not_of(' '), b = g.name.find_last_not_of(' ');   // the reader trims the ends: write it that way
         f << "liveGroup" << i << "=" << g.bits << "," << (a == std::string::npos ? std::string() : g.name.substr(a, b - a + 1)) << "\n";
     }
-    for (size_t i = 0; i < project.liveFillSamples.size() && i < static_cast<size_t>(Project::kMaxLiveFills); ++i)   // format 15: LIVE fill samples
+    for (size_t i = 0; i < project.liveFillSamples.size() && i < static_cast<size_t>(Project::kMaxLiveFills); ++i)   // format 16: LIVE fill samples
         f << "liveFill" << i << "=" << project.liveFillSamples[i] << "\n";
     f << "chordsFollowKey=" << (project.chordsFollowKey ? 1 : 0) << "\n";
     f << "chordBankOn=" << (project.chordBankOn ? 1 : 0) << "\n";
@@ -929,7 +929,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
                     pos = c + 1;
                 }
             }
-            else if (key.size() > 8 && key.size() <= 10 && key.compare(0, 8, "liveFill") == 0 && std::isdigit(static_cast<unsigned char>(key[8]))) {   // format 15
+            else if (key.size() > 8 && key.size() <= 10 && key.compare(0, 8, "liveFill") == 0 && std::isdigit(static_cast<unsigned char>(key[8]))) {   // format 16
                 // kept in the order of the keys; a name with a folder in it or too long for a fill is not taken (the file must be in samples/)
                 if (!val.empty() && val.size() < static_cast<size_t>(FillRule::kSampleMax) && val.find('/') == std::string::npos && val.find('\\') == std::string::npos
                     && project.liveFillSamples.size() < static_cast<size_t>(Project::kMaxLiveFills)

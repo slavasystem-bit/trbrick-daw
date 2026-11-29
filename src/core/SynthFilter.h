@@ -5,6 +5,7 @@
 //
 //   Pole2  : 12 dB / oct state-variable low-pass (resonance 0..0.99, self-oscillates at the top).
 //   Ladder : 24 dB / oct four-pole transistor-style ladder (classic big resonance, loses some bass).
+//   HighPass2 : 12 dB / oct high-pass, the other output of the same state-variable filter as Pole2.
 //   Acid   : 18-24 dB ladder voiced for 303 lines: output taken between the third and fourth pole, earlier saturation,
 //            thinner low end at high resonance (less make-up gain than the plain ladder).
 //
@@ -17,7 +18,7 @@ namespace t8 {
 
 class SynthFilter {
 public:
-    enum class Mode { Pole2, Ladder, Acid };
+    enum class Mode { Pole2, Ladder, Acid, HighPass2 };   // HighPass2: the high-pass output of the Pole2 state-variable filter (the sampler's HIGH 12)
 
     void Reset() { s1_ = s2_ = 0; for (float& v : st_) v = 0; }
 
@@ -27,7 +28,7 @@ public:
         fc = std::clamp(fc, 10.0f, sr * 0.45f);
         g_ = std::tan(3.14159265358979f * fc / sr);
         res = std::clamp(res, 0.0f, 0.999f);
-        if (mode == Mode::Pole2) {
+        if (mode == Mode::Pole2 || mode == Mode::HighPass2) {
             // damping 1/Q; the old filter used q = 1 - res. Goes slightly negative at the very top so the loop
             // grows (fast enough even for low cutoffs) until the saturation in the state limits it: a sine at the cutoff.
             const float q = res < 0.95f ? 1.0f - res : std::max(0.05f - (res - 0.95f) * 2.0f, -0.05f);
@@ -44,6 +45,7 @@ public:
 
     float Process(float x) {
         if (mode_ == Mode::Pole2) return Pole2(x);
+        if (mode_ == Mode::HighPass2) return Pole2(x, true);
         return Ladder(x);
     }
 
@@ -51,7 +53,7 @@ private:
     // rational tanh (Pade 3/3 style), exact slope at 0, clamps to +-1 beyond |x|=3 -- far cheaper than std::tanh
     static float FastTanh(float x) { if (x > 3.0f) return 1.0f; if (x < -3.0f) return -1.0f; const float x2 = x * x; return x * (27.0f + x2) / (27.0f + 9.0f * x2); }
 
-    float Pole2(float x) {
+    float Pole2(float x, bool highPass = false) {
         // amplitude-dependent damping (van der Pol style): negligible below ~1, strong above ~2, so a self-oscillation settles at
         // a fixed level whatever the cutoff, and a hot resonant peak is limited softly instead of growing without bound
         const float s1sq = s1_ * s1_;
@@ -63,7 +65,7 @@ private:
         const float lp = g_ * bp + s2_;
         s2_ = g_ * bp + lp;
         if (!std::isfinite(s1_) || !std::isfinite(s2_)) { s1_ = s2_ = 0; return 0; }
-        return lp;
+        return highPass ? hp : lp;
     }
 
     float Ladder(float x) {

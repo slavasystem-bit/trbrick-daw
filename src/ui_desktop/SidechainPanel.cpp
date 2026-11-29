@@ -153,6 +153,7 @@ void SidechainPanel::Draw(AppState& app, float width, float height) {
 
 // ---------------------------------------------------------------------------------------------------------------------------
 void SidechainPanel::RemovePump(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, int shown) {
+    app.UndoMark();   // the removal is its own undo step: it must not merge into an edit made less than 0.8 s earlier
     np[static_cast<size_t>(p)] = PumpSettings{};   // off, reaches nobody: the same as a pump never touched
     abOn_[static_cast<size_t>(p)] = false;         // ALL BACK ON must not switch it on again
     int used = 0;
