@@ -3,6 +3,7 @@
 // project's cache (UI thread) and the voice (audio thread); the voice plays it ONE-SHOT: at the pitch of the step's note
 // (patch.root plays it unchanged), from patch.start, for patch.decay of the rest, with a short attack and a click-free end.
 // A new hit cuts the previous one (mono) unless patch.poly, which allows 4 hits at once. Cubic interpolation.
+#include "Envelope.h"
 #include "SynthFilter.h"
 #include "TempoName.h"
 #include "Types.h"
@@ -102,13 +103,14 @@ public:
         starts[n] = b;
         return n;
     }
-    void NoteOn(int note, float velocity, int engineRate) {
+    // `gateFrames`: how long the step holds the note (ENV: SUSTAIN until then, then RELEASE); < 0 = no gate (HEAR, a live hit).
+    void NoteOn(int note, float velocity, int engineRate, double gateFrames = -1.0) {
         if (!sample_ || sample_->frames() < 2) return;
         double a0, b0; Region(a0, b0);
         if (patch_.mode == 2) {   // LOOP plays by itself (LoopRestart): a note does nothing, except for a synth (keyed): it starts the loop over, at the note's pitch
             if (!keyed_) return;
             for (Voice& v : voices_) if (v.active && v.loop) v.killStep = 1.0f / std::max(8.0f, 0.003f * static_cast<float>(engineRate));
-            StartVoice(a0, b0, (note - patch_.root) / 12.0, velocity, engineRate, true, FitFactor(a0, b0));
+            StartVoice(a0, b0, (note - patch_.root) / 12.0, velocity, engineRate, true, FitFactor(a0, b0), gateFrames);
             return;
         }
         double a = a0, b = b0;
@@ -118,7 +120,7 @@ public:
             if (idx < 0 || idx >= n) return;
             a = st[idx]; b = st[idx + 1];
         }
-        StartVoice(a, b, patch_.mode == 1 ? 0.0 : (note - patch_.root) / 12.0, velocity, engineRate, false, FitFactor(a0, b0));
+        StartVoice(a, b, patch_.mode == 1 ? 0.0 : (note - patch_.root) / 12.0, velocity, engineRate, false, FitFactor(a0, b0), gateFrames);
     }
     // LOOP: starts (or restarts) the loop at its beginning; called when the transport starts and when the scene's sample changes.
     void LoopRestart(int engineRate) {
@@ -139,9 +141,15 @@ public:
     void Render(float* out, int frames, int engineRate) {
         const float fadeLen = std::max(16.0f, 0.004f * static_cast<float>(engineRate));
         const bool filterOut = FilterOut();   // the filter is wide open for every voice: the samples pass untouched, nothing to compute
+        const bool lfoOn = patch_.lfoTarget != 0 && patch_.lfoDepth > 0.0f;
+        const bool chunked = !filterOut || lfoOn;   // the slow things (filter, LFO) move once per chunk
         const float chunkDt = static_cast<float>(kFilterChunk) / static_cast<float>(std::max(1, engineRate));
+        const float dtS = 1.0f / static_cast<float>(std::max(1, engineRate));
+        const double lfoStep = static_cast<double>(patch_.lfoRate) / std::max(1, engineRate);   // LFO phase per output sample
         for (Voice& v : voices_) {
             if (!v.active) continue;
+            const bool vChunked = chunked || v.filtering;   // a voice still filtering glides open first (UpdateFilter lets go at the top): no click
+            if (!vChunked) { v.lfoPitch = 1.0; v.lfoVol = 1.0f; }
             const SampleData& s = *v.sample;
             const int n = s.frames(), ch = s.channels;
             auto at = [&](int i, int c) -> float {
@@ -186,27 +194,40 @@ public:
                         l = l * (1.0f - t) + l2 * t; r = r * (1.0f - t) + r2 * t;
                     }
                 }
-                // attack in, end out (the last few ms of the played part), quick kill when a mono hit is cut
-                v.env = std::min(1.0f, v.env + v.attackStep);
+                // ENV (attack in, decay to sustain, release when the step ends), end out (the last few ms of the played part), quick kill when a mono hit is cut
+                if (v.loop) v.env = std::min(1.0f, v.env + v.attackStep);
+                else if (!AdvanceEnv(v, dtS)) { v.active = false; break; }
                 const double toEnd = v.inc > 0 ? (v.b - v.pos) : (v.pos - v.a);
                 const float endFade = v.loop ? 1.0f : static_cast<float>(std::min(1.0, toEnd / std::max(1e-6, std::fabs(v.inc) * fadeLen)));
                 if (v.killStep > 0.0f) { v.kill -= v.killStep; if (v.kill <= 0.0f) { v.active = false; break; } }
-                if (!filterOut || v.filtering) {   // a voice still filtering glides open first (UpdateFilter lets go at the top): no click
-                    if (v.chunkLeft <= 0) { UpdateFilter(v, chunkDt, engineRate); v.chunkLeft = kFilterChunk; }
+                if (vChunked) {
+                    if (v.chunkLeft <= 0) {
+                        float cutMul = 1.0f;
+                        v.lfoPitch = 1.0; v.lfoVol = 1.0f;
+                        if (lfoOn) {
+                            const float lv = LfoValue(lfoPhase_ + lfoStep * i) * patch_.lfoDepth;
+                            if (patch_.lfoTarget == 1) cutMul = std::exp2(lv * 3.0f);              // CUTOFF: +-3 octaves at full depth (as the synths)
+                            else if (patch_.lfoTarget == 2 && !v.loop) v.lfoPitch = std::exp2(static_cast<double>(lv));   // PITCH: +-1 octave (not a LOOP: the mean of exp2 is above 1, it would drift off the beat)
+                            else if (patch_.lfoTarget == 3) v.lfoVol = std::max(0.0f, 1.0f + lv);      // VOLUME
+                        }
+                        if (!filterOut || v.filtering) UpdateFilter(v, chunkDt, engineRate, cutMul);
+                        v.chunkLeft = kFilterChunk;
+                    }
                     --v.chunkLeft;
                     if (v.filtering) { l = v.flt[0].Process(l); r = v.flt[1].Process(r); }
                 }
-                const float g = v.gain * v.env * endFade * v.kill;
+                const float g = v.gain * v.env * endFade * v.kill * v.lfoVol;
                 out[static_cast<size_t>(i) * 2 + 0] += l * g;
                 out[static_cast<size_t>(i) * 2 + 1] += r * g;
-                v.pos += v.inc * pitchMul_;
+                v.pos += v.inc * pitchMul_ * v.lfoPitch;
             }
             if (!v.active) v.sample.reset();
         }
+        if (lfoOn) { lfoPhase_ += lfoStep * frames; lfoPhase_ -= std::floor(lfoPhase_); }
     }
 
 private:
-    void StartVoice(double a, double b, double semitones, float velocity, int engineRate, bool loop, double fit) {
+    void StartVoice(double a, double b, double semitones, float velocity, int engineRate, bool loop, double fit, double gateFrames = -1.0) {
         if (!patch_.poly && !loop) for (Voice& v : voices_) if (v.active && !v.loop) v.killStep = 1.0f / std::max(8.0f, 0.003f * static_cast<float>(engineRate));   // quick fade, not a click
         Voice* slot = nullptr;
         for (Voice& v : voices_) if (!v.active) { slot = &v; break; }
@@ -228,6 +249,8 @@ private:
         slot->ktSemi = static_cast<float>(semitones * 12.0);   // `semitones` is in octaves here (see NoteOn)
         slot->envT = 0.0f; slot->chunkLeft = 0; slot->cutoffSmooth = -1.0f; slot->filtering = false;
         slot->flt[0].Reset(); slot->flt[1].Reset();
+        slot->stage = 0; slot->stageT = 0.0f; slot->relStart = 0.0f; slot->lfoPitch = 1.0; slot->lfoVol = 1.0f;
+        slot->gateLeft = loop || patch_.ReleaseIsEnd() ? -1.0 : gateFrames;   // RELEASE END: the step's length is not used
     }
     struct Voice {
         bool loop = false;          // v44.52: a LOOP voice wraps at the end of the played part and follows START / LENGTH / the tempo live
@@ -241,6 +264,10 @@ private:
         int chunkLeft = 0;
         bool filtering = false;
         std::array<SynthFilter, 2> flt;
+        // the ENV of this hit: 0 attack, 1 decay, 2 sustain, 3 release; frames until the step lets go (< 0 = never); the LFO now
+        int stage = 0;
+        float stageT = 0, relStart = 0, lfoVol = 1;
+        double gateLeft = -1, lfoPitch = 1;
     };
     static constexpr int kFilterChunk = 32;   // the filter's envelope and coefficients move once per 32 samples (< 1 ms)
     static SynthFilter::Mode FilterMode(int type) {
@@ -248,18 +275,19 @@ private:
     }
     // True when no voice can be coloured by the filter: a low-pass wide open with no resonance, nothing that could pull it down.
     bool FilterOut() const {
-        return patch_.filterType != 3 && patch_.cutoffHz >= kSamplerFilterOpenHz && patch_.keytrack <= 0.0f && modCutoffOct_ >= 0.0f
+        return !(patch_.lfoTarget == 1 && patch_.lfoDepth > 0.0f) && patch_.filterType != 3 && patch_.cutoffHz >= kSamplerFilterOpenHz && patch_.keytrack <= 0.0f && modCutoffOct_ >= 0.0f
             && patch_.resonance + std::max(0.0f, modRes_) <= 0.2f;
     }
     // The cutoff of one voice now: CUTOFF, opened by ENV AMT over F.DECAY since the hit, by KEYTRK above ROOT, moved by the parameter rows.
     // Same law as the synths (SampleSynth / SubtractiveSynth): ENV AMT 100 % opens it 5x at the hit.
-    void UpdateFilter(Voice& v, float dt, int engineRate) {
+    void UpdateFilter(Voice& v, float dt, int engineRate, float lfoCutMul = 1.0f) {
         v.envT += dt;
         const float sr = static_cast<float>(std::max(1, engineRate));
         float fc = patch_.cutoffHz;
         if (patch_.filterEnv > 0.0f) fc *= 1.0f + patch_.filterEnv * 4.0f * std::exp(-v.envT / std::max(0.005f, patch_.filterDecay));
         if (patch_.keytrack > 0.0f && v.ktSemi != 0.0f) fc *= std::exp2(patch_.keytrack * v.ktSemi / 12.0f);
         if (modCutoffOct_ != 0.0f) fc *= std::exp2(modCutoffOct_);
+        fc *= lfoCutMul;
         fc = std::clamp(fc, 20.0f, sr * 0.45f);
         if (v.cutoffSmooth < 0.0f) v.cutoffSmooth = fc;
         else v.cutoffSmooth += (fc - v.cutoffSmooth) * (1.0f - std::exp(-dt / 0.004f));
@@ -271,8 +299,49 @@ private:
         v.flt[0].Coeffs(m, v.cutoffSmooth, res, sr); v.flt[1].Coeffs(m, v.cutoffSmooth, res, sr);
         v.filtering = true;
     }
+    // One sample of the ENV of a (non-loop) voice. Returns false when the release has ended (the voice is over).
+    // With SUSTAIN 100 % and RELEASE END this is exactly the old attack ramp (the level climbs to 1 and stays there).
+    bool AdvanceEnv(Voice& v, float dt) {
+        if (v.gateLeft >= 0.0 && v.stage < 3) {
+            v.gateLeft -= 1.0;
+            if (v.gateLeft <= 0.0) { v.stage = 3; v.stageT = 0.0f; v.relStart = v.env; }
+        }
+        switch (v.stage) {
+            case 0:
+                v.env = std::min(1.0f, v.env + v.attackStep);
+                if (v.env >= 1.0f) { v.stage = patch_.sustain < 1.0f ? 1 : 2; v.stageT = 0.0f; }
+                break;
+            case 1: {
+                const float span = std::max(0.005f, patch_.envDecay);
+                v.stageT += dt;
+                v.env = 1.0f + (patch_.sustain - 1.0f) * std::min(1.0f, v.stageT / span);
+                if (v.stageT >= span) v.stage = 2;
+                break;
+            }
+            case 2: v.env = patch_.sustain; break;
+            default: {
+                const float span = std::max(0.004f, patch_.release);
+                v.stageT += dt;
+                const float t = std::min(1.0f, v.stageT / span);
+                v.env = v.relStart * (1.0f - EnvShape(t, span));
+                if (t >= 1.0f) return false;
+                break;
+            }
+        }
+        return true;
+    }
+    float LfoValue(double phase) const {   // -1..1, the same shapes as the synths' LFO
+        phase -= std::floor(phase);
+        switch (patch_.lfoShape) {
+            case 1: { const double t = phase < 0.5 ? phase * 2.0 : (1.0 - phase) * 2.0; return static_cast<float>(t * 2.0 - 1.0); }
+            case 2: return static_cast<float>(2.0 * phase - 1.0);
+            case 3: return phase < 0.5 ? 1.0f : -1.0f;
+            default: return static_cast<float>(std::sin(6.283185307179586 * phase));
+        }
+    }
     SamplePtr sample_;
     SamplerPatch patch_;
+    double lfoPhase_ = 0.0;
     double bpm_ = 120.0;
     bool keyed_ = false;
     double pitchMul_ = 1.0, detuneCents_ = 0.0;

@@ -190,6 +190,7 @@ int main(int argc, char** argv) {
                 case 2: sp.file = "gone.wav"; a.SyncSceneSamples(true); break;   // a file that is not there: silence, no crash
                 case 3: sp.root = static_cast<int8_t>(24 + R(73)); sp.start = R(4) ? R(96) / 100.0f : 0.95f; sp.attackMs = static_cast<float>(R(201)); sp.decay = 0.02f + R(99) / 100.0f; sp.poly = R(2); sp.reverse = R(2);
                         if (R(2)) { sp.cutoffHz = R(4) ? 20.0f + static_cast<float>(R(19981)) : kSamplerFilterOpenHz; sp.resonance = R(100) / 100.0f; sp.filterType = static_cast<uint8_t>(R(kNumSamplerFilterTypes)); sp.filterEnv = R(101) / 100.0f; sp.filterDecay = 0.01f + R(200) / 100.0f; sp.keytrack = R(101) / 100.0f; }   // format 15: the sampler FILTER
+                        if (R(2)) { sp.attackMs = static_cast<float>(R(2001)); sp.envDecay = 0.005f + R(400) / 100.0f; sp.sustain = R(101) / 100.0f; sp.release = R(3) ? 0.005f + R(400) / 100.0f : kSamplerReleaseEnd; sp.lfoTarget = static_cast<uint8_t>(R(kNumSamplerLfoTargets)); sp.lfoRate = 0.05f + R(2000) / 100.0f; sp.lfoDepth = R(101) / 100.0f; sp.lfoShape = static_cast<uint8_t>(R(kNumSamplerLfoShapes)); }   // format 17: ENV + LFO
                         a.PushEditedSamplerToEngine(); break;
                 case 4: for (int k = 0, c = 1 + R(6); k < c; ++k) a.ToggleStep(kSamplerTrackIndex, R(kMaxSteps)); break;
                 case 5: a.SwToggleMute(-1, kSamplerTrackIndex); break;

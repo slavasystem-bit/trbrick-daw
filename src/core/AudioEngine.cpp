@@ -157,9 +157,9 @@ void AudioEngine::SynthNoteOn(int synthIndex, int midiNote, float velocity, bool
     if (!slide) PumpSourceHit(kNumDrumTracks + synthIndex);   // a slide is a legato glide into the next note, not a new hit
 }
 
-void AudioEngine::SamplerNoteOn(int midiNote, float velocity) {
+void AudioEngine::SamplerNoteOn(int midiNote, float velocity, double gateFrames) {
     std::lock_guard<std::mutex> lock(mutex_);
-    sampler_.NoteOn(midiNote, velocity, sampleRate_);
+    sampler_.NoteOn(midiNote, velocity, sampleRate_, gateFrames);
     PumpSourceHit(kSamplerTrackIndex);
 }
 

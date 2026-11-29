@@ -49,7 +49,7 @@ public:
     ChordVoice& Chord() { return chordVoice_; }
     // v44.50: the SAMPLER track (the 11th instrument). The sample is an immutable shared buffer prepared on the UI thread; every call
     // takes the engine lock, so none of them can overlap a Render() block.
-    void SamplerNoteOn(int midiNote, float velocity);
+    void SamplerNoteOn(int midiNote, float velocity, double gateFrames = -1.0);   // gateFrames: how long the step holds the note (sampler ENV), < 0 = no gate
     void SamplerSet(const SamplePtr& sample, const SamplerPatch& patch);
     void SamplerSetTempo(double bpm);       // v44.52: SLICES / LOOP fit whole bars of this tempo
     void SamplerLoopRestart();              // v44.52: the LOOP starts again from its beginning (transport start, new scene sample)

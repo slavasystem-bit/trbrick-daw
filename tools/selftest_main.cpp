@@ -6733,6 +6733,26 @@ int main(int argc, char** argv) {
             int last = 0; for (int i = 0; i < 44100; ++i) if (std::fabs(buf[static_cast<size_t>(i) * 2]) > 0.02f) last = i;
             check(last > 9000 && last < 13500, "v44.50: the note is the pitch: an octave above the root plays the 0.5 s sample in about 0.25 s");
             a.sequencer.Stop();
+            {   // format 17: the step's length is the gate of the sampler ENV (SUSTAIN while it lasts, then RELEASE); RELEASE END ignores it
+                pat.tracks[kSamplerTrackIndex].steps[0].note = 60; pat.stepsPerBeat = 4;
+                auto lastSound = [&](int lenSteps, float release) {
+                    pat.tracks[kSamplerTrackIndex].steps[0].lengthSteps = static_cast<uint8_t>(lenSteps);
+                    pat.samplerPatch.release = release; pat.samplerPatch.sustain = 1.0f;
+                    a.sequencer.ApplySceneSound(a.sequencer.PlayPatternIndex());
+                    a.sequencer.Play();
+                    std::fill(buf.begin(), buf.end(), 0.0f);
+                    for (int r = 0; r < 44100; r += 256) a.sequencer.RenderAndAdvance(buf.data() + static_cast<size_t>(r) * 2, std::min(256, 44100 - r), kSampleRate);
+                    a.sequencer.Stop();
+                    int lastAt = 0; for (int i = 0; i < 44100; ++i) if (std::fabs(buf[static_cast<size_t>(i) * 2]) > 0.002f) lastAt = i;
+                    return lastAt; };
+                const double stepFrames = kSampleRate * 60.0 / 120.0 / 4.0;   // a 16th at 120 BPM
+                const int one = lastSound(1, 0.02f), two = lastSound(2, 0.02f), endless = lastSound(1, kSamplerReleaseEnd);
+                check(one > stepFrames * 0.9 && one < stepFrames + 0.03 * kSampleRate && two > stepFrames * 1.9 && two < 2 * stepFrames + 0.03 * kSampleRate,
+                      "sampler ENV: a step one 16th long lets go after one 16th (+ RELEASE), two 16ths after two");
+                check(endless > 0.45 * kSampleRate, "sampler ENV: RELEASE END plays the whole 0.5 s sample whatever the step's length (as before)");
+                pat.samplerPatch.release = kSamplerReleaseEnd; pat.tracks[kSamplerTrackIndex].steps[0].lengthSteps = 1;
+                a.sequencer.ApplySceneSound(a.sequencer.PlayPatternIndex());
+            }
             a.SetMuteScene(kSamplerTrackIndex, true);
             { std::vector<float> warm(4096 * 2, 0.0f); for (int r = 0; r < 4096; r += 256) a.sequencer.RenderAndAdvance(warm.data(), 256, kSampleRate); }   // the mute is a short ramp
             a.sequencer.Play();
@@ -6934,6 +6954,45 @@ int main(int argc, char** argv) {
         check(SamplerToString(plain) == "a.wav|60|0|1|1|0|0" && SamplerFromString("a.wav|60|0|1|1|0|0").FilterIsDefault(), "sampler filter: a sampler without a filter writes the same line as before and an old line reads as OPEN");
         const SamplerPatch bad = SamplerFromString("a.wav|60|0|1|1|0|0|0|0|0|8|-1||fc:nan,fr:7,ft:9,zz:1,fe:-3,fd:0,fk:2");
         check(bad.cutoffHz == kSamplerFilterOpenHz && bad.resonance == 0.99f && bad.filterType == 3 && bad.filterEnv == 0.0f && bad.filterDecay == 0.01f && bad.keytrack == 1.0f, "sampler filter: damaged values are clamped or skipped, unknown names ignored");
+        {   // ---- format 17: the sampler ENV + LFO (on a steady sample, so the level is the envelope) ----
+            auto dc = std::make_shared<SampleData>(); dc->channels = 1; dc->sampleRate = kSampleRate; dc->data.assign(static_cast<size_t>(kSampleRate) * 2, 0.5f);
+            const SamplePtr dptr = dc;
+            auto lvl = [&](const SamplerPatch& p, int frames, double gate) {
+                SamplerVoice v; v.SetSample(dptr); v.SetPatch(p); v.NoteOn(p.root, 1.0f, kSampleRate, gate);
+                std::vector<float> o(static_cast<size_t>(frames) * 2, 0.0f);
+                for (int at = 0; at < frames; at += 256) v.Render(o.data() + static_cast<size_t>(at) * 2, std::min(256, frames - at), kSampleRate);
+                return o; };
+            auto at = [](const std::vector<float>& o, double sec) { return o[static_cast<size_t>(sec * kSampleRate) * 2]; };
+            SamplerPatch e0; e0.attackMs = 0.0f;
+            check(e0.EnvLfoIsDefault() && e0.ReleaseIsEnd() && lvl(e0, 20000, 2000.0) == lvl(e0, 20000, -1.0), "sampler ENV: by default (SUSTAIN 100 %, RELEASE END) the step's length changes nothing");
+            SamplerPatch ds = e0; ds.sustain = 0.4f; ds.envDecay = 0.1f;
+            const std::vector<float> dso = lvl(ds, 24000, -1.0);
+            check(std::fabs(at(dso, 0.0005) - 0.5f) < 0.02f && std::fabs(at(dso, 0.05) - 0.35f) < 0.02f && std::fabs(at(dso, 0.3) - 0.2f) < 0.01f, "sampler ENV: DECAY falls to SUSTAIN and stays there");
+            SamplerPatch rl = e0; rl.release = 0.05f;
+            const std::vector<float> rlo = lvl(rl, 24000, 0.1 * kSampleRate);
+            check(std::fabs(at(rlo, 0.09) - 0.5f) < 0.01f && at(rlo, 0.125) < 0.4f && at(rlo, 0.125) > 0.05f && at(rlo, 0.2) == 0.0f, "sampler ENV: the gate ends, RELEASE fades out, then the voice is over");
+            SamplerPatch ak = e0; ak.attackMs = 1500.0f;
+            check(at(lvl(ak, 48000, -1.0), 0.75) > 0.2f && at(lvl(ak, 48000, -1.0), 0.75) < 0.3f, "sampler ENV: ATTACK can be 1.5 s");
+            SamplerPatch lv = e0; lv.lfoTarget = 3; lv.lfoShape = 3; lv.lfoDepth = 1.0f; lv.lfoRate = 10.0f;
+            const std::vector<float> lvo = lvl(lv, 24000, -1.0);
+            float lmin = 9, lmax = 0; for (size_t i = 2000; i < 20000; ++i) { lmin = std::min(lmin, lvo[i * 2]); lmax = std::max(lmax, lvo[i * 2]); }
+            check(lmin < 0.01f && lmax > 0.95f, "sampler LFO: VOLUME, square, full depth swings between silence and double");
+            SamplerPatch lc = base; lc.lfoTarget = 1; lc.lfoDepth = 1.0f; lc.lfoRate = 4.0f;
+            check(hiE(hit(lc, 24000), 512, 24000) < hiE(dry, 512, 8192) * 0.8, "sampler LFO: CUTOFF moves an OPEN filter down");
+            SamplerPatch lp2 = e0; lp2.lfoTarget = 2; lp2.lfoDepth = 1.0f; lp2.lfoRate = 0.05f; lp2.lfoShape = 3;   // +1 octave held for 10 s: twice as fast
+            int lastLp = 0; { const std::vector<float> o = lvl(lp2, 96000, -1.0); for (int i = 0; i < 96000; ++i) if (o[static_cast<size_t>(i) * 2] != 0.0f) lastLp = i; }
+            check(lastLp > 0.95 * kSampleRate && lastLp < 1.05 * kSampleRate, "sampler LFO: PITCH up an octave plays the 2 s sample in 1 s");
+            {   // a LOOP stays on the beat: the PITCH LFO does not move it (its mean speed would drift)
+                SamplerPatch lo = e0; lo.mode = 2; lo.fitBars = -1; lo.decay = 0.25f;
+                SamplerPatch lop = lo; lop.lfoTarget = 2; lop.lfoDepth = 1.0f; lop.lfoRate = 3.0f;
+                auto loopRun = [&](const SamplerPatch& p) { SamplerVoice v; v.SetSample(sptr); v.SetPatch(p); v.LoopRestart(kSampleRate); std::vector<float> o(20000 * 2, 0.0f); for (int k = 0; k < 20000; k += 256) v.Render(o.data() + static_cast<size_t>(k) * 2, std::min(256, 20000 - k), kSampleRate); return o; };
+                check(loopRun(lop) == loopRun(lo), "sampler LFO: PITCH leaves a LOOP alone (it stays on the beat)");
+            }
+            SamplerPatch tx2 = tx; tx2.envDecay = 0.7f; tx2.sustain = 0.25f; tx2.release = 1.5f; tx2.lfoTarget = 2; tx2.lfoRate = 6.5f; tx2.lfoDepth = 0.75f; tx2.lfoShape = 1; tx2.attackMs = 1500.0f;
+            check(SamplerFromString(SamplerToString(tx2)) == tx2, "sampler ENV + LFO: survive the text form (save / load)");
+            SamplerPatch only = plain; only.sustain = 0.5f;
+            check(SamplerFromString(SamplerToString(only)) == only && SamplerToString(only).find("es:0.5") != std::string::npos, "sampler ENV: an ENV without a filter is written too");
+        }
         check(AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Cutoff)) && AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Resonance)) && !AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Tune)),
               "sampler filter: CUTOFF and RESONANCE can be drawn for the sampler (TUNE still cannot)");
     }

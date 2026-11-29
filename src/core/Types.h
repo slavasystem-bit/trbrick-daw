@@ -593,12 +593,16 @@ struct SynthPatch {
 // ONE-SHOT plays the sample at the pitch of the step's note (`root` plays it unchanged); later modes add slices and loops.
 constexpr float kSamplerFilterOpenHz = 20000.0f;   // the top of the sampler's CUTOFF: OPEN, the filter is out of the sound
 constexpr int kNumSamplerFilterTypes = 4;
+constexpr float kSamplerReleaseEnd = 4.0f;       // the top of the sampler's RELEASE: END, the sample plays to its end
+constexpr int kNumSamplerLfoTargets = 4, kNumSamplerLfoShapes = 4;
+inline const char* SamplerLfoTargetName(int t) { static const char* const n[kNumSamplerLfoTargets] = {"OFF", "CUTOFF", "PITCH", "VOLUME"}; return t >= 0 && t < kNumSamplerLfoTargets ? n[t] : "OFF"; }
+inline const char* SamplerLfoShapeName(int t) { static const char* const n[kNumSamplerLfoShapes] = {"SINE", "TRI", "SAW", "SQUARE"}; return t >= 0 && t < kNumSamplerLfoShapes ? n[t] : "SINE"; }
 inline const char* SamplerFilterTypeName(int t) { static const char* const n[kNumSamplerFilterTypes] = {"LOW 12", "LOW 24", "ACID", "HIGH 12"}; return t >= 0 && t < kNumSamplerFilterTypes ? n[t] : "LOW 12"; }
 struct SamplerPatch {
     std::string file;            // name inside <project folder>/samples/, empty = no sample
     int8_t root = 60;            // MIDI note that plays the sample at its original pitch
     float start = 0.0f;          // 0..0.95, where in the sample the sound starts (fraction of its length)
-    float attackMs = 1.0f;       // 0..200
+    float attackMs = 1.0f;       // 0..2000 (ENV ATTACK; up to 200 before format 17)
     float decay = 1.0f;          // 0.02..1: fraction of the sample that plays (1 = to the end), faded out at the end
     bool poly = false;           // false: a new hit cuts the previous one (mono); true: up to 4 hits sound together
     bool reverse = false;
@@ -622,11 +626,24 @@ struct SamplerPatch {
     float filterEnv = 0.0f;      // 0..1: how far each hit opens the filter (ENV AMT)
     float filterDecay = 0.2f;    // 0.01..2 s: how fast it closes again (F.DECAY)
     float keytrack = 0.0f;       // 0..1: higher notes open it further
+    // Sampler ENV + LFO (format 17). ENV: the level of each hit: ATTACK (attackMs above), DECAY to SUSTAIN, held while the step lasts,
+    // then RELEASE. RELEASE at the top (kSamplerReleaseEnd) = END: the step's length is not used and the sample plays to its end, which
+    // with SUSTAIN 100 % is exactly the sampler from before. A LOOP keeps playing and is not shaped by the ENV (the LFO does move it).
+    float envDecay = 0.3f;       // 0.005..4 s
+    float sustain = 1.0f;        // 0..1
+    float release = kSamplerReleaseEnd;   // 0.005..4 s, kSamplerReleaseEnd = END
+    uint8_t lfoTarget = 0;       // 0 OFF, 1 CUTOFF, 2 PITCH, 3 VOLUME
+    float lfoRate = 2.0f;        // 0.05..20 Hz
+    float lfoDepth = 0.3f;       // 0..1
+    uint8_t lfoShape = 0;        // 0 SINE, 1 TRIANGLE, 2 SAW, 3 SQUARE
+    bool EnvLfoIsDefault() const { return envDecay == 0.3f && sustain == 1.0f && release == kSamplerReleaseEnd && lfoTarget == 0 && lfoRate == 2.0f && lfoDepth == 0.3f && lfoShape == 0; }
+    bool ReleaseIsEnd() const { return release >= kSamplerReleaseEnd; }
     bool FilterIsDefault() const { return cutoffHz == kSamplerFilterOpenHz && resonance == 0.0f && filterType == 0 && filterEnv == 0.0f && filterDecay == 0.2f && keytrack == 0.0f; }
     bool operator==(const SamplerPatch& o) const {
         return file == o.file && root == o.root && start == o.start && attackMs == o.attackMs && decay == o.decay && poly == o.poly && reverse == o.reverse && tuneCents == o.tuneCents && gainDb == o.gainDb
             && mode == o.mode && slices == o.slices && fitBars == o.fitBars && markCount == o.markCount && std::equal(marks.begin(), marks.begin() + markCount, o.marks.begin())
-            && cutoffHz == o.cutoffHz && resonance == o.resonance && filterType == o.filterType && filterEnv == o.filterEnv && filterDecay == o.filterDecay && keytrack == o.keytrack;
+            && cutoffHz == o.cutoffHz && resonance == o.resonance && filterType == o.filterType && filterEnv == o.filterEnv && filterDecay == o.filterDecay && keytrack == o.keytrack
+            && envDecay == o.envDecay && sustain == o.sustain && release == o.release && lfoTarget == o.lfoTarget && lfoRate == o.lfoRate && lfoDepth == o.lfoDepth && lfoShape == o.lfoShape;
     }
     bool operator!=(const SamplerPatch& o) const { return !(*this == o); }
 };
