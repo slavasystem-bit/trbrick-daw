@@ -13,6 +13,7 @@
 #include "core/Persistence.h"
 #include "core/ChordVoice.h"
 #include "core/TrackEq.h"
+#include "EqWidget.h"
 #include "imgui.h"
 #include "InfoLine.h"
 #include "core/Scales.h"
@@ -253,6 +254,14 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
     ImGui::Text("%s", TrackDisplayName(t).c_str());
     ImGui::SameLine(0, 8);
     ImGui::TextDisabled("%s", typeLabel);
+    {   // C3 part 3: M / S of this instrument, the same switches as on its row in the sequencer
+        ImGui::SameLine(0, 12);
+        if (ToggleButton("M##ctxm", app.TrackIsMuted(ti), ImVec2(24, 0), ToggleRed())) ToggleTrackMute(app, ti);
+        if (ImGui::IsItemHovered()) Hint("M: mute this instrument (the same switch as M on its row in the sequencer).");
+        ImGui::SameLine(0, 4);
+        if (ToggleButton("S##ctxs", app.TrackIsSolo(ti), ImVec2(24, 0))) ToggleTrackSolo(app, ti);
+        if (ImGui::IsItemHovered()) Hint("S: only this instrument plays (the same switch as S on its row in the sequencer).");
+    }
 
     if (t.type == TrackType::Chord) {
         ImGui::SameLine(0, 20);
@@ -279,179 +288,97 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
 }
 
 // ===========================================================================
-// shared bottom row: SENDS | INSERT FX | LENGTH
+// C3 part 3: OUTPUT -- the same block for every instrument (drum, sampler, synth, chord): LEVEL + PAN of the channel, and under
+// them how long the instrument's loop is (STEPS: SCENE = the scene's length, a number = its own) and its own SWING.
 // ===========================================================================
 
-void ContextPanel::DrawCommonRow(AppState& app, int ti) {
+void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
     Pattern& pat = app.CurrentPattern();
     Track& t = app.StepTrack(pat, ti);      // chord bank: the chord scene's own length
     auto& mt = app.EditMixer().tracks[ti];
     char buf[24];
-    cellSize_.x = 68.0f; // "PAN DEPTH" needs the extra width
-
-    BlockBegin("SENDS");
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.reverbSend * 100 + 0.5f));
-    FloatCell(app, "rev", "REVERB", mt.reverbSend, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::reverbSend, v); }, false, TsDef().reverbSend);
+    cellSize_.x = 62.0f;
+    BlockBegin("OUTPUT");
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.volume * 100 + 0.5f));
+    FloatCell(app, "tvol", "LEVEL", mt.volume, 0.0f, 1.0f, 1.0f / 64.0f, buf,
+              [&](float v) { SetChannelValue(app, ti, &ChannelMix::volume, v); }, false, TsDef().volume);
+    if (ImGui::IsItemHovered()) Hint("LEVEL of this instrument: the same fader as its row in the MIXER and LEVEL in MIX LAB.");
     ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.delaySend * 100 + 0.5f));
-    FloatCell(app, "del", "DELAY", mt.delaySend, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::delaySend, v); }, false, TsDef().delaySend);
-    BlockEnd();
-
-    BlockBegin("STEREO");
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.width * 100 + 0.5f));
-    FloatCell(app, "wid", "WIDTH", mt.width, 0.0f, 2.0f, 2.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::width, v); }, false, TsDef().width);
+    if (std::fabs(mt.pan) < 0.015f) std::snprintf(buf, sizeof(buf), "C");
+    else std::snprintf(buf, sizeof(buf), "%c%d", mt.pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(mt.pan) * 100 + 0.5f));
+    FloatCell(app, "tpan", "PAN", mt.pan, -1.0f, 1.0f, 1.0f / 32.0f, buf,
+              [&](float v) { SetChannelValue(app, ti, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); }, false, 0.0f);
+    ImGui::Dummy(ImVec2(1, 1));
+    // STEPS: the lowest position is SCENE (follow the scene's length, what POLY OFF was); the first step up from SCENE gives the
+    // instrument its own length equal to the scene's (nothing changes in the sound), then it counts from there.
+    const int trackLen = t.useOwnLength ? t.length : pat.masterLength;
+    if (t.useOwnLength) std::snprintf(buf, sizeof(buf), "%d", trackLen); else std::snprintf(buf, sizeof(buf), "SCENE");
+    FloatCell(app, "len", "STEPS", t.useOwnLength ? static_cast<float>(trackLen) : 0.0f, 0.0f, static_cast<float>(kMaxSteps), 1.0f, buf,
+              [&](float v) {
+                  if (v < 0.5f) { t.useOwnLength = false; return; }
+                  if (!t.useOwnLength) { t.useOwnLength = true; t.length = pat.masterLength; return; }
+                  t.length = std::clamp(static_cast<int>(v + 0.5f), 1, kMaxSteps);
+              }, false, 0.0f, true);
+    if (ImGui::IsItemHovered()) Hint("STEPS: how long this instrument's loop is. SCENE = as long as the scene (%d). A number = its own length, so it can run against the others (polymeter). Option+click = SCENE.", pat.masterLength);
     ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.spread * 100 + 0.5f));
-    FloatCell(app, "spr", "SPREAD", mt.spread, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::spread, v); }, false, TsDef().spread);
-    BlockEnd();
-
-    BlockBegin("INSERT FX");
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.insertDrive * 100 + 0.5f));
-    FloatCell(app, "drv", "DRIVE", mt.insertDrive, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::insertDrive, v); }, false, TsDef().insertDrive);
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%+d%%", static_cast<int>(std::lround(mt.insertEqTilt * 100)));
-    FloatCell(app, "eq", "EQ TILT", mt.insertEqTilt, -1.0f, 1.0f, 2.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::insertEqTilt, v); }, false, TsDef().insertEqTilt);
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.insertChorus * 100 + 0.5f));
-    FloatCell(app, "cho", "CHORUS", mt.insertChorus, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::insertChorus, v); }, false, TsDef().insertChorus);
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%.2fHZ", mt.autopanRate);
-    FloatCell(app, "apr", "PAN RATE", mt.autopanRate, 0.05f, 8.0f, 0.1f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::autopanRate, v); }, false, TsDef().autopanRate);
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.autopanDepth * 100 + 0.5f));
-    FloatCell(app, "apd", "PAN DEPTH", mt.autopanDepth, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::autopanDepth, v); }, false, TsDef().autopanDepth);
-    BlockEnd();
-
-    BlockBegin("LENGTH / FEEL");
-    int polyStep = DiscreteCell("poly", "POLY", t.useOwnLength ? "ON" : "OFF");
-    if (polyStep != 0) {
-        app.PushUndo();
-        t.useOwnLength = !t.useOwnLength;
-        if (t.useOwnLength) t.length = pat.masterLength;
-    }
-    ImGui::SameLine(0, 6);
-    int trackLen = t.useOwnLength ? t.length : pat.masterLength;
-    std::snprintf(buf, sizeof(buf), "%d", trackLen);
-    FloatCell(app, "len", "STEPS", static_cast<float>(trackLen), 1.0f, static_cast<float>(kMaxSteps), 1.0f, buf,
-              [&](float v) { t.useOwnLength = true; t.length = std::clamp(static_cast<int>(v + 0.5f), 1, kMaxSteps); }, false, static_cast<float>(pat.masterLength));
     // v39: this track's own swing; the lowest position means "follow the scene swing" (shown as SCENE)
-    ImGui::SameLine(0, 6);
     if (t.swing < 0.0f) std::snprintf(buf, sizeof(buf), "SCENE");
     else std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(t.swing * 100.0f + 0.5f));
     FloatCell(app, "tsw", "SWING", t.swing < 0.0f ? -0.01f : t.swing, -0.01f, 0.75f, 0.01f, buf,
               [&](float v) { t.swing = v < 0.0f ? -1.0f : std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 0.75f); }, false, -0.01f, true);
-    BlockEnd(false);
+    BlockEnd(true);
 }
 
 // ===========================================================================
-// channel EQ (v29): HPF + low shelf + mid bell + high shelf, with a response curve
+// C3 part 3: the CHANNEL tab -- everything the "desk" does to this instrument, in one place and one order:
+//   [ EQ picture ] | LOW CUT | LOW SHELF | MID BELL | HIGH SHELF | FLAT
+//                  | SENDS   | STEREO    | INSERT FX
+// The EQ picture is the shared one (EqWidget.h), the same drawing and gestures as MIX LAB > CHANNEL.
 // ===========================================================================
 
-void ContextPanel::DrawEq(AppState& app, int ti, float availW) {
+void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     using namespace t8;
     auto& mt = app.EditMixer().tracks[ti];
     const TrackEqParams ep = TrackEqOf(mt);
-    const double sr = std::max(8000, app.engine.SampleRate());
     char buf[32];
-
-    auto setF = [&](float ChannelMix::*field, float v) {
-        SetChannelValue(app, ti, field, v);
-    };
+    auto setF = [&](float ChannelMix::*field, float v) { SetChannelValue(app, ti, field, v); };
     auto fmtHz = [](char* b, size_t n, float f) {
         if (f >= 1000.0f) std::snprintf(b, n, "%.1fK", f / 1000.0f); else std::snprintf(b, n, "%.0fHZ", f);
     };
 
-    // ---- response curve (drag the dots; wheel = mid Q; double-click a dot = flatten it) ----
-    const float cw = 250.0f;
-    const float ch = std::max(64.0f, cellSize_.y + 8.0f);
+    const float keepH = cellSize_.y;
+    cellSize_.y = 46.0f;                                   // two rows fit the block's height (no scrollbar at 1440 x 900)
+    const float rowH = ImGui::GetTextLineHeightWithSpacing() + cellSize_.y + ImGui::GetStyle().ItemSpacing.y;
+    const float curveW = std::clamp(availW * 0.22f, 170.0f, 240.0f);
+    const float curveH = rowH * 2.0f - ImGui::GetTextLineHeightWithSpacing() - 6.0f;
+
+    // ---- the EQ picture (drag a dot; wheel = mid Q; double-click a dot = that band off / flat) ----
     BlockBegin("EQ");
-    ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImVec2 p1(p0.x + cw, p0.y + ch);
-    ImGui::InvisibleButton("##eqcurve", ImVec2(cw, ch));
-    const bool hov = ImGui::IsItemHovered();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p0, p1, vis::kInset, 5.0f);
-    const float lo20 = std::log10(20.0f), span = std::log10(20000.0f) - lo20;
-    auto fx = [&](float f) { return p0.x + (std::log10(std::clamp(f, 20.0f, 20000.0f)) - lo20) / span * cw; };
-    auto gy = [&](float db) { return p0.y + ch * 0.5f - std::clamp(db, -kEqMaxDb, kEqMaxDb) / kEqMaxDb * (ch * 0.5f - 4.0f); };
-    for (float f : {50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f})
-        dl->AddLine(ImVec2(fx(f), p0.y + 1), ImVec2(fx(f), p1.y - 1), (f == 100.0f || f == 1000.0f || f == 10000.0f) ? vis::kLine : IM_COL32(40, 42, 54, 255), 1.0f);
-    for (float d : {-10.0f, 10.0f}) dl->AddLine(ImVec2(p0.x + 1, gy(d)), ImVec2(p1.x - 1, gy(d)), IM_COL32(40, 42, 54, 255), 1.0f);
-    dl->AddLine(ImVec2(p0.x + 1, gy(0)), ImVec2(p1.x - 1, gy(0)), vis::kLineHi, 1.0f);
-    {
-        ImVec2 pts[121];
-        for (int i = 0; i <= 120; ++i) {
-            float f = std::pow(10.0f, lo20 + span * i / 120.0f);
-            pts[i] = ImVec2(p0.x + cw * i / 120.0f, gy(static_cast<float>(TrackEqResponseDb(ep, sr, f))));
-        }
-        dl->PushClipRect(p0, p1, true);
-        dl->AddPolyline(pts, 121, ep.Flat() ? vis::kTextDim : vis::kAccent, ImDrawFlags_None, 2.0f);
-        dl->PopClipRect();
-    }
-    struct Node { float f; bool on; };
-    const Node nodes[4] = {{ep.hpfHz, ep.HpfOn()}, {ep.lowHz, ep.lowDb != 0.0f}, {ep.midHz, ep.midDb != 0.0f}, {ep.highHz, ep.highDb != 0.0f}};
-    ImVec2 npos[4];
-    for (int n = 0; n < 4; ++n) {
-        float f = nodes[n].f;
-        npos[n] = ImVec2(fx(f), gy(static_cast<float>(TrackEqResponseDb(ep, sr, f))));
-        if (n == 0 && !nodes[0].on) npos[0] = ImVec2(fx(20.0f) + 6.0f, gy(0));
-        if (n != 0 && !nodes[n].on) npos[n].y = gy(0);
-    }
-    ImVec2 mp = ImGui::GetIO().MousePos;
-    auto nearestNode = [&]() { int best = 0; float bd = 1e9f; for (int n = 0; n < 4; ++n) { float d = std::fabs(mp.x - npos[n].x) + 0.35f * std::fabs(mp.y - npos[n].y); if (d < bd) { bd = d; best = n; } } return best; };
-    const int hoverNode = hov ? nearestNode() : -1;
-    static const ImU32 kNodeCol[4] = {IM_COL32(240, 110, 110, 255), IM_COL32(95, 220, 200, 255), IM_COL32(242, 163, 61, 255), IM_COL32(150, 170, 255, 255)};
-    for (int n = 0; n < 4; ++n) {
-        float r = (n == hoverNode || n == eqDrag_) ? 6.0f : 4.5f;
-        if (nodes[n].on) dl->AddCircleFilled(npos[n], r, kNodeCol[n]); else dl->AddCircle(npos[n], r, kNodeCol[n], 0, 1.5f);
-    }
-    dl->AddText(nullptr, 10.0f, ImVec2(p0.x + 3, p0.y + 1), vis::kTextDim, "+15");
-    dl->AddText(nullptr, 10.0f, ImVec2(p0.x + 3, p1.y - 12), vis::kTextDim, "-15 dB");
-    dl->AddText(nullptr, 10.0f, ImVec2(fx(100.0f) + 2, p1.y - 12), vis::kTextDim, "100");
-    dl->AddText(nullptr, 10.0f, ImVec2(fx(1000.0f) + 2, p1.y - 12), vis::kTextDim, "1k");
-    dl->AddText(nullptr, 10.0f, ImVec2(fx(10000.0f) + 2, p1.y - 12), vis::kTextDim, "10k");
-    if (ImGui::IsItemActivated()) { eqDrag_ = nearestNode(); app.PushUndo(); }
-    if (ImGui::IsItemActive() && eqDrag_ >= 0 && !ImGui::IsMouseDoubleClicked(0)) {
-        float f = std::pow(10.0f, lo20 + span * std::clamp((mp.x - p0.x) / cw, 0.0f, 1.0f));
-        float db = std::clamp((p0.y + ch * 0.5f - mp.y) / (ch * 0.5f - 4.0f) * kEqMaxDb, -kEqMaxDb, kEqMaxDb);
-        db = std::round(db * 2.0f) / 2.0f;
-        switch (eqDrag_) {
-            case 0: setF(&ChannelMix::eqHpfHz, f < 22.0f ? 20.0f : std::clamp(f, 20.0f, 500.0f)); break;
-            case 1: setF(&ChannelMix::eqLowHz, f); setF(&ChannelMix::eqLowDb, db); break;
-            case 2: setF(&ChannelMix::eqMidHz, f); setF(&ChannelMix::eqMidDb, db); break;
-            default: setF(&ChannelMix::eqHighHz, f); setF(&ChannelMix::eqHighDb, db); break;
+    const EqGesture g = EqCurve("##eqcurve", ImVec2(curveW, curveH), ep, app.engine.SampleRate(), &eqDrag_, TrackDisplayName(app.CurrentPattern().tracks[ti]).c_str());
+    if (g.begin) app.PushUndo();
+    if (g.drag) {
+        switch (g.node) {
+            case 0: setF(&ChannelMix::eqHpfHz, g.hz); break;
+            case 1: setF(&ChannelMix::eqLowHz, g.hz); setF(&ChannelMix::eqLowDb, g.db); break;
+            case 2: setF(&ChannelMix::eqMidHz, g.hz); setF(&ChannelMix::eqMidDb, g.db); break;
+            default: setF(&ChannelMix::eqHighHz, g.hz); setF(&ChannelMix::eqHighDb, g.db); break;
         }
     }
-    if (!ImGui::IsMouseDown(0)) eqDrag_ = -1;
-    if (hov && ImGui::IsMouseDoubleClicked(0)) {   // flatten the node under the cursor
-        int n = nearestNode();
+    if (g.flatten) {
         app.PushUndo();
-        if (n == 0) setF(&ChannelMix::eqHpfHz, 20.0f);
-        else if (n == 1) setF(&ChannelMix::eqLowDb, 0.0f);
-        else if (n == 2) setF(&ChannelMix::eqMidDb, 0.0f);
+        if (g.node == 0) setF(&ChannelMix::eqHpfHz, 20.0f);
+        else if (g.node == 1) setF(&ChannelMix::eqLowDb, 0.0f);
+        else if (g.node == 2) setF(&ChannelMix::eqMidDb, 0.0f);
         else setF(&ChannelMix::eqHighDb, 0.0f);
-        eqDrag_ = -1;
     }
-    if (hov && ImGui::GetIO().MouseWheel != 0.0f) {   // wheel = mid band Q (width)
-        app.PushUndo();
-        setF(&ChannelMix::eqMidQ, mt.eqMidQ * std::pow(1.12f, ImGui::GetIO().MouseWheel));
-    }
-    if (hov && !ImGui::IsMouseDown(0))
-        Hint("Drag a dot: frequency (left / right) and gain (up / down)\nRed = low cut, teal = low shelf, orange = mid bell, blue = high shelf\nMouse wheel = width (Q) of the mid bell  -  double-click a dot = flatten it");
+    if (g.qMul != 1.0f) { app.PushUndo(); setF(&ChannelMix::eqMidQ, mt.eqMidQ * g.qMul); }
     BlockEnd(true);
 
-    // ---- cells ----
-    int cells = 10;
-    cellSize_.x = std::clamp((availW - cw - 5 * 19.0f - 6.0f * cells) / cells, 40.0f, 62.0f);
+    // ---- cells: row 1 = the EQ bands, row 2 = sends, stereo, insert FX ----
+    const float flatW = 46.0f;
+    const float rightW = ImGui::GetContentRegionAvail().x - 2.0f;
+    cellSize_.x = std::clamp((rightW - flatW - 5 * 6.0f - 4 * 18.0f) / 9.0f, 40.0f, 62.0f);
+    ImGui::BeginGroup();
     auto freqCell = [&](const char* id, const char* cap, float cur, float lo, float hi, float ChannelMix::*tf, bool offAtMin, float defHz) {
         const float def = std::log2(defHz);
         if (offAtMin && cur <= 20.5f) std::snprintf(buf, sizeof(buf), "OFF"); else fmtHz(buf, sizeof(buf), cur);
@@ -462,6 +389,10 @@ void ContextPanel::DrawEq(AppState& app, int ti, float availW) {
         std::snprintf(buf, sizeof(buf), "%+.1fDB", cur);
         FloatCell(app, id, "GAIN", cur, -kEqMaxDb, kEqMaxDb, 0.5f, buf,
                   [&, tf](float v) { SetChannelValue(app, ti, tf, std::round(v * 2.0f) / 2.0f); }, false, 0.0f);
+    };
+    auto pct = [&](const char* id, const char* cap, float cur, float hi, float ChannelMix::*tf, float def) {
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(cur * 100 + 0.5f));
+        FloatCell(app, id, cap, cur, 0.0f, hi, hi / 64.0f, buf, [&, tf](float v) { SetChannelValue(app, ti, tf, v); }, false, def);
     };
 
     BlockBegin("LOW CUT");
@@ -492,17 +423,50 @@ void ContextPanel::DrawEq(AppState& app, int ti, float availW) {
     ImGui::SameLine(0, 6);
     freqCell("hf", "FREQ", mt.eqHighHz, 1500.0f, 16000.0f, &ChannelMix::eqHighHz, false, TsDef().eqHighHz);
     BlockEnd(false);
-    ImGui::NewLine();
-    if (ImGui::Button("FLAT##eqflat")) {
+    ImGui::BeginGroup();
+    ImGui::Dummy(ImVec2(1, ImGui::GetTextLineHeightWithSpacing()));
+    if (ImGui::Button("FLAT##eqflat", ImVec2(flatW, 0))) {
         app.PushUndo();
         setF(&ChannelMix::eqHpfHz, 20.0f);
         setF(&ChannelMix::eqLowDb, 0.0f);
         setF(&ChannelMix::eqMidDb, 0.0f);
         setF(&ChannelMix::eqHighDb, 0.0f);
     }
-    if (ImGui::IsItemHovered()) Hint("Reset every band of this track's EQ (frequencies stay where they are)");
-    ImGui::SameLine(0, 10);
-    ImGui::TextDisabled("%s", ti >= kNumDrumTracks ? "Tip: a bass usually wants a 24 dB low cut at 30-40 Hz and a small dip around 200-300 Hz." : "Tip: cut the lows of hats / claps / perc (100-300 Hz) so only the kick and the bass own the bottom.");
+    if (ImGui::IsItemHovered()) Hint("FLAT: every band of this instrument's EQ off (the frequencies stay where they are). %s",
+                                     ti >= kNumDrumTracks ? "Tip: a bass usually wants a 24 dB low cut at 30-40 Hz and a small dip around 200-300 Hz."
+                                                          : "Tip: cut the lows of hats / claps / perc (100-300 Hz) so only the kick and the bass own the bottom.");
+    ImGui::EndGroup();
+
+    BlockBegin("SENDS");
+    pct("rev", "REVERB", mt.reverbSend, 1.0f, &ChannelMix::reverbSend, TsDef().reverbSend);
+    ImGui::SameLine(0, 6);
+    pct("del", "DELAY", mt.delaySend, 1.0f, &ChannelMix::delaySend, TsDef().delaySend);
+    BlockEnd();
+
+    BlockBegin("STEREO");
+    pct("wid", "WIDTH", mt.width, 2.0f, &ChannelMix::width, TsDef().width);
+    ImGui::SameLine(0, 6);
+    pct("spr", "SPREAD", mt.spread, 1.0f, &ChannelMix::spread, TsDef().spread);
+    BlockEnd();
+
+    BlockBegin("INSERT FX");
+    pct("drv", "DRIVE", mt.insertDrive, 1.0f, &ChannelMix::insertDrive, TsDef().insertDrive);
+    ImGui::SameLine(0, 6);
+    std::snprintf(buf, sizeof(buf), "%+d%%", static_cast<int>(std::lround(mt.insertEqTilt * 100)));
+    FloatCell(app, "eq", "EQ TILT", mt.insertEqTilt, -1.0f, 1.0f, 2.0f / 64.0f, buf,
+              [&](float v) { SetChannelValue(app, ti, &ChannelMix::insertEqTilt, v); }, false, TsDef().insertEqTilt);
+    ImGui::SameLine(0, 6);
+    pct("cho", "CHORUS", mt.insertChorus, 1.0f, &ChannelMix::insertChorus, TsDef().insertChorus);
+    ImGui::SameLine(0, 6);
+    std::snprintf(buf, sizeof(buf), "%.2fHZ", mt.autopanRate);
+    FloatCell(app, "apr", "PAN RATE", mt.autopanRate, 0.05f, 8.0f, 0.1f, buf,
+              [&](float v) { SetChannelValue(app, ti, &ChannelMix::autopanRate, v); }, false, TsDef().autopanRate);
+    ImGui::SameLine(0, 6);
+    pct("apd", "PAN DEPTH", mt.autopanDepth, 1.0f, &ChannelMix::autopanDepth, TsDef().autopanDepth);
+    BlockEnd(false);
+    ImGui::NewLine();
+    ImGui::EndGroup();
+    cellSize_.y = keepH;
 }
 
 // ===========================================================================
@@ -624,39 +588,23 @@ void ContextPanel::HearDrum(AppState& app, const Track& t, const std::shared_ptr
 }
 
 void ContextPanel::DrawDrum(AppState& app, int ti) {
-    Pattern& pat = app.CurrentPattern();
-    Track& t = pat.tracks[ti];
-    (void)t;
-    auto& mt = app.EditMixer().tracks[ti];
-    char buf[24];
-
     // ---- left: KIT + SAMPLE, then OUTPUT (the same two blocks a synth has: PRESET + OUTPUT) ----
     cellSize_.x = 62.0f;
     DrawKitBlock(app, ti, 262.0f);
-    BlockBegin("OUTPUT");
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.volume * 100 + 0.5f));
-    FloatCell(app, "tvol", "VOLUME", mt.volume, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::volume, v); }, false, TsDef().volume);
-    ImGui::SameLine(0, 6);
-    if (std::fabs(mt.pan) < 0.015f) std::snprintf(buf, sizeof(buf), "C");
-    else std::snprintf(buf, sizeof(buf), "%c%d", mt.pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(mt.pan) * 100 + 0.5f));
-    FloatCell(app, "tpan", "PAN", mt.pan, -1.0f, 1.0f, 1.0f / 32.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); }, false, 0.0f);
-    BlockEnd(true);
+    DrawOutputBlock(app, ti);
 
     // ---- right: tabs (same place, same size as the synth's) ----
-    static const char* kTabs[4] = {"VOICE", "EQ", "FX", "AUTO"};
+    static const char* kTabs[3] = {"VOICE", "CHANNEL", "AUTO"};   // C3 part 3: EQ + FX are one CHANNEL tab
     const float availW = ImGui::GetContentRegionAvail().x;
     ImGui::BeginGroup();
-    for (int tb = 0; tb < 4; ++tb) {
+    for (int tb = 0; tb < 3; ++tb) {
         if (tb > 0) ImGui::SameLine(0, 4);
         if (ToggleButton(kTabs[tb], drumTab_ == tb, ImVec2(78.0f, 0), ToggleTab())) { drumTab_ = tb; selCell_ = 0; }
     }
     ImGui::Dummy(ImVec2(1, 2));
     if (drumTab_ == 0) DrawDrumVoice(app, ti);
-    else if (drumTab_ == 1) DrawEq(app, ti, availW);
-    else if (drumTab_ == 3) DrawAuto(app, ti, availW);
-    else { cellSize_.x = 68.0f; DrawCommonRow(app, ti); ImGui::NewLine(); }
+    else if (drumTab_ == 1) DrawChannel(app, ti, availW);
+    else DrawAuto(app, ti, availW);
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(1, 4));
 }
@@ -965,33 +913,21 @@ void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std
 }
 
 void ContextPanel::DrawSampler(AppState& app, int ti) {
-    auto& mt = app.EditMixer().tracks[ti];
-    char buf[24];
     cellSize_.x = 62.0f;
     DrawSampleBlock(app, ti, 262.0f);
-    BlockBegin("OUTPUT");
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.volume * 100 + 0.5f));
-    FloatCell(app, "tvol", "VOLUME", mt.volume, 0.0f, 1.0f, 1.0f / 64.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::volume, v); }, false, TsDef().volume);
-    ImGui::SameLine(0, 6);
-    if (std::fabs(mt.pan) < 0.015f) std::snprintf(buf, sizeof(buf), "C");
-    else std::snprintf(buf, sizeof(buf), "%c%d", mt.pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(mt.pan) * 100 + 0.5f));
-    FloatCell(app, "tpan", "PAN", mt.pan, -1.0f, 1.0f, 1.0f / 32.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); }, false, 0.0f);
-    BlockEnd(true);
+    DrawOutputBlock(app, ti);
 
-    static const char* kTabs[4] = {"VOICE", "EQ", "FX", "AUTO"};
+    static const char* kTabs[3] = {"VOICE", "CHANNEL", "AUTO"};   // C3 part 3: EQ + FX are one CHANNEL tab
     const float availW = ImGui::GetContentRegionAvail().x;
     ImGui::BeginGroup();
-    for (int tb = 0; tb < 4; ++tb) {
+    for (int tb = 0; tb < 3; ++tb) {
         if (tb > 0) ImGui::SameLine(0, 4);
         if (ToggleButton(kTabs[tb], drumTab_ == tb, ImVec2(78.0f, 0), ToggleTab())) { drumTab_ = tb; selCell_ = 0; }
     }
     ImGui::Dummy(ImVec2(1, 2));
     if (drumTab_ == 0) DrawSamplerVoice(app, ti);
-    else if (drumTab_ == 1) DrawEq(app, ti, availW);
-    else if (drumTab_ == 3) DrawAuto(app, ti, availW);
-    else { cellSize_.x = 68.0f; DrawCommonRow(app, ti); ImGui::NewLine(); }
+    else if (drumTab_ == 1) DrawChannel(app, ti, availW);
+    else DrawAuto(app, ti, availW);
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(1, 4));
 }
@@ -1196,18 +1132,14 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
     const float presetW = 262.0f;
     cellSize_.x = 62.0f;
     DrawPresetBlock(app, ti, presetW);
-    if (!voice.empty()) {
-        BlockBegin("OUTPUT");
-        for (size_t i = 0; i < voice.size(); ++i) { if (i > 0) ImGui::SameLine(0, 6); PatchCell(app, ti, voice[i]); }
-        BlockEnd(true);
-    }
+    DrawOutputBlock(app, ti);   // C3 part 3: LEVEL + PAN of the channel (the patch's GLIDE and VOLUME are on the OSC tab, VOICE)
 
     // ---- right: tabs ----
-    static const char* kTabs[6] = {"OSC", "FILTER", "ENV + LFO", "EQ", "FX", "AUTO"};
+    static const char* kTabs[5] = {"OSC", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};   // C3 part 3: EQ + FX are one CHANNEL tab
     const bool sampleEngine = patch.engineType == SynthEngineType::Sample;   // v44.53: the OSC tab becomes the SAMPLE tab
     float availW = ImGui::GetContentRegionAvail().x;
     ImGui::BeginGroup();
-    for (int tb = 0; tb < 6; ++tb) {
+    for (int tb = 0; tb < 5; ++tb) {
         if (tb > 0) ImGui::SameLine(0, 4);
         bool on = (synthTab_ == tb);
         if (ToggleButton(tb == 0 && sampleEngine ? "SAMPLE" : kTabs[tb], on, ImVec2(tb == 2 ? 96.0f : 78.0f, 0), ToggleTab())) { synthTab_ = tb; selCell_ = 0; }
@@ -1236,16 +1168,18 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
         cellSize_.x = 62.0f;
         DrawSamplerVoice(app, ti);
         ImGui::Dummy(ImVec2(1, 2));
-        fit(static_cast<int>(thick.size()), 1, 0.0f);
+        fit(static_cast<int>(thick.size() + voice.size()), voice.empty() ? 1 : 2, 0.0f);
         const float keepH = cellSize_.y; cellSize_.y = std::min(cellSize_.y, 34.0f);   // one panel height holds both rows
-        group("UNISON / LAYERS", thick, false);
+        group("UNISON / LAYERS", thick, !voice.empty());
+        group("VOICE", voice, false);
         cellSize_.y = keepH;
     } else if (synthTab_ == 0) {
-        int groups = (src.empty() ? 0 : 1) + (osc2.empty() ? 0 : 1) + (thick.empty() ? 0 : 1);
-        fit(static_cast<int>(src.size() + osc2.size() + thick.size()), groups, 0.0f);
+        int groups = (src.empty() ? 0 : 1) + (osc2.empty() ? 0 : 1) + (thick.empty() ? 0 : 1) + (voice.empty() ? 0 : 1);
+        fit(static_cast<int>(src.size() + osc2.size() + thick.size() + voice.size()), groups, 0.0f);
         group("SOURCE", src, true);
         group("OSC 2", osc2, true);
-        group("UNISON / LAYERS", thick, false);
+        group("UNISON / LAYERS", thick, !voice.empty());
+        group("VOICE", voice, false);   // C3 part 3: GLIDE + the patch's own VOLUME (was the OUTPUT block)
         ImGui::NewLine();
         ImGui::TextDisabled("UNISON: detuned copies of the voice (up to %d, chords %d per note). SUB / NOISE / DRIVE work on every engine.",
                             kMaxUnisonVoices, ChordVoice::kMaxChordUnison);
@@ -1266,13 +1200,9 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
         group("LFO", lfo, false, 80.0f);
         ImGui::NewLine();
     } else if (synthTab_ == 3) {
-        DrawEq(app, ti, availW);
-    } else if (synthTab_ == 5) {
-        DrawAuto(app, ti, availW);
+        DrawChannel(app, ti, availW);
     } else {
-        cellSize_.x = 68.0f;
-        DrawCommonRow(app, ti);
-        ImGui::NewLine();
+        DrawAuto(app, ti, availW);
     }
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(1, 4));

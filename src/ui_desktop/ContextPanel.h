@@ -3,9 +3,10 @@
 // laid out so nothing needs a sub-tab, collapse or scroll. What it shows
 // follows the selection in the Sequencer:
 //
-//   DRUM   KIT (browser button + SAMPLE card) | OUTPUT (volume, pan) | tabs VOICE / EQ / FX  (same skeleton as a synth)
-//   SYNTH  PRESET picker + ENGINE button | ENGINE params | ENVELOPE | LFO | VOICE
-//          SENDS | INSERT FX | LENGTH
+//   DRUM   KIT (browser button + SAMPLE card) | OUTPUT | tabs VOICE / CHANNEL / AUTO  (same skeleton as a synth)
+//   SYNTH  PRESET picker + ENGINE button | OUTPUT | tabs OSC / FILTER / ENV + LFO / CHANNEL / AUTO
+//   OUTPUT (every instrument): LEVEL + PAN, STEPS (SCENE or its own length) + SWING
+//   CHANNEL: the EQ picture (EqWidget.h, shared with MIX LAB) + bands, SENDS | STEREO | INSERT FX
 //   CHORD  two views of the same block: CHORDS (progression picker, SIMPLE /
 //          COMPLEX, STACK / ARPEGGIO, arp style + rate, chord length, the four
 //          CUSTOM chords) and SOUND (identical to a synth's block)
@@ -52,9 +53,9 @@ private:
     // ---- chord / preset UI state ----
     char presetName_[48] = "";
     int chordTab_ = 0;         // 0 = CHORDS, 1 = SOUND
-    int drumTab_ = 0;          // DRUM tabs: 0 = VOICE, 1 = EQ, 2 = FX, 3 = AUTO
+    int drumTab_ = 0;          // DRUM / sampler tabs: 0 = VOICE, 1 = CHANNEL, 2 = AUTO
     int eqDrag_ = -1;          // EQ curve node being dragged (0 HPF, 1 low, 2 mid, 3 high), -1 = none
-    int synthTab_ = 0;         // SOUND tabs: 0 = OSC, 1 = FILTER, 2 = ENV + LFO, 3 = EQ, 4 = FX, 5 = AUTO
+    int synthTab_ = 0;         // SOUND tabs: 0 = OSC, 1 = FILTER, 2 = ENV + LFO, 3 = CHANNEL, 4 = AUTO
     int autoParam_ = 0;        // v44.39: the knob the AUTO tab draws (an AutoParam)
     int presetIdx_[kNumSynthTracks + 1] = {-1, -1, -1, -1}; // last preset applied per slot (-1 = custom)
 
@@ -104,8 +105,8 @@ private:
     void DrawSound(AppState& app, int ti);
     void DrawChords(AppState& app, int ti);
     void DrawAuto(AppState& app, int ti, float availW);   // v44.39: curves of the instrument's knobs over the scene
-    void DrawEq(AppState& app, int ti, float availW);   // channel EQ: response curve + cells
-    void DrawCommonRow(AppState& app, int ti);   // SENDS | INSERT FX | LENGTH
+    void DrawChannel(AppState& app, int ti, float availW);   // C3 part 3: CHANNEL tab = EQ (shared picture + bands) / SENDS | STEREO | INSERT FX
+    void DrawOutputBlock(AppState& app, int ti);              // C3 part 3: OUTPUT of every instrument: LEVEL, PAN / STEPS, SWING
     void DrawPresetBlock(AppState& app, int ti, float width);
     void ApplyPresetToTrack(AppState& app, int ti, int idx);   // PRESET block + browser share this
     // v44.50: the waveform of the sample shown on the sampler's card, reduced to min / max pairs once per sample (never per frame)
