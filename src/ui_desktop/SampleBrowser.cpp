@@ -350,12 +350,12 @@ void SampleBrowser::Take(AppState& app, const Item& it) {
         return;
     }
     if (target_ == AppState::LibTarget::LiveFill) {   // the LIVE panel's FILL list (a library / Finder file is copied into samples/ first)
-        if (it.src == Source::Project) app.AddLiveFillSample(it.key);
+        if (it.src == Source::Project) app.AddLiveFillSample(it.key);   // direct: a copy still on its way is stale now
         else app.AssignSampleToLiveFill(it.src == Source::Library ? app.LibraryPath(it.key) : it.key);
         return;
     }
     if (target_ == AppState::LibTarget::LiveRiser) {   // the LIVE panel's RISER: a built-in / own transition is picked, a library file is copied first
-        if (it.riser >= 0) { app.rndRiserIndex = it.riser + 1; app.SetStatus("LIVE RISER: " + it.name); }
+        if (it.riser >= 0) { app.PickLiveRiser(it.riser + 1); app.SetStatus("LIVE RISER: " + it.name); }
         else if (it.src == Source::Library) app.AssignLibraryRiserLive(it.key);
         return;
     }
@@ -623,8 +623,9 @@ void SampleBrowser::Draw(AppState& app) {
         if (row("src3", "BUILT-IN", src_ == Source::BuiltIn, -1, 0, false, false)) setSrc(Source::BuiltIn);
         if (ImGui::IsItemHovered()) Hint("The risers and impacts that come with the program.");
     }
-    if (target_ == AppState::LibTarget::Sampler) {
-        if (row("src4", "FROM FINDER...", false, -1, 0, false, false)) { app.RequestSamplePick(sampleTarget_); keepOpen = false; }
+    if (target_ == AppState::LibTarget::Sampler || target_ == AppState::LibTarget::LiveFill || target_ == AppState::LibTarget::LiveRiser) {
+        const int pick = target_ == AppState::LibTarget::LiveFill ? AppState::kPickLiveFill : target_ == AppState::LibTarget::LiveRiser ? AppState::kPickLiveRiser : sampleTarget_;
+        if (row("src4", "FROM FINDER...", false, -1, 0, false, false)) { app.RequestSamplePick(pick); keepOpen = false; }
         if (ImGui::IsItemHovered()) Hint("Choose a .wav or .aif anywhere on the Mac. It is copied into this project.");
     }
     ImGui::Dummy(ImVec2(1, 6));

@@ -3925,6 +3925,16 @@ int main(int argc, char** argv) {
                 run(0.5f, false, [](Sequencer& sq) { sq.SetLiveSampleFill("missing.wav", 3); });
                 check(rms(3.3, 39.7) < 0.002, "live fill: a file not in the table plays nothing (and nothing breaks)");
             }
+            {   // review of #68: a direct choice makes a library copy still on its way stale (the copy checks this token when it lands)
+                AppState ta;
+                unsigned tok = ta.BumpRequest("livefill"); ta.AddLiveFillSample("mine.wav");
+                bool ok = !ta.RequestIsNewest("livefill", tok);
+                tok = ta.BumpRequest("livefill"); ta.StepLiveFill(1); ok = ok && !ta.RequestIsNewest("livefill", tok);
+                tok = ta.BumpRequest("livefill"); ta.AddLiveFillSample("copy.wav", false); ok = ok && ta.RequestIsNewest("livefill", tok);   // the copy itself does not
+                tok = ta.BumpRequest("liveriser"); ta.StepLiveRiser(1); ok = ok && !ta.RequestIsNewest("liveriser", tok);
+                tok = ta.BumpRequest("liveriser"); ta.PickLiveRiser(0); ok = ok && !ta.RequestIsNewest("liveriser", tok);
+                check(ok, "live fill: a direct pick (list, < >, a project file) outdates a library copy still being made; the copy landing does not");
+            }
             {   // the LIVE fill list is saved with the project, in its order; a name with a folder in it is not taken from a file
                 Project lp; lp.name = "livefills";
                 lp.liveFillSamples = {"zz roll.wav", "a, b = c.wav"};

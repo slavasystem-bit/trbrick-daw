@@ -551,7 +551,7 @@ private:
     std::atomic<bool> liveSmpPending_{false}, liveSmpActive_{false};
     FillRule liveSmpRule_;          // under the scene lock
     int liveSmpLen_ = 3;            // under the scene lock
-    int liveSmpStartTick_ = 0, liveSmpSteps_ = 0;   // audio-thread-only
+    int liveSmpPos_ = 0, liveSmpSteps_ = 0;   // audio-thread-only: steps played since it started, its length
     bool fillLiveWas_ = false;      // audio-thread-only: the window of the previous tick was the live one
 
     // Riser bar-sync queue -- see SetPendingRiser above.

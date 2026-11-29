@@ -482,13 +482,13 @@ void Sequencer::FireTick(int tick) {
     if (liveSmpPending_.load() && (tick % StepsPerBar()) == 0) {
         liveSmpPending_.store(false);
         liveSmpActive_.store(true);
-        liveSmpStartTick_ = tick;
+        liveSmpPos_ = 0;
         liveSmpSteps_ = LiveFillSteps(liveSmpLen_, StepsPerBar());
     }
     bool liveFill = false;
     FillState liveFs;
     if (!useBreak && liveSmpActive_.load()) {
-        const int p16 = tick - liveSmpStartTick_;
+        const int p16 = liveSmpPos_++;   // steps played, not tick - start: the tick restarts at a brick boundary in song mode (review of #68)
         if (p16 >= 0 && p16 < liveSmpSteps_) { liveFill = true; liveFs.active = true; liveFs.pos = p16; liveFs.total = liveSmpSteps_; }
         else liveSmpActive_.store(false);   // played to its end
     } else if (useBreak) liveSmpActive_.store(false);

@@ -674,7 +674,7 @@ void BottomPanel::DrawLive(AppState& app) {
         const auto& mine = app.project.liveFillSamples;
         const int nMine = static_cast<int>(mine.size());
         auto step = [&](int dir) {
-            if (app.liveFillSampleMode) { if (nMine > 0) app.liveFillPick = ((std::clamp(app.liveFillPick, 0, nMine - 1) + dir) % nMine + nMine) % nMine; }
+            if (app.liveFillSampleMode) app.StepLiveFill(dir);
             else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = ((std::clamp(app.rndBreakIndex, 0, n - 1) + dir) % n + n) % n; }   // 0 = RANDOM
         };
         if (ImGui::Button("<##fillPrev", kArrow)) step(-1);
@@ -690,7 +690,7 @@ void BottomPanel::DrawLive(AppState& app) {
                     ImGui::PushID(i);
                     const bool missing = app.SampleMissing(mine[static_cast<size_t>(i)]);
                     if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.35f, 0.3f, 1.0f));
-                    if (ImGui::Selectable(mine[static_cast<size_t>(i)].c_str(), i == app.liveFillPick)) app.liveFillPick = i;
+                    if (ImGui::Selectable(mine[static_cast<size_t>(i)].c_str(), i == app.liveFillPick)) app.PickLiveFill(i);
                     if (missing) ImGui::PopStyleColor();
                     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) removeAt = i;
                     if (ImGui::IsItemHovered()) Hint(missing ? "This file is not in the project's samples/ folder any more. Right-click = take it out of the list." : "Click = play this one on FILL.  Right-click = take it out of the list (the file stays).");
@@ -750,14 +750,14 @@ void BottomPanel::DrawLive(AppState& app) {
         const std::string cur = app.rndRiserIndex <= 0 ? "RANDOM" : valid ? app.engine.Risers().NameAt(ri) : "(NOT LOADED)";
         ImGui::SetNextItemWidth(kNameW);
         if (ChoiceBegin("##riser", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
-            if (ImGui::Selectable("RANDOM", app.rndRiserIndex <= 0)) app.rndRiserIndex = 0;
+            if (ImGui::Selectable("RANDOM", app.rndRiserIndex <= 0)) app.PickLiveRiser(0);
             const std::vector<int> list = app.LiveRiserList();
             bool mineHdr = false;
             ImGui::TextDisabled("READY-MADE");
             for (int idx : list) {
                 if (idx >= RiserPlayer::kFirstUser && !mineHdr) { mineHdr = true; ImGui::TextDisabled("MINE (THIS PROJECT)"); }
                 ImGui::PushID(idx);
-                if (ImGui::Selectable(app.engine.Risers().NameAt(idx).c_str(), app.rndRiserIndex == idx + 1)) app.rndRiserIndex = idx + 1;
+                if (ImGui::Selectable(app.engine.Risers().NameAt(idx).c_str(), app.rndRiserIndex == idx + 1)) app.PickLiveRiser(idx + 1);
                 ImGui::PopID();
             }
             if (!mineHdr) { ImGui::TextDisabled("MINE (THIS PROJECT)"); ImGui::TextDisabled("  none yet"); }

@@ -3472,6 +3472,7 @@ struct AppState {
     // v44.53: a "sample target" is the sampler track (kTargetSampler) or the SAMPLE engine of a synth slot 0..2 / the chord (kNumSynthTracks): the editor and
     // these functions work on a SamplerPatch copy of it (GetSampleTarget) and write it back (PutSampleTarget).
     static constexpr int kTargetSampler = -1;
+    static constexpr int kPickLiveFill = -101, kPickLiveRiser = -102;   // samplePickTarget only: FROM FINDER... for the LIVE panel's lists
     SamplerPatch GetSampleTarget(int tgt) {
         if (tgt < 0) return CurrentPattern().samplerPatch;
         return ToSamplerPatch(EditedPatch(tgt >= kNumSynthTracks, tgt).sample);
@@ -4093,7 +4094,11 @@ struct AppState {
     }
     void PollSamplePick() {
         std::string path;
-        if (samplePicker.Poll(path)) AssignSampleToSampler(path, samplePickTarget);
+        if (samplePicker.Poll(path)) {
+            if (samplePickTarget == kPickLiveFill) AssignSampleToLiveFill(path);
+            else if (samplePickTarget == kPickLiveRiser) AssignRiserFileLive(path, std::filesystem::path(path).filename().string());
+            else AssignSampleToSampler(path, samplePickTarget);
+        }
         if (libraryFolderPicker.Poll(path)) { SetSamplesRoot(path); RescanLibrary(); }   // v44.51: the library folder chosen in the Library menu
     }
     FilePicker libraryFolderPicker;
@@ -4388,7 +4393,9 @@ struct AppState {
         {   // the audio thread reads the project: swap it under the lock, held only for the swap (no files are read here)
             SceneLock lock(sequencer.PatternMutex(), "AdoptProject");
             sequencer.Panic();   // nothing from the old project may keep sounding
+            sequencer.ClearLiveSampleFill();   // its file is the old project's (review of #68)
             project = std::move(incoming);
+            liveFillPick = 0; liveFillSampleMode = false;
             sequencer.SetSongModeActive(false);
             sequencer.SetChordSceneNow(project.chordSceneEdit);
             chdLiveSlot = -1;
@@ -4890,12 +4897,18 @@ struct AppState {
     int liveFillPick = 0;      // index into project.liveFillSamples
     int liveFillLenIdx = 3;    // 1 BAR
     static constexpr const char* kLiveFillLenLabel[Sequencer::kNumLiveFillLens] = {"1/2 BEAT", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS"};
+    // A direct choice (list, < >, a file already in the project) makes a library copy still on its way stale (review of #68).
+    void PickLiveFill(int i) { BumpRequest("livefill"); const int n = static_cast<int>(project.liveFillSamples.size()); if (n > 0) liveFillPick = std::clamp(i, 0, n - 1); }
+    void StepLiveFill(int dir) { const int n = static_cast<int>(project.liveFillSamples.size()); if (n > 0) PickLiveFill(((std::clamp(liveFillPick, 0, n - 1) + dir) % n + n) % n); }
+    void PickLiveRiser(int indexPlus1) { BumpRequest("liveriser"); rndRiserIndex = std::max(0, indexPlus1); }
     std::string LiveFillPicked() const {
         const auto& v = project.liveFillSamples;
         return v.empty() ? std::string() : v[static_cast<size_t>(std::clamp(liveFillPick, 0, static_cast<int>(v.size()) - 1))];
     }
     // A file already in samples/ joins the list (or is picked when it is there already); SAMPLE mode comes on.
-    bool AddLiveFillSample(const std::string& file) {
+    // `direct` = chosen now by hand (a library copy still on its way becomes stale); false = that copy landing.
+    bool AddLiveFillSample(const std::string& file, bool direct = true) {
+        if (direct) BumpRequest("livefill");
         if (file.empty() || file.size() >= static_cast<size_t>(FillRule::kSampleMax) || file.find('/') != std::string::npos) { SetStatus("THAT SAMPLE CANNOT BE USED FOR A FILL"); return false; }
         {
             SceneLock lock(sequencer.PatternMutex(), "AddLiveFillSample");
@@ -4914,6 +4927,7 @@ struct AppState {
         return true;
     }
     void RemoveLiveFillSample(int i) {
+        BumpRequest("livefill");
         std::string gone;
         {
             SceneLock lock(sequencer.PatternMutex(), "RemoveLiveFillSample");
@@ -4942,7 +4956,7 @@ struct AppState {
                 sampleNamesValid_ = false; samplesDirty_ = true;
             }
             if (!RequestIsNewest(key, tok)) { SetStatus("FILL NOT ADDED: ANOTHER SAMPLE WAS CHOSEN MEANWHILE"); return; }
-            AddLiveFillSample(res->name);
+            AddLiveFillSample(res->name, false);
         });
         if (loader.Running()) { SetStatus("READING " + std::filesystem::path(wavPath).filename().string() + "..."); return true; }
         return res->ok;
@@ -5039,13 +5053,14 @@ struct AppState {
         int cur = 0;
         for (size_t k = 0; k < v.size(); ++k) if (v[k] + 1 == rndRiserIndex) cur = static_cast<int>(k) + 1;
         cur = (cur + dir % n + n) % n;
-        rndRiserIndex = cur == 0 ? 0 : v[static_cast<size_t>(cur - 1)] + 1;
+        PickLiveRiser(cur == 0 ? 0 : v[static_cast<size_t>(cur - 1)] + 1);
     }
     // A library / Finder file becomes one of the project's own transitions (copied into samples/transitions, as for a brick) and is
     // picked for the LIVE RISER -- if the same project is still open and no newer choice was made meanwhile.
-    bool AssignLibraryRiserLive(const std::string& rel) {
+    bool AssignLibraryRiserLive(const std::string& rel) { return AssignRiserFileLive(LibraryPath(rel), rel); }
+    bool AssignRiserFileLive(const std::string& src, const std::string& rel) {   // rel: the name shown in messages
         auto res = std::make_shared<TransitionCopy>();
-        const std::string src = LibraryPath(rel), dir = TransitionsDir();
+        const std::string dir = TransitionsDir();
         const int rate = engine.SampleRate();
         const std::string key = "liveriser";
         const unsigned tok = BumpRequest(key), gen = docGen_;
