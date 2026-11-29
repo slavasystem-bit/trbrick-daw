@@ -917,16 +917,19 @@ void ContextPanel::DrawSampler(AppState& app, int ti) {
     DrawSampleBlock(app, ti, 262.0f);
     DrawOutputBlock(app, ti);
 
-    static const char* kTabs[3] = {"VOICE", "CHANNEL", "AUTO"};   // C3 part 3: EQ + FX are one CHANNEL tab
+    static const char* kTabs[5] = {"VOICE", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};   // the same tabs, in the same order, as a synth (OSC -> VOICE)
     const float availW = ImGui::GetContentRegionAvail().x;
     ImGui::BeginGroup();
-    for (int tb = 0; tb < 3; ++tb) {
+    samplerTab_ = std::clamp(samplerTab_, 0, 4);
+    for (int tb = 0; tb < 5; ++tb) {
         if (tb > 0) ImGui::SameLine(0, 4);
-        if (ToggleButton(kTabs[tb], drumTab_ == tb, ImVec2(78.0f, 0), ToggleTab())) { drumTab_ = tb; selCell_ = 0; }
+        if (ToggleButton(kTabs[tb], samplerTab_ == tb, ImVec2(tb == 2 ? 96.0f : 78.0f, 0), ToggleTab())) { samplerTab_ = tb; selCell_ = 0; }
     }
     ImGui::Dummy(ImVec2(1, 2));
-    if (drumTab_ == 0) DrawSamplerVoice(app, ti);
-    else if (drumTab_ == 1) DrawChannel(app, ti, availW);
+    if (samplerTab_ == 0) DrawSamplerVoice(app, ti);
+    else if (samplerTab_ == 1) DrawSamplerFilter(app, ti);
+    else if (samplerTab_ == 2) DrawSamplerEnvLfo(app, ti);
+    else if (samplerTab_ == 3) DrawChannel(app, ti, availW);
     else DrawAuto(app, ti, availW);
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(1, 4));
@@ -1011,7 +1014,7 @@ void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
     DrawSampleEditBlocks(app, ed, [&] {
         sp.start = ed.start; sp.decay = ed.length; sp.attackMs = ed.attackMs; sp.tuneCents = ed.fineCents; sp.gainDb = ed.gainDb; sp.reverse = ed.reverse;
         push();
-    }, false, !synthTgt, synthTgt);   // a synth's attack is its own envelope (ENV + LFO tab)
+    }, false, !synthTgt, true);   // ATTACK is on the ENV + LFO tab (the sampler's own, or a synth's envelope)
     if (synthTgt) return;
 
     BlockBegin("VOICES");
@@ -1019,6 +1022,164 @@ void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
     if (pv != 0 && sp.mode == 0) { app.PushUndo(); sp.poly = !sp.poly; push(); app.SetStatus(sp.poly ? "SAMPLER: HITS RING OVER EACH OTHER (4 VOICES)" : "SAMPLER: A NEW HIT CUTS THE PREVIOUS ONE"); }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("MONO: a new hit cuts the previous one (a short, clean cut). POLY: up to four hits ring together. Only for ONE-SHOT.");
     BlockEnd(false);
+}
+
+
+// ---- the sampler's FILTER tab (format 15): the cells of a synth's FILTER, plus HIGH 12 ----
+namespace {
+float CutoffNorm(float hz) { return std::clamp(std::log(std::max(20.0f, hz) / 20.0f) / std::log(1000.0f), 0.0f, 1.0f); }   // 20 Hz .. 20 kHz, even per octave
+float CutoffFromNorm(float n) { return n >= 0.999f ? kSamplerFilterOpenHz : std::clamp(20.0f * std::pow(1000.0f, n), 20.0f, kSamplerFilterOpenHz); }
+void CutoffText(char* buf, size_t n, float hz, bool hp) {
+    if (!hp && hz >= kSamplerFilterOpenHz) std::snprintf(buf, n, "OPEN");
+    else if (hp && hz <= 20.0f) std::snprintf(buf, n, "OFF");
+    else if (hz >= 1000.0f) std::snprintf(buf, n, "%.1f KHZ", static_cast<double>(hz) / 1000.0);
+    else std::snprintf(buf, n, "%d HZ", static_cast<int>(hz + 0.5f));
+}
+float TimeNorm(float sec, float top) { return std::sqrt(std::clamp(sec / top, 0.0f, 1.0f)); }   // time knobs: the same sqrt law as the synth cells
+float TimeFromNorm(float n, float lo, float top) { return std::clamp(n * n * top, lo, top); }
+void TimeText(char* buf, size_t n, float sec) {
+    if (sec < 1.0f) std::snprintf(buf, n, "%dMS", static_cast<int>(sec * 1000.0f + 0.5f));
+    else std::snprintf(buf, n, "%.2fS", static_cast<double>(sec));
+}
+// The response of the filter as it stands (no envelope): a 12 / 24 dB slope from CUTOFF with the resonance peak, on a log axis.
+void DrawSamplerFilterCurve(const SamplerPatch& sp, ImVec2 size, ImU32 col) {
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##sfcurve", size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 b(a.x + size.x, a.y + size.y);
+    vis::DrawWell(dl, a, b);
+    const bool hp = sp.filterType == 3, open = hp ? sp.cutoffHz <= 20.0f : sp.cutoffHz >= kSamplerFilterOpenHz;
+    const float order = sp.filterType == 1 || sp.filterType == 2 ? 4.0f : 2.0f;
+    const float q = 0.7f + sp.resonance * 6.0f;
+    constexpr int N = 48;
+    ImVec2 pts[N + 1];
+    for (int i = 0; i <= N; ++i) {
+        const float f = 20.0f * std::pow(1000.0f, static_cast<float>(i) / N), r = f / std::max(20.0f, sp.cutoffHz);
+        float g = 1.0f;
+        if (!open) {
+            const float x = hp ? 1.0f / r : r;   // a high-pass is the mirror image
+            const float re = 1.0f - x * x, im = x / q;
+            g = std::pow(1.0f / std::sqrt(re * re + im * im), order / 2.0f);
+        }
+        const float db = std::clamp(20.0f * std::log10(std::max(1e-4f, g)), -36.0f, 18.0f);
+        pts[i] = ImVec2(a.x + 3.0f + (size.x - 6.0f) * i / N, a.y + 4.0f + (size.y - 8.0f) * (18.0f - db) / 54.0f);
+    }
+    dl->AddPolyline(pts, N + 1, open ? vis::kLineHi : col, 0, 1.8f);
+}
+}
+
+void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
+    (void)ti;
+    SamplerPatch sp = app.GetSampleTarget(-1);
+    auto push = [&] { app.PutSampleTarget(-1, sp); };
+    const bool hp = sp.filterType == 3;
+    char buf[24];
+    cellSize_.x = 62.0f;
+    BlockBegin("FILTER");
+    CutoffText(buf, sizeof(buf), sp.cutoffHz, hp);
+    FloatCell(app, "sfcut", "CUTOFF", CutoffNorm(sp.cutoffHz), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.cutoffHz = CutoffFromNorm(v); push(); }, false, hp ? 0.0f : 1.0f);
+    if (ImGui::IsItemHovered()) Hint(hp ? "Where the high-pass starts: everything below it is cut. All the way down = OFF (the sample passes untouched)."
+                                       : "Where the filter starts to cut the highs. All the way up = OPEN (the sample passes untouched).");
+    ImGui::SameLine(0, 6);
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.resonance * 100.0f + 0.5f));
+    FloatCell(app, "sfres", "RESO", sp.resonance, 0.0f, 0.99f, 0.02f, buf, [&](float v) { sp.resonance = v; push(); }, false, 0.0f);
+    if (ImGui::IsItemHovered()) Hint("A peak at the cutoff: the higher, the more it sings (at the top it whistles by itself).");
+    ImGui::SameLine(0, 6);
+    int td = DiscreteCell("sftype", "TYPE", SamplerFilterTypeName(sp.filterType));
+    if (td != 0) {
+        app.PushUndo();
+        const bool wasHp = hp;
+        sp.filterType = static_cast<uint8_t>(((sp.filterType + (td > 0 ? 1 : -1)) % kNumSamplerFilterTypes + kNumSamplerFilterTypes) % kNumSamplerFilterTypes);
+        const bool nowHp = sp.filterType == 3;
+        // an OPEN low-pass becomes an OFF high-pass and back, so a change of type alone never silences the sample
+        if (nowHp && !wasHp && sp.cutoffHz >= kSamplerFilterOpenHz) sp.cutoffHz = 20.0f;
+        else if (!nowHp && wasHp && sp.cutoffHz <= 20.0f) sp.cutoffHz = kSamplerFilterOpenHz;
+        push();
+        app.SetStatus(std::string("SAMPLER FILTER: ") + SamplerFilterTypeName(sp.filterType));
+    }
+    if (ImGui::IsItemHovered()) Hint("LOW 12: a soft low-pass. LOW 24: steeper, darker. ACID: the 303-style filter. HIGH 12: a high-pass, takes the lows out (a loop, a vocal).");
+    ImGui::SameLine(0, 6);
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.keytrack * 100.0f + 0.5f));
+    FloatCell(app, "sfkey", "KEYTRK", sp.keytrack, 0.0f, 1.0f, 0.05f, buf, [&](float v) { sp.keytrack = v; push(); }, false, 0.0f);
+    if (ImGui::IsItemHovered()) Hint("Notes above ROOT open the filter further (100% = it follows the note exactly), notes below close it.");
+    BlockEnd(true);
+
+    BlockBegin("ON EVERY HIT");
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.filterEnv * 100.0f + 0.5f));
+    FloatCell(app, "sfenv", "ENV AMT", sp.filterEnv, 0.0f, 1.0f, 0.05f, buf, [&](float v) { sp.filterEnv = v; push(); }, false, 0.0f);
+    if (ImGui::IsItemHovered()) Hint("How far each hit opens the filter (100% = five times the cutoff) before it closes again over F.DECAY. On a LOOP every pass opens it.");
+    ImGui::SameLine(0, 6);
+    TimeText(buf, sizeof(buf), sp.filterDecay);
+    FloatCell(app, "sfdec", "F.DECAY", sp.filterDecay, 0.01f, 2.0f, 0.02f, buf, [&](float v) { sp.filterDecay = v; push(); }, false, 0.2f);
+    if (ImGui::IsItemHovered()) Hint("How fast the filter closes again after a hit (with ENV AMT above 0).");
+    ImGui::SameLine(0, 8);
+    DrawSamplerFilterCurve(sp, ImVec2(150.0f, cellSize_.y > 10.0f ? cellSize_.y : 44.0f), TrackColor(kSamplerTrackIndex));
+    if (ImGui::IsItemHovered()) Hint("The sound after the filter: low frequencies on the left, high on the right.");
+    BlockEnd(false);
+    ImGui::NewLine();
+    ImGui::TextDisabled("CUTOFF / RESO shape the tone. ENV AMT + F.DECAY open the filter on every hit. KEYTRK: higher notes brighter. AUTO draws CUTOFF / RESO.");
+}
+
+void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
+    (void)ti;
+    SamplerPatch sp = app.GetSampleTarget(-1);
+    auto push = [&] { app.PutSampleTarget(-1, sp); };
+    const bool loop = sp.mode == 2;
+    char buf[24];
+    cellSize_.x = 62.0f;
+    const float previewH = cellSize_.y > 10.0f ? cellSize_.y : 44.0f;
+    {   // the pictures are the synths' own: a SynthPatch that carries only these values
+        SynthPatch view;
+        view.attack = sp.attackMs / 1000.0f; view.decay = sp.envDecay; view.sustain = sp.sustain; view.release = sp.ReleaseIsEnd() ? 2.0f : sp.release;
+        view.lfoTarget = sp.lfoTarget == 1 ? LfoTarget::Cutoff : sp.lfoTarget == 2 ? LfoTarget::Pitch : sp.lfoTarget == 3 ? LfoTarget::Volume : LfoTarget::Off;
+        view.lfoRateHz = sp.lfoRate; view.lfoDepth = sp.lfoDepth; view.lfoShape = static_cast<Waveform>(std::clamp<int>(sp.lfoShape, 0, 3));
+        BlockBegin("ENVELOPE");
+        DrawEnvelope(view, ImVec2(96.0f, previewH), loop ? vis::kLineHi : vis::kAccent);
+        if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
+                                              : "The level of each hit: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE.");
+        ImGui::SameLine(0, 6);
+        std::snprintf(buf, sizeof(buf), "%.0fMS", static_cast<double>(sp.attackMs));
+        FloatCell(app, "seatk", "ATTACK", TimeNorm(sp.attackMs, 2000.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.attackMs = std::round(TimeFromNorm(v, 0.0f, 2000.0f)); push(); }, loop, TimeNorm(SamplerPatch{}.attackMs, 2000.0f));
+        if (ImGui::IsItemHovered()) Hint("A fade-in at the start of each hit. 0 = the sample's own start; longer = a softer, swelling start (up to 2 s).");
+        ImGui::SameLine(0, 6);
+        TimeText(buf, sizeof(buf), sp.envDecay);
+        FloatCell(app, "sedec", "DECAY", TimeNorm(sp.envDecay, 4.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.envDecay = TimeFromNorm(v, 0.005f, 4.0f); push(); }, loop || sp.sustain >= 1.0f, TimeNorm(0.3f, 4.0f));
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the hit falls from the top to SUSTAIN. Nothing to fall with SUSTAIN at 100%.");
+        ImGui::SameLine(0, 6);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.sustain * 100.0f + 0.5f));
+        FloatCell(app, "sesus", "SUSTAIN", sp.sustain, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.sustain = v; push(); }, loop, 1.0f);
+        if (ImGui::IsItemHovered()) Hint("The level the hit holds while the step lasts (draw a longer step = a longer note). 100% = the sample at full level.");
+        ImGui::SameLine(0, 6);
+        if (sp.ReleaseIsEnd()) std::snprintf(buf, sizeof(buf), "END"); else TimeText(buf, sizeof(buf), sp.release);
+        FloatCell(app, "serel", "RELEASE", TimeNorm(sp.release, kSamplerReleaseEnd), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.release = v >= 0.999f ? kSamplerReleaseEnd : TimeFromNorm(v, 0.005f, kSamplerReleaseEnd * 0.98f); push(); }, loop, 1.0f);
+        if (ImGui::IsItemHovered()) Hint("How fast the hit fades out when its step ends. All the way up = END: the step's length is not used, the sample plays to its end (as before).");
+        BlockEnd(true);
+
+        BlockBegin("LFO");
+        DrawLfoPreview(view, ImVec2(80.0f, previewH));
+        if (ImGui::IsItemHovered()) Hint("The LFO: a slow wave that moves the CUTOFF, the PITCH or the VOLUME of the sampler (a LOOP: CUTOFF and VOLUME, its pitch stays on the beat).");
+        ImGui::SameLine(0, 6);
+        int lt = DiscreteCell("sltgt", "TARGET", SamplerLfoTargetName(sp.lfoTarget));
+        if (lt != 0) { app.PushUndo(); sp.lfoTarget = static_cast<uint8_t>(((sp.lfoTarget + (lt > 0 ? 1 : -1)) % kNumSamplerLfoTargets + kNumSamplerLfoTargets) % kNumSamplerLfoTargets); push(); app.SetStatus(std::string("SAMPLER LFO: ") + SamplerLfoTargetName(sp.lfoTarget)); }
+        if (ImGui::IsItemHovered()) Hint("What the LFO moves: OFF, CUTOFF (the filter, +-3 octaves at full depth), PITCH (+-1 octave), VOLUME.");
+        const bool lfoOff = sp.lfoTarget == 0;
+        ImGui::SameLine(0, 6);
+        std::snprintf(buf, sizeof(buf), sp.lfoRate < 1.0f ? "%.2fHZ" : "%.1fHZ", static_cast<double>(sp.lfoRate));
+        const float rateNorm = std::log(sp.lfoRate / 0.05f) / std::log(400.0f);
+        FloatCell(app, "slrate", "RATE", rateNorm, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.lfoRate = std::clamp(0.05f * std::pow(400.0f, v), 0.05f, 20.0f); push(); }, lfoOff, std::log(2.0f / 0.05f) / std::log(400.0f));
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the LFO moves: 0.05 Hz (one wave in 20 s) to 20 Hz.");
+        ImGui::SameLine(0, 6);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.lfoDepth * 100.0f + 0.5f));
+        FloatCell(app, "sldep", "DEPTH", sp.lfoDepth, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.lfoDepth = v; push(); }, lfoOff, 0.3f);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How far the LFO moves its target.");
+        ImGui::SameLine(0, 6);
+        int ls = DiscreteCell("slshape", "SHAPE", SamplerLfoShapeName(sp.lfoShape), lfoOff);
+        if (ls != 0) { app.PushUndo(); sp.lfoShape = static_cast<uint8_t>(((sp.lfoShape + (ls > 0 ? 1 : -1)) % kNumSamplerLfoShapes + kNumSamplerLfoShapes) % kNumSamplerLfoShapes); push(); }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The shape of the wave: SINE, TRI(angle), SAW, SQUARE.");
+        BlockEnd(false);
+    }
+    ImGui::NewLine();
+    ImGui::TextDisabled(loop ? "LOOP: the sample plays by itself, so the ENV is not used. The LFO moves its CUTOFF and VOLUME." : "The step's length is how long a hit holds (SUSTAIN), then RELEASE. RELEASE at END = the whole sample, whatever the step's length.");
 }
 
 // ===========================================================================
@@ -1459,7 +1620,7 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
 
     if (app.openChannelTab) {   // C3 part 3: a click on the EQ shape of a MIXER row
         app.openChannelTab = false;
-        if (t.type == TrackType::Drum || t.type == TrackType::Sampler) drumTab_ = 1; else synthTab_ = 3;
+        if (t.type == TrackType::Drum) drumTab_ = 1; else if (t.type == TrackType::Sampler) samplerTab_ = 3; else synthTab_ = 3;
         if (t.type == TrackType::Chord) chordTab_ = 1;
         selCell_ = 0;
     }
