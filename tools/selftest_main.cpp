@@ -3903,6 +3903,12 @@ int main(int argc, char** argv) {
                     sq.Stop();
                 };
                 auto rms = [&](double fromStep, double toStep) { double sum = 0; int a = static_cast<int>(spStep * fromStep), b = static_cast<int>(spStep * toStep); for (int i = a; i < b; ++i) sum += acc[i * 2] * acc[i * 2]; return std::sqrt(sum / std::max(1, b - a)); };
+                check(std::fabs(TempoFitRate(2.0, 0.5, 90.0, {1, 2, 4}, 2.0) - 120.0 / 90.0) < 1e-9, "tempo fit: a tempo in the name gives project / file tempo");
+                check(std::fabs(TempoFitRate(2.0, 0.5, 60.0, {1, 2, 4}, 2.0) - 1.0) < 1e-9 && std::fabs(TempoFitRate(2.0, 0.5, 240.0, {1, 2, 4}, 2.0) - 1.0) < 1e-9,
+                      "tempo fit: a name tempo of half or double the project tempo plays at native speed (folded by 2)");
+                check(std::fabs(TempoFitRate(1.9, 0.5, 0.0, {0.5, 1, 2, 4, 8}, 2.0) - 0.95) < 1e-9, "tempo fit: without one, the nearest whole number of beats (3.8 -> 4 beats)");
+                check(TempoFitRate(3.0, 0.5, 0.0, {0.5, 1, 2, 4, 8}, 2.0) == 1.0 && TempoFitRate(1.9, 0.5, 0.0, {0.5, 1, 2, 4, 8}, 0.0) == 1.0,
+                      "tempo fit: a guess that would re-pitch more than 2 semitones (6 -> 8 beats) or no guess allowed keeps native speed");
                 check(Sequencer::LiveFillSteps(0, 16) == 2 && Sequencer::LiveFillSteps(1, 16) == 4 && Sequencer::LiveFillSteps(3, 16) == 16 && Sequencer::LiveFillSteps(4, 16) == 32 && Sequencer::LiveFillSteps(0, 3) == 1,
                       "live fill: 1/2 BEAT .. 2 BARS in steps (never 0)");
                 run(0.5f, false, [](Sequencer& sq) { sq.SetLiveSampleFill("fx.wav", 2); });   // 2 BEATS = 8 steps
@@ -3912,6 +3918,56 @@ int main(int argc, char** argv) {
                 run(0.0001f, true, [](Sequencer& sq) { sq.SetLiveSampleFill("fx.wav", 3); });   // 1 BAR, an almost silent sample over steady kicks
                 const double before = rms(4, 15.5), during = rms(17, 31.5), after = rms(33, 39.5);
                 check(before > 0.02 && after > 0.02 && during < before * 0.1, "live fill: the drums are silent while the fill sample plays, and come back after it");
+                {   // in tempo: a 2-beat fill recorded at 100 BPM (1.2 s) in a 120 BPM project lasts exactly 2 beats (8 steps), not 1.2 s
+                    AudioEngine e; e.Init(kSampleRate);
+                    for (int i = 0; i < 16; ++i) fp.patterns[0].tracks[0].steps[i].active = false;
+                    e.GetMixer().SyncFromPattern(fp.patterns[0]);
+                    Sequencer sq; sq.Init(&e, &fp);
+                    std::array<Sequencer::FillSampleEntry, Sequencer::kMaxFillSamples> t{};
+                    std::strncpy(t[0].name, "fx.wav", FillRule::kSampleMax - 1); t[0].sample = tone(1.2, 0.5f); t[0].nameBpm = 100.0;   // as if "fx 100 bpm.wav"
+                    sq.SetFillSamples(t);
+                    sq.SetLiveSampleFill("fx.wav", 3);   // 1 BAR window: the sample itself decides where it ends
+                    sq.Play();
+                    std::fill(acc.begin(), acc.end(), 0.0f);
+                    int done = 0;
+                    while (done < total) { const int n = std::min(256, total - done); std::fill(o.begin(), o.begin() + n * 2, 0.0f); sq.RenderAndAdvance(o.data(), n, kSampleRate); std::copy(o.begin(), o.begin() + n * 2, acc.begin() + done * 2); done += n; }
+                    check(rms(0.3, 7.6) > 0.1 && rms(8.4, 15.7) < 0.002, "live fill: the sample is fitted to the project tempo (2 beats at 100 BPM end exactly on beat 3 at 120 BPM)");
+                }
+                // an own transition with a tempo in its name plays in tempo: a build of 1.2 s (2 beats at 100 BPM) to its peak lasts exactly 2
+                // beats at 120 BPM and its peak still lands on the drop; one without a tempo in its name keeps its native speed
+                auto ownTransition = [&](const char* name, double& onsetS, double& peakS) {
+                    AudioEngine e; e.Init(kSampleRate);
+                    e.GetMixer().SyncFromPattern(fp.patterns[0]);
+                    SampleBuffer b; b.channels = 1; b.sampleRate = kSampleRate;
+                    const int nb = static_cast<int>(1.2 * kSampleRate), nh = static_cast<int>(0.05 * kSampleRate), nt = static_cast<int>(0.3 * kSampleRate);
+                    b.data.assign(static_cast<size_t>(nb + nh + nt), 0.0f);
+                    for (int i = 0; i < nb; ++i) b.data[static_cast<size_t>(i)] = 0.2f * std::sin(6.2831853f * 330.0f * static_cast<float>(i) / kSampleRate);
+                    for (int i = nb; i < nb + nh; ++i) b.data[static_cast<size_t>(i)] = 0.9f * std::sin(6.2831853f * 330.0f * static_cast<float>(i) / kSampleRate);
+                    std::vector<UserTransition> ut(1); ut[0].slot = 0; ut[0].name = name; ut[0].audio = std::move(b);
+                    e.ReplaceUserTransitions(std::move(ut));
+                    for (int i = 0; i < 16; ++i) fp.patterns[0].tracks[0].steps[i].active = false;
+                    Sequencer sq; sq.Init(&e, &fp);
+                    sq.Play();
+                    sq.SetPendingRiser(RiserPlayer::kFirstUser, 2);   // the drop: 2 bar lines ahead = step 32 = 4.0 s
+                    const int tot = static_cast<int>(spStep * 40);
+                    std::vector<float> out(static_cast<size_t>(tot) * 2, 0.0f);
+                    int done = 0;
+                    while (done < tot) { const int n = std::min(256, tot - done); std::fill(o.begin(), o.begin() + n * 2, 0.0f); sq.RenderAndAdvance(o.data(), n, kSampleRate); std::copy(o.begin(), o.begin() + n * 2, out.begin() + done * 2); done += n; }
+                    int onset = -1, peak = 0;
+                    for (int i = 0; i < tot; ++i) { const float v = std::fabs(out[static_cast<size_t>(i) * 2]); if (onset < 0 && v > 0.02f) onset = i; if (v > std::fabs(out[static_cast<size_t>(peak) * 2])) peak = i; }
+                    onsetS = onset / static_cast<double>(kSampleRate); peakS = peak / static_cast<double>(kSampleRate);
+                };
+                {
+                    double onsetS = 0, peakS = 0;
+                    ownTransition("my build 100 bpm", onsetS, peakS);
+                    check(onsetS > 0 && std::fabs(onsetS - 3.0) < 0.03, "own transition: in tempo, its 2-beat build starts exactly 2 beats before the drop (3.0 s, not 2.8 s at native speed)");
+                    check(std::fabs(peakS - 4.0) < 0.06, "own transition: its peak still lands on the drop");
+                }
+                {
+                    double onsetS = 0, peakS = 0;
+                    ownTransition("my build", onsetS, peakS);
+                    check(onsetS > 0 && std::fabs(onsetS - 2.8) < 0.03 && std::fabs(peakS - 4.0) < 0.06, "own transition: without a tempo in its name it keeps its native speed (starts at 2.8 s) and still peaks on the drop");
+                }
                 run(0.5f, false, [](Sequencer& sq) { sq.SetLiveSampleFill("fx.wav", 3); sq.ClearLiveSampleFill(); });
                 check(rms(3.3, 39.7) < 0.002, "live fill: cancelled while queued, it never sounds");
                 bool swapOk = false;

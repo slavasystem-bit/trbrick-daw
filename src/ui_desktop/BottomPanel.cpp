@@ -728,7 +728,7 @@ void BottomPanel::DrawLive(AppState& app) {
             ChoiceEnd();
         }
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(app.liveFillSampleMode ? "How long the fill sample plays (at its own speed; cut there with a short fade). The drums are silent for this time."
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(app.liveFillSampleMode ? "How long the fill sample plays (fitted to the project tempo; cut there with a short fade). The drums are silent for this time."
                                                                                                   : "A drum break is always one bar. SMPL fills can be 1/2 beat to 2 bars.");
         ImGui::SameLine(0, kGap);
         const bool pending = app.LiveFillPending();
