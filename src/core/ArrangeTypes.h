@@ -285,7 +285,7 @@ constexpr int kLaneMix = kArrTracks, kLaneFilter = kArrTracks + 1, kNumLaneIds =
 
 // ---- Parameter rows (v44.38) ------------------------------------------------------------------------------------------------------
 // A brick can move one parameter of one instrument over its length: PAN, the REVERB and DELAY sends of any instrument, TUNE and DECAY of
-// the six drums, CUTOFF and RESONANCE of bass / synth 2 / synth 3 / chord. The lane holds an OFFSET from the value the sound has
+// the six drums, CUTOFF and RESONANCE of bass / synth 2 / synth 3 / chord / the sampler. The lane holds an OFFSET from the value the sound has
 // (-100..+100, 0 = untouched), so nothing in the sound itself is overwritten and the same brick works on any sound. What 100 means:
 // PAN 1.0 (full side), sends +1.0, TUNE 12 semitones, DECAY a factor of 2, CUTOFF 3 octaves, RESONANCE +0.5.
 enum class AutoParam : uint8_t { Pan = 0, Reverb = 1, Delay = 2, Tune = 3, Decay = 4, Cutoff = 5, Resonance = 6 };
@@ -302,7 +302,7 @@ inline const char* AutoParamShort(int p) {
 inline bool AutoParamValid(int track, int param) {
     if (track < 0 || track >= kArrTracks || param < 0 || param >= kNumAutoParams) return false;
     if (param <= static_cast<int>(AutoParam::Delay)) return true;
-    if (track == kArrTracks - 1) return false;   // the last track is the sampler;   // v44.50: the sampler has pan and the two sends; its other knobs are not on the automation list yet
+    if (track == kArrTracks - 1) return param == static_cast<int>(AutoParam::Cutoff) || param == static_cast<int>(AutoParam::Resonance);   // the last track is the sampler: pan, the two sends and (format 15) its FILTER
     return param <= static_cast<int>(AutoParam::Decay) ? track < 6 : track >= 6;
 }
 // What one lane value (-100..100) means in the unit of the parameter (see above).

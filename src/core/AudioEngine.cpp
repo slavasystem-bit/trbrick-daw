@@ -379,6 +379,7 @@ void AudioEngine::Render(float* out, int numFrames, double samplesPerStep) {
     {
         const int trackIndex = kSamplerTrackIndex;
         std::memset(dry, 0, sizeof(float) * needed);
+        sampler_.SetMod(mixer_.ParamOff(trackIndex, AutoParam::Cutoff) * AutoParamScale(5), mixer_.ParamOff(trackIndex, AutoParam::Resonance) * AutoParamScale(6));   // sampler FILTER: the parameter rows move it
         if (sampler_.IsActive()) sampler_.Render(dry, numFrames, sampleRate_);
         PumpApply(trackIndex, dry, numFrames);
         auto& ts = mixer_.tracks[trackIndex];
