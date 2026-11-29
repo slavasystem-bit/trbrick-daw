@@ -5038,7 +5038,19 @@ int main(int argc, char** argv) {
             check(ma.UpdateBrickFromLive(0) && ma.project.songChain[0].params.row[0].lane.End() == -40 && ma.project.patterns[slot].params.n == 0, "params v44.39: UPDATE FROM LIVE takes the scene's curves into the brick");
             // source checks
             const std::string cp = slurp("src/ui_desktop/ContextPanel.cpp"), lw = slurp("src/ui_desktop/LaneWidget.h");
-            check(cp.find("\"AUTO\"") != std::string::npos && cp.find("void ContextPanel::DrawAuto") != std::string::npos && cp.find("drumTab_ == 3") != std::string::npos && cp.find("synthTab_ == 5") != std::string::npos, "params v44.39: the LIVE instrument block has an AUTO tab for drums and synths (the chord SOUND view shares the synth one)");
+            check(cp.find("\"AUTO\"") != std::string::npos && cp.find("void ContextPanel::DrawAuto") != std::string::npos && cp.find("{\"VOICE\", \"CHANNEL\", \"AUTO\"}") != std::string::npos && cp.find("{\"OSC\", \"FILTER\", \"ENV + LFO\", \"CHANNEL\", \"AUTO\"}") != std::string::npos, "params v44.39: the LIVE instrument block has an AUTO tab for drums and synths (the chord SOUND view shares the synth one)");
+            // C3 part 3: one channel strip -- EQ + FX are one CHANNEL tab, the EQ picture is the shared widget, every instrument draws the same OUTPUT
+            check(cp.find("void ContextPanel::DrawChannel") != std::string::npos && cp.find("EqCurve(") != std::string::npos && cp.find("DrawEq(") == std::string::npos && cp.find("DrawCommonRow") == std::string::npos,
+                  "c3 part 3: the instrument block's EQ and FX live in one CHANNEL tab drawn with the shared EQ picture (EqWidget.h)");
+            {
+                size_t n = 0, at = 0; while ((at = cp.find("DrawOutputBlock(app, ti);", at)) != std::string::npos) { ++n; ++at; }
+                const std::string ml = slurp("src/ui_desktop/MixLabPanel.cpp"), mx = slurp("src/ui_desktop/MixerPanel.cpp");
+                check(ml.find("EqCurve(") != std::string::npos && ml.find("TrackEqResponseDb") == std::string::npos && ml.find("\"FLAT EQ\"") == std::string::npos,
+                      "c3 part 3: MIX LAB > CHANNEL draws the same shared EQ picture (its own copy of the EQ editor is gone)");
+                check(mx.find("openChannelTab = true") != std::string::npos && mx.find("deskKeepMixer = true") != std::string::npos,
+                      "c3 part 3: the MIXER row's EQ shape opens the instrument's CHANNEL tab and the mixer stays");
+                check(n == 3 && cp.find("DiscreteCell(\"poly\"") == std::string::npos, "c3 part 3: drum, sampler and synth draw the same OUTPUT block (LEVEL, PAN / STEPS, SWING); POLY is folded into STEPS");
+            }
             check(lw.find("inline bool LaneEditor") != std::string::npos && lw.find("SceneProgress") == std::string::npos && cp.find("SceneProgress()") != std::string::npos, "params v44.39: the curve editor is shared and shows the scene's playhead");
         }
         {   // v44.40: kick red, level stripe, launch feedback
@@ -5152,7 +5164,7 @@ int main(int argc, char** argv) {
                 for (int sc = 1; sc < kNumPatterns; ++sc) pj.patterns[static_cast<size_t>(sc)].tracks[kNumDrumTracks].volume = 0.9f;
                 check(ma.MatchLevelPanEq(0, kNumDrumTracks, true) == 1 && pj.patterns[5].tracks[kNumDrumTracks].volume == 0.9f && pj.patterns[static_cast<size_t>(brick)].tracks[kNumDrumTracks].volume == 0.5f, "mix lab apply: 'only the chain' reaches the bricks of the chain and leaves the other live scenes");
                 const std::string mlc = slurp("src/ui_desktop/MixLabPanel.cpp");
-                check(mlc.find("void MixLabPanel::DrawChannel") != std::string::npos && mlc.find("APPLY TO ALL") != std::string::npos && mlc.find("TO ALL SCENES") != std::string::npos && mlc.find("MatchLevelPanEq") != std::string::npos && mlc.find("TrackEqResponseDb") != std::string::npos, "mix lab: CHANNEL has the level, pan and EQ curve and both APPLY buttons");
+                check(mlc.find("void MixLabPanel::DrawChannel") != std::string::npos && mlc.find("APPLY TO ALL") != std::string::npos && mlc.find("TO ALL SCENES") != std::string::npos && mlc.find("MatchLevelPanEq") != std::string::npos && mlc.find("EqCurve(") != std::string::npos, "mix lab: CHANNEL has the level, pan and EQ curve (the shared picture) and both APPLY buttons");
             }
         }
     }

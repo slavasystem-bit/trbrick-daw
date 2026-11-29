@@ -99,6 +99,8 @@ struct AppState {
     // cleared again when another track is selected or via the mixer's
     // PIANO ROLL button.
     bool deskRollClosed = false;
+    bool openChannelTab = false;    // C3 part 3: the EQ shape in a MIXER row was clicked: the instrument block shows its CHANNEL tab (next frame)
+    bool deskKeepMixer = false;     // C3 part 3: ... and the MIXER stays where it is (no piano roll / lanes for the newly selected instrument)
     bool deskLanesClosed = false;   // drum track selected: false = the LANES editor shows, true = the mixer
 
     // Piano roll: which synth track it edits (0..2)
