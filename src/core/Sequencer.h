@@ -162,14 +162,14 @@ public:
 
     // ---- Live SAMPLE fill (LIVE panel, FILL in SAMPLE mode) ----------------------------------------------------------------------
     // Armed like the live break: it starts on the next bar line and plays one of the project's own samples (from the fill sample table,
-    // see SetFillSamples) at its own speed for `lenIdx` of kLiveFillLens (1/2 beat .. 2 bars), cut there with the fill voice's short
+    // see SetFillSamples) sped up / slowed down to the project tempo (TempoFitRate) for `lenIdx` of kLiveFillLens (1/2 beat .. 2 bars), cut there with the fill voice's short
     // fade; the drums are silent meanwhile. It goes through the same window as a SAMPLE fill of the scene and wins over it. The file
     // name is written under the scene lock (the audio thread reads it under that lock); the flags are atomics for the screen.
     static constexpr int kNumLiveFillLens = 5;   // 1/2 BEAT, 1 BEAT, 2 BEATS, 1 BAR, 2 BARS
     void SetLiveSampleFill(const std::string& file, int lenIdx) {
         SceneLock lock(patternMutex_, "Sequencer::SetLiveSampleFill");
         FillRule r;
-        r.when = FillWhen::EveryBars; r.kind = FillKind::Sample; r.sampleFit = 1; r.drumsMute = true;
+        r.when = FillWhen::EveryBars; r.kind = FillKind::Sample; r.sampleFit = 2; r.drumsMute = true;   // 2 = TEMPO (see StartFillSample)
         r.SetSample(file);
         liveSmpRule_ = r;
         liveSmpLen_ = std::clamp(lenIdx, 0, kNumLiveFillLens - 1);

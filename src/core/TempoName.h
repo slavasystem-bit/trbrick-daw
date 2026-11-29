@@ -1,7 +1,10 @@
 #pragma once
 // v44.52.1: the tempo written in a file name ("Drum and Bass Down 170 bpm.wav", "loop_90BPM.wav", "BPM 128 break.wav", "amen-174-bpm.wav"),
 // 0 when there is none. Used for the library list, the audition at the project tempo and the AUTO tempo fit of the sampler.
+#include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <initializer_list>
 #include <cstdlib>
 #include <string>
 
@@ -19,6 +22,21 @@ inline double TempoFromName(const std::string& name) {
         for (double v : {number(static_cast<long>(at) - 1, -1), number(static_cast<long>(at) + 3, 1)}) if (v >= 50.0 && v <= 300.0) return v;
     }
     return 0.0;
+}
+
+// How much faster (> 1) or slower a one-shot of `seconds` plays so that it sits in the project tempo (a beat lasts `beatSec`): with a
+// tempo in its name exactly project / file tempo, otherwise the whole number of beats from `beats` that needs the smallest change of
+// speed (the same guess as the sampler's AUTO, in beats). Clamped to 1/4 .. 4. Used by the LIVE sample fill and the own transitions.
+inline double TempoFitRate(double seconds, double beatSec, const std::string& name, std::initializer_list<double> beats) {
+    if (seconds <= 0.0 || beatSec <= 0.0) return 1.0;
+    const double fb = TempoFromName(name);
+    double r = 1.0;
+    if (fb > 0.0) r = (60.0 / beatSec) / fb;
+    else {
+        double best = 1e9;
+        for (double c : beats) { const double d = std::fabs(std::log(seconds / (c * beatSec))); if (d < best) { best = d; r = seconds / (c * beatSec); } }
+    }
+    return std::clamp(r, 0.25, 4.0);
 }
 
 } // namespace t8

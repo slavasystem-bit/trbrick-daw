@@ -1,5 +1,6 @@
 #include <chrono>
 #include "Sequencer.h"
+#include "TempoName.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -411,7 +412,14 @@ void Sequencer::FireTick(int tick) {
         const int sr = engine_->SampleRate();
         const double spt = SamplesPerStep(sr);
         RiserPlayer& rp = engine_->Risers();
-        const double hit = rp.HitFrame(idx);
+        // An own transition (a file of the project) plays in the project tempo: its build to the peak lasts a whole number of beats
+        // (or file tempo -> project tempo, when its name has one). The built-in sounds keep their native speed.
+        double tempoRate = 1.0;
+        if (idx >= RiserPlayer::kFirstUser && rp.HitFrame(idx) > 0.0) {
+            const double beatSec = spt * std::max(1, StepsPerBar()) / 4.0 / std::max(1, sr);
+            tempoRate = TempoFitRate(rp.HitFrame(idx) / std::max(1, sr), beatSec, rp.NameAt(idx), {1, 2, 4, 8, 16, 32});
+        }
+        const double hit = rp.HitFrame(idx) / tempoRate;   // frames of output until the peak
         int left = riserTicksLeft_.load();
         if (left < 0) {
             const int bar = StepsPerBar();
@@ -426,7 +434,9 @@ void Sequencer::FireTick(int tick) {
             pendingRiserArmed_.store(false);
             riserTicksLeft_.store(-1);
             if (delay >= 0.0) {
-                rp.TriggerAligned(idx, delay, 0.0, 1.0, tgain);       // wait, then play at natural speed
+                rp.TriggerAligned(idx, delay, 0.0, tempoRate, tgain);       // wait, then play (native speed, or in tempo for an own one)
+            } else if (tempoRate != 1.0) {
+                rp.TriggerAligned(idx, 0.0, (hit - timeLeft) * tempoRate, tempoRate, tgain);   // in tempo: enter part-way through, never off tempo
             } else {
                 const double ratio = hit / std::max(1.0, timeLeft);
                 if (ratio <= 1.2) rp.TriggerAligned(idx, 0.0, 0.0, ratio, tgain);      // slightly faster
@@ -759,7 +769,14 @@ void Sequencer::StartFillSample(const FillRule& rule, const FillState& fs, float
     const int length = static_cast<int>(std::lround((fs.total - pos) * sps));
     double rate, start;
     if (rule.sampleFit == 0) { rate = frames / std::max(1.0, windowFrames); start = frames * pos / fs.total; }
-    else { rate = static_cast<double>(sp->sampleRate) / std::max(1, sr); start = pos * sps * rate; }
+    else {
+        rate = static_cast<double>(sp->sampleRate) / std::max(1, sr);
+        if (rule.sampleFit == 2) {   // TEMPO (the LIVE sample fill): the sample is sped up / slowed down to sit in the project tempo
+            const double beatSec = sps * std::max(1, StepsPerBar()) / 4.0 / std::max(1, sr);
+            rate *= TempoFitRate(frames / std::max(1, sp->sampleRate), beatSec, rule.Sample(), {0.5, 1, 2, 4, 8, 16});
+        }
+        start = pos * sps * rate;
+    }
     engine_->FillSampleStart(sp, start, rate, gain * 0.8f, length);
 }
 
