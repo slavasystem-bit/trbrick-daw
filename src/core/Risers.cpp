@@ -1,4 +1,5 @@
 #include "Risers.h"
+#include "TempoName.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -150,14 +151,14 @@ int RiserPlayer::LoadFromFolder(const std::string& folder, int sampleRate) {
     AddGenerated(kMaxRisers + 1, "IMPACT", MakeImpact(sampleRate));
     AddGenerated(kMaxRisers + 2, "SUB DROP", MakeSubDrop(sampleRate));
     AddGenerated(kMaxRisers + 3, "REVERSE CRASH", MakeReverseCrash(sampleRate));
-    for (int i = kFirstUser; i < kMaxSounds; ++i) { samples_[i].reset(); names_[i].clear(); }
+    for (int i = kFirstUser; i < kMaxSounds; ++i) { samples_[i].reset(); names_[i].clear(); nameBpm_[static_cast<size_t>(i)] = 0.0; }
     countSlots_ = kFirstUser;   // user sounds extend this (SetUserSound)
     return loadedCount_;
 }
 
 void RiserPlayer::ClearUserSounds() {
     StopAllVoices();
-    for (int i = kFirstUser; i < kMaxSounds; ++i) { samples_[i].reset(); names_[i].clear(); }
+    for (int i = kFirstUser; i < kMaxSounds; ++i) { samples_[i].reset(); names_[i].clear(); nameBpm_[static_cast<size_t>(i)] = 0.0; }
     countSlots_ = kFirstUser;
 }
 
@@ -167,6 +168,7 @@ void RiserPlayer::SetUserSound(int slot, const std::string& name, SampleBuffer&&
     const int idx = kFirstUser + slot;
     samples_[idx] = std::make_shared<SampleBuffer>(std::move(buf));
     names_[idx] = name;
+    nameBpm_[static_cast<size_t>(idx)] = TempoFromName(name);   // read here, off the audio thread
     ComputeHit(idx);
     countSlots_ = std::max(countSlots_, idx + 1);
 }

@@ -338,7 +338,7 @@ public:
     // on the UI thread whenever a fill rule or the project changes; the samples stay referenced by AppState's cache, the audio thread only
     // compares names and copies a pointer.
     static constexpr int kMaxFillSamples = 32;
-    struct FillSampleEntry { char name[FillRule::kSampleMax] = {}; SamplePtr sample; };
+    struct FillSampleEntry { char name[FillRule::kSampleMax] = {}; SamplePtr sample; double nameBpm = 0.0; };   // nameBpm: TempoFromName(name), read on the UI thread
     void SetFillSamples(const std::array<FillSampleEntry, kMaxFillSamples>& table) {
         SceneLock lock(patternMutex_, "Sequencer::SetFillSamples");
         fillSamples_ = table;
@@ -553,6 +553,7 @@ private:
     int liveSmpLen_ = 3;            // under the scene lock
     int liveSmpPos_ = 0, liveSmpSteps_ = 0;   // audio-thread-only: steps played since it started, its length
     bool fillLiveWas_ = false;      // audio-thread-only: the window of the previous tick was the live one
+    double riserTempoRate_ = 1.0;   // audio-thread-only: the tempo fit of the riser being armed (set when it is armed)
 
     // Riser bar-sync queue -- see SetPendingRiser above.
     std::atomic<bool> pendingRiserArmed_{false};

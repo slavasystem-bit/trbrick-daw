@@ -125,6 +125,8 @@ public:
     void TriggerAligned(int index, double delayFrames, double startFrame, double rate, float gain = 1.0f);   // gain: v44.13 level of a chain transition
 
     // Source-frame position of the riser's loudest moment (the "hit" that must land on the beat).
+    // The tempo in the name of an own transition (TempoFromName, read when it is loaded), 0 = none / a built-in sound.
+    double NameBpm(int index) const { return (index < 0 || index >= kMaxSounds) ? 0.0 : nameBpm_[static_cast<size_t>(index)]; }
     double HitFrame(int index) const {
         return (index < 0 || index >= kMaxSounds) ? 0.0 : hitFrame_[index];
     }
@@ -150,6 +152,7 @@ private:
     std::array<std::shared_ptr<SampleBuffer>, kMaxSounds> samples_;
     std::array<std::string, kMaxSounds> names_;
     std::array<double, kMaxSounds> hitFrame_{};
+    std::array<double, kMaxSounds> nameBpm_{};
     int loadedCount_ = 0;      // stock files found
     int countSlots_ = 0;
     void ComputeHit(int index);

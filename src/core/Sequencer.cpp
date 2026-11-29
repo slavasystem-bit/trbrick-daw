@@ -412,15 +412,18 @@ void Sequencer::FireTick(int tick) {
         const int sr = engine_->SampleRate();
         const double spt = SamplesPerStep(sr);
         RiserPlayer& rp = engine_->Risers();
-        // An own transition (a file of the project) plays in the project tempo: its build to the peak lasts a whole number of beats
-        // (or file tempo -> project tempo, when its name has one). The built-in sounds keep their native speed.
-        double tempoRate = 1.0;
-        if (idx >= RiserPlayer::kFirstUser && rp.HitFrame(idx) > 0.0) {
-            const double beatSec = spt * std::max(1, StepsPerBar()) / 4.0 / std::max(1, sr);
-            tempoRate = TempoFitRate(rp.HitFrame(idx) / std::max(1, sr), beatSec, rp.NameAt(idx), {1, 2, 4, 8, 16, 32});
-        }
-        const double hit = rp.HitFrame(idx) / tempoRate;   // frames of output until the peak
+        // An own transition (a file of the project) with a tempo in its name plays in the project tempo (file tempo -> project tempo,
+        // folded into half an octave); without one, and the built-in sounds, at native speed. Worked out once per arming (no allocation).
         int left = riserTicksLeft_.load();
+        if (left < 0) {
+            riserTempoRate_ = 1.0;
+            if (idx >= RiserPlayer::kFirstUser && rp.HitFrame(idx) > 0.0) {
+                const double beatSec = spt * std::max(1, StepsPerBar()) / 4.0 / std::max(1, sr);
+                riserTempoRate_ = TempoFitRate(rp.HitFrame(idx) / std::max(1, sr), beatSec, rp.NameBpm(idx), {1, 2, 4, 8, 16, 32}, 0.0);
+            }
+        }
+        const double tempoRate = riserTempoRate_;
+        const double hit = rp.HitFrame(idx) / tempoRate;   // frames of output until the peak
         if (left < 0) {
             const int bar = StepsPerBar();
             left = bar - (tick % bar);                                // ticks to the next bar line (1..bar)
@@ -758,8 +761,9 @@ void Sequencer::StartFillSample(const FillRule& rule, const FillState& fs, float
     fillDrumsMute_ = rule.drumsMute;
     if (!engine_ || !rule.sample[0] || fs.total <= 0) { if (engine_) engine_->FillSampleStop(); return; }
     SamplePtr sp;
+    double nameBpm = 0.0;
     for (const FillSampleEntry& e : fillSamples_)
-        if (e.sample && std::strncmp(e.name, rule.sample, FillRule::kSampleMax) == 0) { sp = e.sample; break; }
+        if (e.sample && std::strncmp(e.name, rule.sample, FillRule::kSampleMax) == 0) { sp = e.sample; nameBpm = e.nameBpm; break; }
     if (!sp || sp->frames() < 2) { engine_->FillSampleStop(); return; }
     const int sr = engine_->SampleRate();
     const double sps = SamplesPerStep(sr);
@@ -773,7 +777,7 @@ void Sequencer::StartFillSample(const FillRule& rule, const FillState& fs, float
         rate = static_cast<double>(sp->sampleRate) / std::max(1, sr);
         if (rule.sampleFit == 2) {   // TEMPO (the LIVE sample fill): the sample is sped up / slowed down to sit in the project tempo
             const double beatSec = sps * std::max(1, StepsPerBar()) / 4.0 / std::max(1, sr);
-            rate *= TempoFitRate(frames / std::max(1, sp->sampleRate), beatSec, rule.Sample(), {0.5, 1, 2, 4, 8, 16});
+            rate *= TempoFitRate(frames / std::max(1, sp->sampleRate), beatSec, nameBpm, {0.5, 1, 2, 4, 8, 16}, 2.0);   // a guess re-pitches 2 semitones at most
         }
         start = pos * sps * rate;
     }

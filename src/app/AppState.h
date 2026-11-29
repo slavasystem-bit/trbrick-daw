@@ -3355,6 +3355,7 @@ struct AppState {
         for (size_t j = 0; j < fillWanted.size() && j < fills.size(); ++j) {
             std::memcpy(fills[j].name, fillWanted[j].data(), std::min<size_t>(fillWanted[j].size(), FillRule::kSampleMax - 1));
             fills[j].sample = SampleFor(fillWanted[j]);
+            fills[j].nameBpm = TempoFromName(fillWanted[j]);   // read here, off the audio thread
         }
         if (fillWanted.size() > static_cast<size_t>(Sequencer::kMaxFillSamples) && fillWanted != fillSampleSynced_)
             SetStatus("TOO MANY FILL SAMPLES: " + std::to_string(Sequencer::kMaxFillSamples) + " DIFFERENT FILES PLAY AT MOST");

@@ -24,19 +24,24 @@ inline double TempoFromName(const std::string& name) {
     return 0.0;
 }
 
-// How much faster (> 1) or slower a one-shot of `seconds` plays so that it sits in the project tempo (a beat lasts `beatSec`): with a
-// tempo in its name exactly project / file tempo, otherwise the whole number of beats from `beats` that needs the smallest change of
-// speed (the same guess as the sampler's AUTO, in beats). Clamped to 1/4 .. 4. Used by the LIVE sample fill and the own transitions.
-inline double TempoFitRate(double seconds, double beatSec, const std::string& name, std::initializer_list<double> beats) {
+// How much faster (> 1) or slower a one-shot of `seconds` plays so that it sits in the project tempo (a beat lasts `beatSec`).
+// `nameBpm` (> 0: the tempo written in its file name, TempoFromName, read OFF the audio thread): project / file tempo, folded by
+// x2 / /2 into half an octave around 1 (a 60 BPM loop at 120 BPM plays as it is: its beats fall on every other beat). Without one: the
+// whole number of beats from `beats` that needs the smallest change of speed, but only when that change is at most `maxGuessSemis`
+// semitones (else 1: a short hit or a long pad is not re-pitched on a guess). No allocation: safe on the audio thread.
+inline double TempoFitRate(double seconds, double beatSec, double nameBpm, std::initializer_list<double> beats, double maxGuessSemis) {
     if (seconds <= 0.0 || beatSec <= 0.0) return 1.0;
-    const double fb = TempoFromName(name);
-    double r = 1.0;
-    if (fb > 0.0) r = (60.0 / beatSec) / fb;
-    else {
-        double best = 1e9;
-        for (double c : beats) { const double d = std::fabs(std::log(seconds / (c * beatSec))); if (d < best) { best = d; r = seconds / (c * beatSec); } }
+    if (nameBpm > 0.0) {
+        double r = (60.0 / beatSec) / nameBpm;
+        const double hi = std::sqrt(2.0), lo = 1.0 / hi;
+        for (int k = 0; k < 8 && r > hi; ++k) r *= 0.5;
+        for (int k = 0; k < 8 && r < lo; ++k) r *= 2.0;
+        return r;
     }
-    return std::clamp(r, 0.25, 4.0);
+    if (maxGuessSemis <= 0.0) return 1.0;
+    double best = 1e9, r = 1.0;
+    for (double c : beats) { const double d = std::fabs(std::log(seconds / (c * beatSec))); if (d < best) { best = d; r = seconds / (c * beatSec); } }
+    return std::fabs(12.0 * std::log2(r)) <= maxGuessSemis ? r : 1.0;
 }
 
 } // namespace t8
