@@ -207,7 +207,7 @@ public:
                         if (lfoOn) {
                             const float lv = LfoValue(lfoPhase_ + lfoStep * i) * patch_.lfoDepth;
                             if (patch_.lfoTarget == 1) cutMul = std::exp2(lv * 3.0f);              // CUTOFF: +-3 octaves at full depth (as the synths)
-                            else if (patch_.lfoTarget == 2) v.lfoPitch = std::exp2(static_cast<double>(lv));   // PITCH: +-1 octave
+                            else if (patch_.lfoTarget == 2 && !v.loop) v.lfoPitch = std::exp2(static_cast<double>(lv));   // PITCH: +-1 octave (not a LOOP: the mean of exp2 is above 1, it would drift off the beat)
                             else if (patch_.lfoTarget == 3) v.lfoVol = std::max(0.0f, 1.0f + lv);      // VOLUME
                         }
                         if (!filterOut || v.filtering) UpdateFilter(v, chunkDt, engineRate, cutMul);

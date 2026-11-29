@@ -602,7 +602,7 @@ struct SamplerPatch {
     std::string file;            // name inside <project folder>/samples/, empty = no sample
     int8_t root = 60;            // MIDI note that plays the sample at its original pitch
     float start = 0.0f;          // 0..0.95, where in the sample the sound starts (fraction of its length)
-    float attackMs = 1.0f;       // 0..2000 (ENV ATTACK; up to 200 before format 16)
+    float attackMs = 1.0f;       // 0..2000 (ENV ATTACK; up to 200 before format 17)
     float decay = 1.0f;          // 0.02..1: fraction of the sample that plays (1 = to the end), faded out at the end
     bool poly = false;           // false: a new hit cuts the previous one (mono); true: up to 4 hits sound together
     bool reverse = false;
@@ -626,7 +626,7 @@ struct SamplerPatch {
     float filterEnv = 0.0f;      // 0..1: how far each hit opens the filter (ENV AMT)
     float filterDecay = 0.2f;    // 0.01..2 s: how fast it closes again (F.DECAY)
     float keytrack = 0.0f;       // 0..1: higher notes open it further
-    // Sampler ENV + LFO (format 16). ENV: the level of each hit: ATTACK (attackMs above), DECAY to SUSTAIN, held while the step lasts,
+    // Sampler ENV + LFO (format 17). ENV: the level of each hit: ATTACK (attackMs above), DECAY to SUSTAIN, held while the step lasts,
     // then RELEASE. RELEASE at the top (kSamplerReleaseEnd) = END: the step's length is not used and the sample plays to its end, which
     // with SUSTAIN 100 % is exactly the sampler from before. A LOOP keeps playing and is not shaped by the ENV (the LFO does move it).
     float envDecay = 0.3f;       // 0.005..4 s

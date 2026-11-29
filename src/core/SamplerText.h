@@ -15,11 +15,11 @@ namespace t8 {
 inline std::string SamplerToString(const SamplerPatch& s) {
     std::ostringstream o;
     o << s.file << "|" << static_cast<int>(s.root) << "|" << s.start << "|" << s.attackMs << "|" << s.decay << "|" << (s.poly ? 1 : 0) << "|" << (s.reverse ? 1 : 0);
-    const bool filter = !s.FilterIsDefault() || !s.EnvLfoIsDefault();   // field 13: the FILTER (format 15) and the ENV + LFO (format 16)
+    const bool filter = !s.FilterIsDefault() || !s.EnvLfoIsDefault();   // field 13: the FILTER (format 15) and the ENV + LFO (format 17)
     if (s.tuneCents != 0 || s.gainDb != 0 || s.mode != 0 || s.slices != 8 || s.fitBars != -1 || s.markCount > 0 || filter)   // v44.51 / v44.52, only when used: older files stay byte for byte the same
         o << "|" << static_cast<int>(s.tuneCents) << "|" << static_cast<int>(s.gainDb) << "|" << static_cast<int>(s.mode) << "|" << static_cast<int>(s.slices) << "|" << static_cast<int>(s.fitBars);
     if (s.markCount > 0 || filter) { o << "|"; for (int i = 0; i < s.markCount; ++i) o << (i ? "," : "") << s.marks[static_cast<size_t>(i)]; }   // v44.52.1 (empty when only the filter follows)
-    if (filter) {   // format 15 / 16: field 13, the FILTER and the ENV + LFO as name:value pairs (only the values that differ from the default; unknown names are skipped)
+    if (filter) {   // format 15 / 17: field 13, the FILTER and the ENV + LFO as name:value pairs (only the values that differ from the default; unknown names are skipped)
         const SamplerPatch d;
         std::string sep;
         o << "|";
@@ -49,7 +49,7 @@ inline SamplerPatch SamplerFromString(const std::string& v) {
     s.file = f[0];
     s.root = static_cast<int8_t>(std::clamp(std::atoi(f[1].c_str()), 0, 127));
     s.start = std::clamp(static_cast<float>(std::atof(f[2].c_str())), 0.0f, 0.95f);
-    s.attackMs = std::clamp(static_cast<float>(std::atof(f[3].c_str())), 0.0f, 2000.0f);   // format 16: the ENV ATTACK goes to 2 s
+    s.attackMs = std::clamp(static_cast<float>(std::atof(f[3].c_str())), 0.0f, 2000.0f);   // format 17: the ENV ATTACK goes to 2 s
     s.decay = std::clamp(static_cast<float>(std::atof(f[4].c_str())), 0.02f, 1.0f);
     s.poly = std::atoi(f[5].c_str()) != 0;
     s.reverse = std::atoi(f[6].c_str()) != 0;
@@ -70,7 +70,7 @@ inline SamplerPatch SamplerFromString(const std::string& v) {
         }
         s.markCount = static_cast<uint8_t>(cnt);
     }
-    if (f.size() >= 14 && !f[13].empty()) {   // format 15 / 16: the FILTER and the ENV + LFO ("fc:2400,fr:0.3,..."); a damaged or unknown value keeps the default
+    if (f.size() >= 14 && !f[13].empty()) {   // format 15 / 17: the FILTER and the ENV + LFO ("fc:2400,fr:0.3,..."); a damaged or unknown value keeps the default
         size_t at = 0;
         while (at < f[13].size()) {
             const size_t q = f[13].find(',', at);
