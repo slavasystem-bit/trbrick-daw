@@ -144,6 +144,7 @@ public:
     // lock contention to the audio callback.
     void SetLiveBreak(int breakIndex) {
         liveBreakIndex_.store(breakIndex);
+        liveSmpPending_.store(false);   // one live fill at a time (a SAMPLE one already playing ends when the break starts)
         liveBreakPending_.store(true);
         // NOTE: liveBreakActive_ is deliberately NOT set here -- FireTick
         // promotes pending -> active only once it sees a bar boundary.
@@ -158,6 +159,31 @@ public:
     }
     bool IsLiveBreakActive() const { return liveBreakActive_.load(); }
     bool IsLiveBreakPending() const { return liveBreakPending_.load(); }
+
+    // ---- Live SAMPLE fill (LIVE panel, FILL in SAMPLE mode) ----------------------------------------------------------------------
+    // Armed like the live break: it starts on the next bar line and plays one of the project's own samples (from the fill sample table,
+    // see SetFillSamples) at its own speed for `lenIdx` of kLiveFillLens (1/2 beat .. 2 bars), cut there with the fill voice's short
+    // fade; the drums are silent meanwhile. It goes through the same window as a SAMPLE fill of the scene and wins over it. The file
+    // name is written under the scene lock (the audio thread reads it under that lock); the flags are atomics for the screen.
+    static constexpr int kNumLiveFillLens = 5;   // 1/2 BEAT, 1 BEAT, 2 BEATS, 1 BAR, 2 BARS
+    void SetLiveSampleFill(const std::string& file, int lenIdx) {
+        SceneLock lock(patternMutex_, "Sequencer::SetLiveSampleFill");
+        FillRule r;
+        r.when = FillWhen::EveryBars; r.kind = FillKind::Sample; r.sampleFit = 1; r.drumsMute = true;
+        r.SetSample(file);
+        liveSmpRule_ = r;
+        liveSmpLen_ = std::clamp(lenIdx, 0, kNumLiveFillLens - 1);
+        liveBreakPending_.store(false);   // one live fill at a time (a break already playing ends with its bar)
+        liveSmpPending_.store(true);
+    }
+    void ClearLiveSampleFill() { liveSmpPending_.store(false); liveSmpActive_.store(false); }
+    bool IsLiveSampleFillPending() const { return liveSmpPending_.load(); }
+    bool IsLiveSampleFillActive() const { return liveSmpActive_.load(); }
+    // The length in steps of live fill length `lenIdx` on a bar of `bar` steps.
+    static int LiveFillSteps(int lenIdx, int bar) {
+        static constexpr int kEighths[kNumLiveFillLens] = {1, 2, 4, 8, 16};   // in eighths of a bar
+        return std::max(1, std::max(1, bar) * kEighths[std::clamp(lenIdx, 0, kNumLiveFillLens - 1)] / 8);
+    }
 
     // ---- Riser bar-sync (sixth-revision follow-up) -----------------------
     // Same launch-quantization pattern as SetLiveBreak/liveBreakPending_
@@ -521,6 +547,12 @@ private:
     // of the next bar" vs. liveBreakActive_ meaning "currently playing".
     std::atomic<bool> liveBreakPending_{false};
     int liveBreakStartTick_ = 0; // audio-thread-only
+    // Live SAMPLE fill -- see SetLiveSampleFill above.
+    std::atomic<bool> liveSmpPending_{false}, liveSmpActive_{false};
+    FillRule liveSmpRule_;          // under the scene lock
+    int liveSmpLen_ = 3;            // under the scene lock
+    int liveSmpPos_ = 0, liveSmpSteps_ = 0;   // audio-thread-only: steps played since it started, its length
+    bool fillLiveWas_ = false;      // audio-thread-only: the window of the previous tick was the live one
 
     // Riser bar-sync queue -- see SetPendingRiser above.
     std::atomic<bool> pendingRiserArmed_{false};

@@ -8,6 +8,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace t8 {
 
@@ -66,6 +67,10 @@ struct ProjectHead {
     static constexpr int kNumLiveGroups = 3;
     static constexpr int kLiveGroupNameMax = 12;
     std::array<LiveGroup, kNumLiveGroups> liveGroups{};
+    // The performer's own fill samples for FILL in SAMPLE mode on the LIVE panel: file names in the project's samples/ folder, in the
+    // order of the list (the < > buttons go through it). Saved with the project.
+    static constexpr int kMaxLiveFills = 12;
+    std::vector<std::string> liveFillSamples;
     // v44.23: which parts of the track's sound are defined (bits kSoundSynth0.. of AppState); the sound itself is patterns[kTrackSoundSlot].
     int trackSoundMask = 0;
 

@@ -40,7 +40,8 @@ void Sequencer::Play() {
     samplesIntoStep_ = 0.0;
     pendingRatchets_.clear();
     prefire_.fill(Prefire{});
-    fillWas_ = false; fillPosPrev_ = -1; fillActiveUi_.store(false); riserArmedFor_ = -1;
+    fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); riserArmedFor_ = -1;
+    liveSmpActive_.store(false);   // a pending live fill stays: tick 0 is a bar line, it starts at once
     ApplyStepOverlay();
     engine_->SamplerSetTempo(project_->patterns[PlayPatternIndex()].bpm);
     engine_->SamplerLoopRestart();   // v44.52: a sampler LOOP starts with the first step
@@ -71,7 +72,8 @@ void Sequencer::Stop() {
     chordHeldCount_ = 0;
     perfOn_ = false; perfPrevCount_ = 0;
     liveQ_.store(false);
-    fillWas_ = false; fillPosPrev_ = -1; fillActiveUi_.store(false);
+    fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false);
+    liveSmpPending_.store(false); liveSmpActive_.store(false);
     engine_->FillSampleStop();
     ApplyStepOverlay();   // not playing: the arrangement mutes let go
 }
@@ -476,13 +478,29 @@ void Sequencer::FireTick(int tick) {
 
     // v44.5 fill: a window over the last beats of a pass (rule of the scene / the chain step). It never touches the steps of the scene.
     // A live break wins over it. A Break fill plays the end of a library break through the same path as the live break.
+    // Live SAMPLE fill: promoted on a bar line like the live break; while it lasts it IS the fill window (it wins over the scene's).
+    if (liveSmpPending_.load() && (tick % StepsPerBar()) == 0) {
+        liveSmpPending_.store(false);
+        liveSmpActive_.store(true);
+        liveSmpPos_ = 0;
+        liveSmpSteps_ = LiveFillSteps(liveSmpLen_, StepsPerBar());
+    }
+    bool liveFill = false;
+    FillState liveFs;
+    if (!useBreak && liveSmpActive_.load()) {
+        const int p16 = liveSmpPos_++;   // steps played, not tick - start: the tick restarts at a brick boundary in song mode (review of #68)
+        if (p16 >= 0 && p16 < liveSmpSteps_) { liveFill = true; liveFs.active = true; liveFs.pos = p16; liveFs.total = liveSmpSteps_; }
+        else liveSmpActive_.store(false);   // played to its end
+    } else if (useBreak) liveSmpActive_.store(false);
     FillState fs;
     if (!useBreak) {
         FillRule rule;
-        fs = FillAt(tick, &rule);
+        if (liveFill) { fs = liveFs; rule = liveSmpRule_; }
+        else fs = FillAt(tick, &rule);
         // a new window starts: settle the kind and the break once. A window that follows the previous one without a gap (a fill as
         // long as the pass, or the next brick's fill right after this one) is new too: its position starts again (review of C4b).
-        if (fs.active && (!fillWas_ || fs.pos <= fillPosPrev_)) {
+        // So is a switch between the live fill and the scene's (one may begin on the very tick the other ends).
+        if (fs.active && (!fillWas_ || fs.pos <= fillPosPrev_ || liveFill != fillLiveWas_)) {
             FillKind k = rule.kind;
             if (k == FillKind::Random) k = static_cast<FillKind>(std::uniform_int_distribution<int>(0, 3)(rng_));
             fillKindCur_.store(static_cast<int>(k));
@@ -498,11 +516,12 @@ void Sequencer::FireTick(int tick) {
         }
         fillWas_ = fs.active;
         fillPosPrev_ = fs.active ? fs.pos : -1;
+        fillLiveWas_ = fs.active && liveFill;
     } else {
         if (fillWas_ && static_cast<FillKind>(fillKindCur_.load()) == FillKind::Sample) engine_->FillSampleStop();   // a live break wins over the fill
-        fillWas_ = false; fillPosPrev_ = -1;
+        fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false;
     }
-    fillActiveUi_.store(fs.active);
+    fillActiveUi_.store(fs.active && !liveFill);   // the fill lane of the scene / brick lights only for its own fill
     const FillKind fillKind = static_cast<FillKind>(fillKindCur_.load());
     float fillGain = 1.0f;   // v44.13: the level of the drum hits of the chain step's fill
     if (fs.active) if (const ChainStep* fcs = PlayingChainStep()) fillGain = LevelDbToGain(fcs->levels.fillDb);
