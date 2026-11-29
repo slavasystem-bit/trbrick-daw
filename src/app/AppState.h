@@ -3361,11 +3361,11 @@ struct AppState {
     void SyncSceneSamples(bool force = false) {
         if (force) transDirty_ = true;
         if (!shiftRetired_.empty()) {   // KEY: a retired copy is freed once nothing can still be playing it
-            // (and never while the engine still holds it: HEAR on a scene that is not playing hands its copy over directly)
+            // (only when this list holds the last reference: the engine, a voice crossing over from it (fadeFrom) or the sequencer may
+            // still hold one, e.g. after HEAR handed a copy over directly; nothing can take a new reference, the caches are UI-only)
             const auto now = std::chrono::steady_clock::now();
-            const SamplePtr held = engine.SamplerCurrentSample();
             shiftRetired_.erase(std::remove_if(shiftRetired_.begin(), shiftRetired_.end(), [&](const RetiredShift& r) {
-                return r.sample != held && std::chrono::duration<double>(now - r.when).count() > kShiftRetireSec; }), shiftRetired_.end());
+                return r.sample.use_count() == 1 && std::chrono::duration<double>(now - r.when).count() > kShiftRetireSec; }), shiftRetired_.end());
         }
         SyncUserTransitions();   // v44.51
         const std::string dir = SamplesDir();
