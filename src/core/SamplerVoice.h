@@ -142,7 +142,6 @@ public:
         const float chunkDt = static_cast<float>(kFilterChunk) / static_cast<float>(std::max(1, engineRate));
         for (Voice& v : voices_) {
             if (!v.active) continue;
-            if (filterOut && v.filtering) { v.flt[0].Reset(); v.flt[1].Reset(); v.filtering = false; v.cutoffSmooth = -1.0f; }
             const SampleData& s = *v.sample;
             const int n = s.frames(), ch = s.channels;
             auto at = [&](int i, int c) -> float {
@@ -192,7 +191,7 @@ public:
                 const double toEnd = v.inc > 0 ? (v.b - v.pos) : (v.pos - v.a);
                 const float endFade = v.loop ? 1.0f : static_cast<float>(std::min(1.0, toEnd / std::max(1e-6, std::fabs(v.inc) * fadeLen)));
                 if (v.killStep > 0.0f) { v.kill -= v.killStep; if (v.kill <= 0.0f) { v.active = false; break; } }
-                if (!filterOut) {
+                if (!filterOut || v.filtering) {   // a voice still filtering glides open first (UpdateFilter lets go at the top): no click
                     if (v.chunkLeft <= 0) { UpdateFilter(v, chunkDt, engineRate); v.chunkLeft = kFilterChunk; }
                     --v.chunkLeft;
                     if (v.filtering) { l = v.flt[0].Process(l); r = v.flt[1].Process(r); }

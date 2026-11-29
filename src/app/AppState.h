@@ -2691,6 +2691,15 @@ struct AppState {
         SwUndo(brick);
         if (brick >= 0) SetBrickTrackSolo(brick, t, !BrickTrackSolo(brick, t)); else SetSoloScene(t, !SwSolo(brick, t));
     }
+    // The performer's own LIVE mute buttons (Project::liveGroups). bits 0 frees the slot. Written under the scene lock: the project is
+    // copied for saving / the Edited mark under that lock (CopyProjectInPieces).
+    void SetLiveGroup(int i, uint16_t bits, const std::string& name) {
+        if (i < 0 || i >= Project::kNumLiveGroups) return;
+        SceneLock lock(sequencer.PatternMutex(), "SetLiveGroup");
+        Project::LiveGroup& g = project.liveGroups[static_cast<size_t>(i)];
+        g.bits = static_cast<uint16_t>(bits & kMuteAllTracks);
+        g.name = g.bits ? name.substr(0, Project::kLiveGroupNameMax) : std::string();
+    }
     // A group of instruments (bits of the mask): muted when every one of them is; pressing it mutes them all, or brings them all back.
     bool SwGroupMuted(int brick, uint16_t bits) const { return bits != 0 && (SwMask(brick) & bits) == bits; }
     void SwToggleGroup(int brick, uint16_t bits) {
