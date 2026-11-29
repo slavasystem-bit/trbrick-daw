@@ -132,7 +132,7 @@ inline std::string LiveGroupAutoName(uint16_t bits) {
     if (extra) out += "+" + std::to_string(extra);
     return out;
 }
-inline std::string LiveGroupLabel(const Project::LiveGroup& g) { return g.name.empty() ? LiveGroupAutoName(g.bits) : g.name; }
+inline std::string LiveGroupLabel(const Project::LiveGroup& g) { return g.name.find_first_not_of(' ') == std::string::npos ? LiveGroupAutoName(g.bits) : g.name; }
 
 // The performer's own mute buttons of LIVE: one column of Project::kNumLiveGroups next to the six group buttons. A set button mutes /
 // brings back its instruments in one press (through LiveSwitch, so NEXT BAR waits for the bar line like the other groups); right-click

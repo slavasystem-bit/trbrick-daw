@@ -84,6 +84,7 @@ lfoDepth
 lfoRateHz
 lfoShape
 lfoTarget
+liveFillN
 liveGroupN
 lv2N
 masterLength

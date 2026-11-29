@@ -107,6 +107,7 @@ public:
             const ChainStep& cs = app.project.songChain[static_cast<size_t>(i)];
             if (cs.fillMode == FillMode::Own && cs.fill.kind == FillKind::Sample && cs.fill.when != FillWhen::Off && cs.fill.sample[0]) use[cs.fill.Sample()]["FILL"].second.push_back(i + 1);
         }
+        for (const std::string& f : app.project.liveFillSamples) if (!f.empty()) use[f]["LIVE FILL"];   // the LIVE panel's own fill list
         auto runs = [](std::vector<int> v) {
             std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end());
             std::string out;
@@ -149,7 +150,10 @@ private:
 
     AppState::LibTarget target_ = AppState::LibTarget::None;
     bool bpmTyping_ = false;   // a BPM field is being typed into (last frame): the keys are its own
-    bool SampleFiles() const { return target_ == AppState::LibTarget::Sampler || target_ == AppState::LibTarget::Fill; }   // THIS PROJECT = the copies in samples/
+    // The LIVE panel's lists browse like their brick / scene cousins: LiveFill like a SAMPLE fill, LiveRiser like a transition.
+    static bool FillLike(AppState::LibTarget t) { return t == AppState::LibTarget::Fill || t == AppState::LibTarget::LiveFill; }
+    static bool TransLike(AppState::LibTarget t) { return t == AppState::LibTarget::Transition || t == AppState::LibTarget::LiveRiser; }
+    bool SampleFiles() const { return target_ == AppState::LibTarget::Sampler || FillLike(target_); }   // THIS PROJECT = the copies in samples/
     int brick_ = -1, sampleTarget_ = AppState::kTargetSampler, drumTrack_ = 0, scene_ = 0;
     bool wantOpen_ = false, open_ = false;
     Source src_ = Source::Project;

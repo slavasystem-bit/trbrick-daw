@@ -305,9 +305,14 @@ int main(int argc, char** argv) {
                 }
                 break;
             case 69:   // performance gestures: a riser, a live break, the repeater
-                switch (R(3)) {
+                switch (R(8)) {
                 case 0: a.TriggerRiser(); break;
                 case 1: a.ArmLiveBreak(); break;
+                case 2: a.liveFillSampleMode = R(2) != 0; a.liveFillLenIdx = R(Sequencer::kNumLiveFillLens); a.ArmLiveFill(); break;   // LIVE fill, either mode
+                case 3: a.CancelLiveFill(); break;
+                case 4: a.AddLiveFillSample(R(2) ? "fuzz fill.wav" : "gone.wav"); break;   // names that may not exist in samples/
+                case 5: if (!a.project.liveFillSamples.empty()) a.RemoveLiveFillSample(R(static_cast<int>(a.project.liveFillSamples.size()))); else a.StepLiveRiser(R(2) ? 1 : -1); break;
+                case 6: a.StepLiveFill(R(2) ? 1 : -1); a.StepLiveRiser(R(2) ? 1 : -1); break;
                 default: a.ToggleRepeater(); break;
                 }
                 break;

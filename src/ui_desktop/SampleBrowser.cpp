@@ -58,6 +58,8 @@ std::string SampleBrowser::Who(AppState& app) const {
     else if (target_ == AppState::LibTarget::Sampler)
         who = sampleTarget_ < 0 ? "SAMPLER" : sampleTarget_ >= kNumSynthTracks ? "CHORD"
             : TrackDisplayName(app.project.patterns[static_cast<size_t>(scene_)].tracks[static_cast<size_t>(std::clamp(kNumDrumTracks + sampleTarget_, 0, kNumTracks - 1))]);
+    else if (target_ == AppState::LibTarget::LiveFill) who = "LIVE FILL (MY FILLS)";
+    else if (target_ == AppState::LibTarget::LiveRiser) who = "LIVE RISER";
     else if (target_ == AppState::LibTarget::Fill) who = brick_ >= 0 ? "FILL OF BRICK " + std::to_string(brick_ + 1) : "FILL OF SCENE " + std::to_string(-brick_);
     else who = "TRANSITION BEFORE BRICK " + std::to_string(std::max(0, brick_) + 1);
     return Upper(who);
@@ -96,18 +98,18 @@ void SampleBrowser::Open(AppState& app, AppState::LibTarget target, int brick) {
     auto it = lastSrc_.find(static_cast<int>(target));
     src_ = it != lastSrc_.end() ? it->second : Source::Project;
     if (src_ == Source::Kits && target != AppState::LibTarget::Drum) src_ = Source::Project;
-    if (src_ == Source::BuiltIn && target != AppState::LibTarget::Transition) src_ = Source::Project;
+    if (src_ == Source::BuiltIn && !TransLike(target)) src_ = Source::Project;
     if (src_ == Source::Set) {   // a set that is gone (deleted meanwhile): back to FAVORITES
         const SampleSetList* sets = app.SampleSetsIfReady();
         if (set_ < 0 || (sets && set_ >= static_cast<int>(sets->size()))) { src_ = Source::Favorites; set_ = -1; }
     }
-    if (src_ == Source::Project && (target == AppState::LibTarget::Sampler || target == AppState::LibTarget::Fill) && app.SampleNames().empty()) src_ = Source::Library;
+    if (src_ == Source::Project && (target == AppState::LibTarget::Sampler || FillLike(target)) && app.SampleNames().empty()) src_ = Source::Library;
     type_ = -1;
     if (target == AppState::LibTarget::Drum) {
         static const int kSlotCat[6] = {0, 1, 2, 3, 3, 4};   // KICK SNARE CLAP HAT HAT PERC
         const int slot = app.project.patterns[static_cast<size_t>(scene_)].tracks[static_cast<size_t>(drumTrack_)].slotIndex;
         if (slot >= 0 && slot < 6) type_ = kSlotCat[slot];
-    } else if (target == AppState::LibTarget::Transition) type_ = 7;   // FX
+    } else if (TransLike(target)) type_ = 7;   // FX
     search_[0] = '\0'; sel_ = -1; scrollToSel_ = true; focusSearch_ = false; dirty_ = true;
     wavePtr_ = nullptr; kitAudition_.clear(); kitWanted_.clear();
     kitItems_.clear(); kitScanDone_ = false;
@@ -194,7 +196,7 @@ void SampleBrowser::Rebuild(AppState& app) {
         collecting = true;
         project(out); library(out);
         if (target_ == AppState::LibTarget::Drum) out.insert(out.end(), kitItems_.begin(), kitItems_.end());
-        if (target_ == AppState::LibTarget::Transition) builtIn(out);
+        if (TransLike(target_)) builtIn(out);
     };
     items_.clear();
     waitKit_ = waitLib_ = false;
@@ -347,6 +349,16 @@ void SampleBrowser::Take(AppState& app, const Item& it) {
         app.AssignSampleToSlot(it.src == Source::Library ? app.LibraryPath(it.key) : it.key);
         return;
     }
+    if (target_ == AppState::LibTarget::LiveFill) {   // the LIVE panel's FILL list (a library / Finder file is copied into samples/ first)
+        if (it.src == Source::Project) app.AddLiveFillSample(it.key);   // direct: a copy still on its way is stale now
+        else app.AssignSampleToLiveFill(it.src == Source::Library ? app.LibraryPath(it.key) : it.key);
+        return;
+    }
+    if (target_ == AppState::LibTarget::LiveRiser) {   // the LIVE panel's RISER: a built-in / own transition is picked, a library file is copied first
+        if (it.riser >= 0) { app.PickLiveRiser(it.riser + 1); app.SetStatus("LIVE RISER: " + it.name); }
+        else if (it.src == Source::Library) app.AssignLibraryRiserLive(it.key);
+        return;
+    }
     if (target_ == AppState::LibTarget::Fill) {   // C4b: the SAMPLE fill of a brick / a scene (a library file is copied into samples/ first)
         if (it.src == Source::Project) app.SetFillSample(brick_, it.key);
         else app.AssignSampleToFill(it.src == Source::Library ? app.LibraryPath(it.key) : it.key, brick_);
@@ -445,7 +457,7 @@ void SampleBrowser::Draw(AppState& app) {
 
     // ---- top bar: title, search, LIST / GRID, close ----
     ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SAMPLE FOR: %s", who.c_str());
-    if (target_ != AppState::LibTarget::Transition && target_ != AppState::LibTarget::Fill) { ImGui::SameLine(0, 6); ImGui::TextDisabled("(scene %d)", scene_ + 1); }
+    if (!TransLike(target_) && !FillLike(target_)) { ImGui::SameLine(0, 6); ImGui::TextDisabled("(scene %d)", scene_ + 1); }
     ImGui::SameLine(0, 18);
     if (focusSearch_) { ImGui::SetKeyboardFocusHere(); focusSearch_ = false; }
     ImGui::SetNextItemWidth(260.0f);
@@ -598,7 +610,7 @@ void SampleBrowser::Draw(AppState& app) {
     ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SOURCE");
     if (row("src0", SourceName(Source::Project, target_), src_ == Source::Project, -1, 0, false, false)) setSrc(Source::Project);
     if (ImGui::IsItemHovered()) Hint(target_ == AppState::LibTarget::Drum ? "The samples of this drum in its kit (kick.wav, kick_2.wav ...)."
-                                     : target_ == AppState::LibTarget::Transition ? "The transitions of this project (samples/transitions beside it)."
+                                     : TransLike(target_) ? "The transitions of this project (samples/transitions beside it)."
                                      : "The samples of this project (samples/ beside it).");
     const std::vector<LibSample>* libList = app.LibraryListIfReady();
     if (row("src1", libList ? "MY LIBRARY" : "MY LIBRARY (reading...)", src_ == Source::Library && folder_.empty(), libList ? static_cast<int>(libList->size()) : -1, 0, false, false)) { setSrc(Source::Library); if (!folder_.empty()) { folder_.clear(); dirty_ = true; } }
@@ -607,12 +619,13 @@ void SampleBrowser::Draw(AppState& app) {
         if (row("src2", kitScanDone_ ? "KITS" : "KITS (reading...)", src_ == Source::Kits, kitScanDone_ ? static_cast<int>(kitItems_.size()) : -1, 0, false, false)) setSrc(Source::Kits);
         if (ImGui::IsItemHovered()) Hint("The same drum in every kit that comes with the program.");
     }
-    if (target_ == AppState::LibTarget::Transition) {
+    if (TransLike(target_)) {
         if (row("src3", "BUILT-IN", src_ == Source::BuiltIn, -1, 0, false, false)) setSrc(Source::BuiltIn);
         if (ImGui::IsItemHovered()) Hint("The risers and impacts that come with the program.");
     }
-    if (target_ == AppState::LibTarget::Sampler) {
-        if (row("src4", "FROM FINDER...", false, -1, 0, false, false)) { app.RequestSamplePick(sampleTarget_); keepOpen = false; }
+    if (target_ == AppState::LibTarget::Sampler || target_ == AppState::LibTarget::LiveFill || target_ == AppState::LibTarget::LiveRiser) {
+        const int pick = target_ == AppState::LibTarget::LiveFill ? AppState::kPickLiveFill : target_ == AppState::LibTarget::LiveRiser ? AppState::kPickLiveRiser : sampleTarget_;
+        if (row("src4", "FROM FINDER...", false, -1, 0, false, false)) { app.RequestSamplePick(pick); keepOpen = false; }
         if (ImGui::IsItemHovered()) Hint("Choose a .wav or .aif anywhere on the Mac. It is copied into this project.");
     }
     ImGui::Dummy(ImVec2(1, 6));

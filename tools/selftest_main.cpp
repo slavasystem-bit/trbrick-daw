@@ -3871,6 +3871,85 @@ int main(int argc, char** argv) {
                 // RANDOM never picks SAMPLE (it has no sample of its own)
                 check(static_cast<int>(FillKind::Sample) > 3 && std::string(FillKindName(FillKind::Sample)) == "SAMPLE", "fill C4b: SAMPLE is a kind of its own, outside what RANDOM chooses from");
             }
+            {   // LIVE FILL in SAMPLE mode: queued mid-bar, it starts on the next bar line, plays at its own speed for its length, the drums
+                // are silent meanwhile, and it plays once; cancelled while queued it never sounds; a drum break queued after it replaces it
+                static Project fp; fp = Project{};
+                Pattern& pf = fp.patterns[0]; pf.bpm = 120.0f; pf.masterLength = 16;
+                const double spStep = 60.0 / 120.0 / 4.0 * kSampleRate;
+                auto tone = [](double seconds, float amp) {
+                    auto sd = std::make_shared<SampleData>(); sd->channels = 1; sd->sampleRate = kSampleRate; sd->name = "fx.wav";
+                    const int n = static_cast<int>(seconds * kSampleRate); sd->data.resize(static_cast<size_t>(n));
+                    for (int i = 0; i < n; ++i) sd->data[static_cast<size_t>(i)] = amp * std::sin(6.2831853f * 220.0f * static_cast<float>(i) / kSampleRate);
+                    return SamplePtr(sd);
+                };
+                const int total = static_cast<int>(spStep * 40);
+                std::vector<float> acc(static_cast<size_t>(total) * 2, 0.0f), o(4096, 0.0f);
+                // what(sq) is called once, after 3 steps (mid-bar)
+                auto run = [&](float amp, bool kicks, const std::function<void(Sequencer&)>& what) {
+                    AudioEngine e; e.Init(kSampleRate); e.GetKit()->LoadFromFolder("kits/808", kSampleRate);
+                    for (int i = 0; i < 16; ++i) fp.patterns[0].tracks[0].steps[i].active = kicks;
+                    e.GetMixer().SyncFromPattern(fp.patterns[0]);
+                    Sequencer sq; sq.Init(&e, &fp);
+                    std::array<Sequencer::FillSampleEntry, Sequencer::kMaxFillSamples> t{};
+                    std::strncpy(t[0].name, "fx.wav", FillRule::kSampleMax - 1); t[0].sample = tone(3.0, amp);
+                    sq.SetFillSamples(t);
+                    sq.Play();
+                    std::fill(acc.begin(), acc.end(), 0.0f);
+                    int done = 0; bool fired = false;
+                    while (done < total) {
+                        if (!fired && done >= static_cast<int>(spStep * 3)) { what(sq); fired = true; }
+                        const int n = std::min(256, total - done); std::fill(o.begin(), o.begin() + n * 2, 0.0f); sq.RenderAndAdvance(o.data(), n, kSampleRate); std::copy(o.begin(), o.begin() + n * 2, acc.begin() + done * 2); done += n;
+                    }
+                    sq.Stop();
+                };
+                auto rms = [&](double fromStep, double toStep) { double sum = 0; int a = static_cast<int>(spStep * fromStep), b = static_cast<int>(spStep * toStep); for (int i = a; i < b; ++i) sum += acc[i * 2] * acc[i * 2]; return std::sqrt(sum / std::max(1, b - a)); };
+                check(Sequencer::LiveFillSteps(0, 16) == 2 && Sequencer::LiveFillSteps(1, 16) == 4 && Sequencer::LiveFillSteps(3, 16) == 16 && Sequencer::LiveFillSteps(4, 16) == 32 && Sequencer::LiveFillSteps(0, 3) == 1,
+                      "live fill: 1/2 BEAT .. 2 BARS in steps (never 0)");
+                run(0.5f, false, [](Sequencer& sq) { sq.SetLiveSampleFill("fx.wav", 2); });   // 2 BEATS = 8 steps
+                check(rms(3.3, 15.7) < 0.002, "live fill: nothing before the next bar line");
+                check(rms(16.3, 23.7) > 0.1, "live fill: the sample sounds from the bar line for its length");
+                check(rms(24.3, 39.7) < 0.002, "live fill: cut at the end of its length, and it plays only once");
+                run(0.0001f, true, [](Sequencer& sq) { sq.SetLiveSampleFill("fx.wav", 3); });   // 1 BAR, an almost silent sample over steady kicks
+                const double before = rms(4, 15.5), during = rms(17, 31.5), after = rms(33, 39.5);
+                check(before > 0.02 && after > 0.02 && during < before * 0.1, "live fill: the drums are silent while the fill sample plays, and come back after it");
+                run(0.5f, false, [](Sequencer& sq) { sq.SetLiveSampleFill("fx.wav", 3); sq.ClearLiveSampleFill(); });
+                check(rms(3.3, 39.7) < 0.002, "live fill: cancelled while queued, it never sounds");
+                bool swapOk = false;
+                run(0.5f, false, [&swapOk](Sequencer& sq) {
+                    sq.SetLiveSampleFill("fx.wav", 3); sq.SetLiveBreak(0);
+                    swapOk = !sq.IsLiveSampleFillPending() && sq.IsLiveBreakPending();
+                    sq.SetLiveSampleFill("fx.wav", 3);
+                    swapOk = swapOk && sq.IsLiveSampleFillPending() && !sq.IsLiveBreakPending();
+                });
+                check(swapOk, "live fill: one live fill at a time (a drum break queued after it takes its place, and the other way round)");
+                run(0.5f, false, [](Sequencer& sq) { sq.SetLiveSampleFill("missing.wav", 3); });
+                check(rms(3.3, 39.7) < 0.002, "live fill: a file not in the table plays nothing (and nothing breaks)");
+            }
+            {   // review of #68: a direct choice makes a library copy still on its way stale (the copy checks this token when it lands)
+                AppState ta;
+                unsigned tok = ta.BumpRequest("livefill"); ta.AddLiveFillSample("mine.wav");
+                bool ok = !ta.RequestIsNewest("livefill", tok);
+                tok = ta.BumpRequest("livefill"); ta.StepLiveFill(1); ok = ok && !ta.RequestIsNewest("livefill", tok);
+                tok = ta.BumpRequest("livefill"); ta.AddLiveFillSample("copy.wav", false); ok = ok && ta.RequestIsNewest("livefill", tok);   // the copy itself does not
+                tok = ta.BumpRequest("liveriser"); ta.StepLiveRiser(1); ok = ok && !ta.RequestIsNewest("liveriser", tok);
+                tok = ta.BumpRequest("liveriser"); ta.PickLiveRiser(0); ok = ok && !ta.RequestIsNewest("liveriser", tok);
+                check(ok, "live fill: a direct pick (list, < >, a project file) outdates a library copy still being made; the copy landing does not");
+            }
+            {   // the LIVE fill list is saved with the project, in its order; a name with a folder in it is not taken from a file
+                Project lp; lp.name = "livefills";
+                lp.liveFillSamples = {"zz roll.wav", "a, b = c.wav"};
+                Project l2;
+                check(SaveProject(lp, "selftest_lf.t8proj") && LoadProject(l2, "selftest_lf.t8proj") && l2.liveFillSamples == lp.liveFillSamples, "live fill: the list round-trips through save / load, in order");
+                check(ProjectToString(Project{}).find("liveFill") == std::string::npos, "live fill: an empty list writes no key");
+                { std::ofstream f("selftest_lf.t8proj", std::ios::app); }
+                std::string txt; { std::ifstream f("selftest_lf.t8proj"); std::stringstream ss; ss << f.rdbuf(); txt = ss.str(); }
+                const size_t at = txt.find("liveFill1=");
+                if (at != std::string::npos) txt.insert(at, "liveFill5=../secret.wav\n");
+                { std::ofstream f("selftest_lf.t8proj"); f << txt; }
+                Project l3;
+                check(LoadProject(l3, "selftest_lf.t8proj") && std::find(l3.liveFillSamples.begin(), l3.liveFillSamples.end(), "../secret.wav") == l3.liveFillSamples.end() && l3.liveFillSamples.size() == 2, "live fill: a name with a folder in it is not taken");
+                std::filesystem::remove("selftest_lf.t8proj");
+            }
             {   // RESET of swing + groove
                 AppState gr; gr.engine.Init(kSampleRate); gr.sequencer.Init(&gr.engine, &gr.project);
                 Pattern& pr = gr.CurrentPattern();
@@ -7485,6 +7564,12 @@ int main(int argc, char** argv) {
             lp.liveGroups[2] = {static_cast<uint16_t>(0x0300), "PADS, LEAD"};
             Project l2;
             check(SaveProject(lp, "selftest_lg.t8proj") && LoadProject(l2, "selftest_lg.t8proj") && l2.liveGroups == lp.liveGroups, "live groups: own mute buttons round-trip through save / load");
+            {   // review of #66: spaces at the ends of a name are not written (the reader trims them anyway); only spaces = no name
+                Project sp; sp.liveGroups[0] = {1, "  KICK  "}; sp.liveGroups[1] = {2, "   "};
+                Project s2; check(SaveProject(sp, "selftest_lg2.t8proj") && LoadProject(s2, "selftest_lg2.t8proj") && s2.liveGroups[0].name == "KICK" && s2.liveGroups[1].name.empty() && s2.liveGroups[1].bits == 2,
+                                  "live groups: a name is saved without spaces at its ends; only spaces = the instruments' name");
+                std::filesystem::remove("selftest_lg2.t8proj");
+            }
             check(ProjectToString(Project{}).find("liveGroup") == std::string::npos, "live groups: a project without own buttons writes no liveGroup key");
             std::filesystem::remove("selftest_lg.t8proj");
             a.SetLiveGroup(1, 0xFFFF, "ABCDEFGHIJKLMNOP");
