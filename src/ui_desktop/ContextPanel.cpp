@@ -1135,12 +1135,12 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         view.lfoRateHz = sp.lfoRate; view.lfoDepth = sp.lfoDepth; view.lfoShape = static_cast<Waveform>(std::clamp<int>(sp.lfoShape, 0, 3));
         BlockBegin("ENVELOPE");
         DrawEnvelope(view, ImVec2(96.0f, previewH), loop ? vis::kLineHi : vis::kAccent);
-        if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
+        if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: only ATTACK fades it in, the rest of the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
                                               : "The level of each hit: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE.");
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%.0fMS", static_cast<double>(sp.attackMs));
-        FloatCell(app, "seatk", "ATTACK", TimeNorm(sp.attackMs, 2000.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.attackMs = std::round(TimeFromNorm(v, 0.0f, 2000.0f)); push(); }, loop, TimeNorm(SamplerPatch{}.attackMs, 2000.0f));
-        if (ImGui::IsItemHovered()) Hint("A fade-in at the start of each hit. 0 = the sample's own start; longer = a softer, swelling start (up to 2 s).");
+        FloatCell(app, "seatk", "ATTACK", TimeNorm(sp.attackMs, 2000.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.attackMs = std::round(TimeFromNorm(v, 0.0f, 2000.0f)); push(); }, false, TimeNorm(SamplerPatch{}.attackMs, 2000.0f));
+        if (ImGui::IsItemHovered()) Hint("A fade-in at the start of each hit (a LOOP: when it starts). 0 = the sample's own start; longer = a softer, swelling start (up to 2 s).");
         ImGui::SameLine(0, 6);
         TimeText(buf, sizeof(buf), sp.envDecay);
         FloatCell(app, "sedec", "DECAY", TimeNorm(sp.envDecay, 4.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.envDecay = TimeFromNorm(v, 0.005f, 4.0f); push(); }, loop || sp.sustain >= 1.0f, TimeNorm(0.3f, 4.0f));
@@ -1148,11 +1148,11 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.sustain * 100.0f + 0.5f));
         FloatCell(app, "sesus", "SUSTAIN", sp.sustain, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.sustain = v; push(); }, loop, 1.0f);
-        if (ImGui::IsItemHovered()) Hint("The level the hit holds while the step lasts (draw a longer step = a longer note). 100% = the sample at full level.");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The level the hit holds while the step lasts (draw a longer step = a longer note). 100% = the sample at full level.");
         ImGui::SameLine(0, 6);
         if (sp.ReleaseIsEnd()) std::snprintf(buf, sizeof(buf), "END"); else TimeText(buf, sizeof(buf), sp.release);
         FloatCell(app, "serel", "RELEASE", TimeNorm(sp.release, kSamplerReleaseEnd), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.release = v >= 0.999f ? kSamplerReleaseEnd : TimeFromNorm(v, 0.005f, kSamplerReleaseEnd * 0.98f); push(); }, loop, 1.0f);
-        if (ImGui::IsItemHovered()) Hint("How fast the hit fades out when its step ends. All the way up = END: the step's length is not used, the sample plays to its end (as before).");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the hit fades out when its step ends. All the way up = END: the step's length is not used, the sample plays to its end (as before).");
         BlockEnd(true);
 
         BlockBegin("LFO");
@@ -1179,7 +1179,7 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         BlockEnd(false);
     }
     ImGui::NewLine();
-    ImGui::TextDisabled(loop ? "LOOP: the sample plays by itself, so the ENV is not used. The LFO moves its CUTOFF and VOLUME." : "The step's length is how long a hit holds (SUSTAIN), then RELEASE. RELEASE at END = the whole sample, whatever the step's length.");
+    ImGui::TextDisabled(loop ? "LOOP: the sample plays by itself: ATTACK fades it in, DECAY / SUSTAIN / RELEASE are not used. The LFO moves its CUTOFF and VOLUME." : "The step's length is how long a hit holds (SUSTAIN), then RELEASE. RELEASE at END = the whole sample, whatever the step's length.");
 }
 
 // ===========================================================================

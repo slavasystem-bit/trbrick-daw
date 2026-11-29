@@ -83,7 +83,7 @@ private:
     void DrawSampler(AppState& app, int ti);        // v44.50: the 11th instrument -- SAMPLE block + OUTPUT | VOICE / FILTER / ENV + LFO / CHANNEL / AUTO
     void DrawSamplerVoice(AppState& app, int ti);
     void DrawSamplerFilter(AppState& app, int ti);  // the sampler's FILTER tab (format 15), the same cells as a synth's FILTER
-    void DrawSamplerEnvLfo(AppState& app, int ti);  // the sampler's ENV + LFO tab (format 16)
+    void DrawSamplerEnvLfo(AppState& app, int ti);  // the sampler's ENV + LFO tab (format 17)
     void DrawSampleBlock(AppState& app, int ti, float width);
     // v44.52: ONE editor for the sample of a drum track and of the sampler -- the same card, the same knobs, the same words.
     // `ed` is the track's SampleEdit (the sampler's patch is copied in and out by the caller through onChange).
