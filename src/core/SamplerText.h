@@ -1,8 +1,9 @@
 #pragma once
-// v44.50 / v44.53: the one-line text form of a sampler's settings ("file|root|start|attackMs|decay|poly|reverse[|tune|gain|mode|slices|fit[|marks]]"),
+// v44.50 / v44.53: the one-line text form of a sampler's settings ("file|root|start|attackMs|decay|poly|reverse[|tune|gain|mode|slices|fit[|marks[|filter]]]"),
 // used by the project file (the sampler track and, since v44.53, the SAMPLE engine of a synth) and by the synth presets.
 #include "Types.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -14,9 +15,22 @@ namespace t8 {
 inline std::string SamplerToString(const SamplerPatch& s) {
     std::ostringstream o;
     o << s.file << "|" << static_cast<int>(s.root) << "|" << s.start << "|" << s.attackMs << "|" << s.decay << "|" << (s.poly ? 1 : 0) << "|" << (s.reverse ? 1 : 0);
-    if (s.tuneCents != 0 || s.gainDb != 0 || s.mode != 0 || s.slices != 8 || s.fitBars != -1 || s.markCount > 0)   // v44.51 / v44.52, only when used: older files stay byte for byte the same
+    const bool filter = !s.FilterIsDefault();
+    if (s.tuneCents != 0 || s.gainDb != 0 || s.mode != 0 || s.slices != 8 || s.fitBars != -1 || s.markCount > 0 || filter)   // v44.51 / v44.52, only when used: older files stay byte for byte the same
         o << "|" << static_cast<int>(s.tuneCents) << "|" << static_cast<int>(s.gainDb) << "|" << static_cast<int>(s.mode) << "|" << static_cast<int>(s.slices) << "|" << static_cast<int>(s.fitBars);
-    if (s.markCount > 0) { o << "|"; for (int i = 0; i < s.markCount; ++i) o << (i ? "," : "") << s.marks[static_cast<size_t>(i)]; }   // v44.52.1
+    if (s.markCount > 0 || filter) { o << "|"; for (int i = 0; i < s.markCount; ++i) o << (i ? "," : "") << s.marks[static_cast<size_t>(i)]; }   // v44.52.1 (empty when only the filter follows)
+    if (filter) {   // format 15: field 13, the FILTER as name:value pairs (only the values that differ from the default; unknown names are skipped)
+        const SamplerPatch d;
+        std::string sep;
+        o << "|";
+        auto put = [&](const char* k, double v) { o << sep << k << ":" << v; sep = ","; };
+        if (s.cutoffHz != d.cutoffHz) put("fc", s.cutoffHz);
+        if (s.resonance != d.resonance) put("fr", s.resonance);
+        if (s.filterType != d.filterType) put("ft", s.filterType);
+        if (s.filterEnv != d.filterEnv) put("fe", s.filterEnv);
+        if (s.filterDecay != d.filterDecay) put("fd", s.filterDecay);
+        if (s.keytrack != d.keytrack) put("fk", s.keytrack);
+    }
     return o.str();
 }
 inline SamplerPatch SamplerFromString(const std::string& v) {
@@ -48,6 +62,28 @@ inline SamplerPatch SamplerFromString(const std::string& v) {
             at = q + 1;
         }
         s.markCount = static_cast<uint8_t>(cnt);
+    }
+    if (f.size() >= 14 && !f[13].empty()) {   // format 15: the FILTER ("fc:2400,fr:0.3,..."); a damaged or unknown value keeps the default
+        size_t at = 0;
+        while (at < f[13].size()) {
+            const size_t q = f[13].find(',', at);
+            const std::string kv = f[13].substr(at, q == std::string::npos ? q : q - at);
+            const size_t c = kv.find(':');
+            if (c != std::string::npos) {
+                const std::string k = kv.substr(0, c);
+                const double v = std::atof(kv.c_str() + c + 1);
+                if (std::isfinite(v)) {
+                    if (k == "fc") s.cutoffHz = std::clamp(static_cast<float>(v), 20.0f, kSamplerFilterOpenHz);
+                    else if (k == "fr") s.resonance = std::clamp(static_cast<float>(v), 0.0f, 0.99f);
+                    else if (k == "ft") s.filterType = static_cast<uint8_t>(std::clamp(static_cast<int>(v), 0, kNumSamplerFilterTypes - 1));
+                    else if (k == "fe") s.filterEnv = std::clamp(static_cast<float>(v), 0.0f, 1.0f);
+                    else if (k == "fd") s.filterDecay = std::clamp(static_cast<float>(v), 0.01f, 2.0f);
+                    else if (k == "fk") s.keytrack = std::clamp(static_cast<float>(v), 0.0f, 1.0f);
+                }
+            }
+            if (q == std::string::npos) break;
+            at = q + 1;
+        }
     }
     return s;
 }

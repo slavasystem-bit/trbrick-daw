@@ -6792,6 +6792,72 @@ int main(int argc, char** argv) {
         unsetenv("TRB_SAMPLES_DIR");
         fsl::remove_all("selftest_lib2"); fsl::remove_all("selftest_lib2proj"); fsl::remove_all("selftest_lib2other");
     }
+    {   // ---- format 15: the sampler FILTER ----
+        auto smp = std::make_shared<SampleData>();
+        smp->channels = 2; smp->sampleRate = kSampleRate; smp->name = "noise";
+        uint32_t rs = 12345u;
+        smp->data.resize(static_cast<size_t>(kSampleRate) * 2);   // 1 s of white noise, stereo
+        for (float& x : smp->data) { rs = rs * 1664525u + 1013904223u; x = (static_cast<float>(rs >> 8) / 16777216.0f) * 1.2f - 0.6f; }
+        const SamplePtr sptr = smp;
+        // renders one hit (or a LOOP), returns the samples; `mod` = the parameter-row offsets (octaves, resonance)
+        auto hit = [&](const SamplerPatch& p, int frames, float modOct = 0.0f, float modRes = 0.0f, int note = 60) {
+            SamplerVoice v; v.SetSample(sptr); v.SetPatch(p); v.SetMod(modOct, modRes);
+            if (p.mode == 2) v.LoopRestart(kSampleRate); else v.NoteOn(note, 1.0f, kSampleRate);
+            std::vector<float> o(static_cast<size_t>(frames) * 2, 0.0f);
+            for (int at = 0; at < frames; at += 256) v.Render(o.data() + static_cast<size_t>(at) * 2, std::min(256, frames - at), kSampleRate);
+            return o; };
+        // the energy of the first difference (high frequencies) and of a slow moving average (low frequencies) over [a, b) frames
+        auto hiE = [](const std::vector<float>& o, int a, int b) { double e = 0; for (int i = std::max(1, a); i < b; ++i) { const double d = o[static_cast<size_t>(i) * 2] - o[static_cast<size_t>(i - 1) * 2]; e += d * d; } return e / std::max(1, b - a); };
+        auto loE = [](const std::vector<float>& o, int a, int b) { double e = 0, m = 0; for (int i = a; i < b; ++i) { m += (o[static_cast<size_t>(i) * 2] - m) * 0.01; e += m * m; } return e / std::max(1, b - a); };
+        auto finite = [](const std::vector<float>& o) { for (float x : o) if (!std::isfinite(x) || std::fabs(x) > 8.0f) return false; return true; };
+        SamplerPatch base; base.attackMs = 0.0f;
+        check(base.FilterIsDefault() && base.cutoffHz == kSamplerFilterOpenHz, "sampler filter: a new sampler has the filter OPEN (out of the sound)");
+        const std::vector<float> dry = hit(base, 8192);
+        {   // the default must be exactly the old sound: render without any filter code and compare sample for sample
+            SamplerPatch p = base; p.resonance = 0.1f;   // still "open": a little resonance at the very top is skipped too
+            check(hit(p, 8192) == dry, "sampler filter: OPEN with low resonance leaves every sample untouched (old projects sound exactly the same)");
+        }
+        SamplerPatch lp = base; lp.cutoffHz = 400.0f;
+        const std::vector<float> lpo = hit(lp, 8192);
+        check(finite(lpo) && hiE(lpo, 512, 8192) < hiE(dry, 512, 8192) * 0.05, "sampler filter: LOW 12 at 400 Hz takes away the highs of noise");
+        SamplerPatch lp24 = lp; lp24.filterType = 1; const std::vector<float> l24 = hit(lp24, 8192);
+        check(finite(l24) && hiE(l24, 512, 8192) < hiE(lpo, 512, 8192), "sampler filter: LOW 24 is steeper than LOW 12");
+        SamplerPatch ac = lp; ac.filterType = 2; ac.resonance = 0.8f; const std::vector<float> aco = hit(ac, 8192);
+        check(finite(aco) && hiE(aco, 512, 8192) < hiE(dry, 512, 8192) * 0.2, "sampler filter: ACID filters too (and stays finite with resonance)");
+        SamplerPatch hp = base; hp.filterType = 3; hp.cutoffHz = 3000.0f; const std::vector<float> hpo = hit(hp, 8192);
+        check(finite(hpo) && loE(hpo, 512, 8192) < loE(dry, 512, 8192) * 0.3 && hiE(hpo, 512, 8192) > hiE(dry, 512, 8192) * 0.5, "sampler filter: HIGH 12 takes away the lows and keeps the highs");
+        SamplerPatch hpo20 = base; hpo20.filterType = 3; hpo20.cutoffHz = 20.0f;
+        check(hit(hpo20, 8192) == dry, "sampler filter: HIGH 12 at 20 Hz with no resonance is out of the sound");
+        SamplerPatch en = lp; en.filterEnv = 1.0f; en.filterDecay = 0.05f; const std::vector<float> eno = hit(en, 24000);
+        check(hiE(eno, 64, 1024) > hiE(eno, 12000, 20000) * 3.0, "sampler filter: ENV AMT opens the filter on the hit and F.DECAY closes it again");
+        SamplerPatch kt = lp; kt.keytrack = 1.0f;
+        check(hiE(hit(kt, 8192, 0.0f, 0.0f, 84), 512, 8192) > hiE(hit(kt, 8192, 0.0f, 0.0f, 60), 512, 8192) * 1.5, "sampler filter: KEYTRK opens it for notes above ROOT");
+        check(hiE(hit(base, 8192, -5.0f), 512, 8192) < hiE(dry, 512, 8192) * 0.2, "sampler filter: a CUTOFF parameter row closes an OPEN filter");
+        check(hiE(hit(lp, 8192, 3.0f), 512, 8192) > hiE(lpo, 512, 8192) * 4.0, "sampler filter: a CUTOFF parameter row opens a closed one");
+        bool allFinite = true;
+        for (int t = 0; t < kNumSamplerFilterTypes; ++t) for (float fc : {20.0f, 80.0f, 1000.0f, 12000.0f, kSamplerFilterOpenHz}) {
+            SamplerPatch p = base; p.filterType = static_cast<uint8_t>(t); p.cutoffHz = fc; p.resonance = 0.99f; p.filterEnv = 1.0f; p.poly = true;
+            allFinite = allFinite && finite(hit(p, 4096, 0.0f, 0.5f));
+        }
+        check(allFinite, "sampler filter: every type at every cutoff with full resonance stays finite and bounded");
+        {   // LOOP: the filter opens again at the start of every pass
+            SamplerPatch lo = en; lo.mode = 2; lo.fitBars = -1; lo.decay = 0.25f;   // a quarter of a second loops
+            const std::vector<float> o = hit(lo, 30000);
+            const int pass = static_cast<int>(kSampleRate * 0.25);
+            check(finite(o) && hiE(o, pass + 64, pass + 1024) > hiE(o, pass - 4000, pass - 64) * 2.0, "sampler filter: on a LOOP every pass opens the filter again");
+        }
+        // the text form: old strings read as OPEN, a filtered patch comes back exactly, the default writes nothing new
+        SamplerPatch tx; tx.file = "a.wav"; tx.cutoffHz = 2400.0f; tx.resonance = 0.3f; tx.filterType = 3; tx.filterEnv = 0.45f; tx.filterDecay = 0.25f; tx.keytrack = 0.5f;
+        check(SamplerFromString(SamplerToString(tx)) == tx, "sampler filter: the filter survives the text form (save / load)");
+        SamplerPatch mk = tx; mk.markCount = 2; mk.marks[0] = 100; mk.marks[1] = 900; mk.mode = 1; mk.slices = 0;
+        check(SamplerFromString(SamplerToString(mk)) == mk, "sampler filter: with HITS marks too");
+        SamplerPatch plain; plain.file = "a.wav";
+        check(SamplerToString(plain) == "a.wav|60|0|1|1|0|0" && SamplerFromString("a.wav|60|0|1|1|0|0").FilterIsDefault(), "sampler filter: a sampler without a filter writes the same line as before and an old line reads as OPEN");
+        const SamplerPatch bad = SamplerFromString("a.wav|60|0|1|1|0|0|0|0|0|8|-1||fc:nan,fr:7,ft:9,zz:1,fe:-3,fd:0,fk:2");
+        check(bad.cutoffHz == kSamplerFilterOpenHz && bad.resonance == 0.99f && bad.filterType == 3 && bad.filterEnv == 0.0f && bad.filterDecay == 0.01f && bad.keytrack == 1.0f, "sampler filter: damaged values are clamped or skipped, unknown names ignored");
+        check(AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Cutoff)) && AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Resonance)) && !AutoParamValid(kSamplerTrackIndex, static_cast<int>(AutoParam::Tune)),
+              "sampler filter: CUTOFF and RESONANCE can be drawn for the sampler (TUNE still cannot)");
+    }
     {   // ---- v44.51: the sample library ----
         check(ClassifyLibraryPath("Kicks/Deep/kick_03.wav") == "KICK", "lib: Kicks/ folder -> KICK");
         check(ClassifyLibraryPath("Snares/snare roll fill.wav") == "SNARE", "lib: a file in Snares/ is a SNARE even with 'fill' in its name");
