@@ -24,12 +24,6 @@ bool PumpsDiffer(const std::array<PumpSettings, kNumPumps>& a, const std::array<
     return false;
 }
 
-bool PumpInUse(const PumpSettings& p) {
-    if (p.on) return true;
-    for (float d : p.depth) if (d > 0.0f) return true;
-    return false;
-}
-
 const char* PumpSourceName(int source) {
     if (source == kPumpSourceEvery4) return "Every 1/4";
     if (source == kPumpSourceEvery8) return "Every 1/8";
@@ -115,7 +109,7 @@ void SidechainPanel::Draw(AppState& app, float width, float height) {
     for (int p = 0; p < shown; ++p) {
         ImGui::SameLine(0, p == 0 ? 0.0f : 6.0f);
         ImGui::PushID(p);
-        DrawPump(app, np, p, colW, kHeadH);
+        DrawPump(app, np, p, shown, colW, kHeadH);
         ImGui::PopID();
     }
     if (shown < kNumPumps) {
@@ -158,7 +152,17 @@ void SidechainPanel::Draw(AppState& app, float width, float height) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-void SidechainPanel::DrawPump(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, float w, float h) {
+void SidechainPanel::RemovePump(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, int shown) {
+    np[static_cast<size_t>(p)] = PumpSettings{};   // off, reaches nobody: the same as a pump never touched
+    abOn_[static_cast<size_t>(p)] = false;         // ALL BACK ON must not switch it on again
+    int used = 0;
+    for (int i = 0; i < kNumPumps; ++i) if (PumpInUse(np[static_cast<size_t>(i)])) used = i + 1;
+    shownExtra_ = std::max(0, PumpsShownAfterRemove(np, p, shown) - std::max(1, used));
+    app.SetStatus("SIDECHAIN: PUMP " + std::to_string(p + 1) + " REMOVED (CMD+Z BRINGS IT BACK)");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+void SidechainPanel::DrawPump(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, int shown, float w, float h) {
     PumpSettings& ps = np[static_cast<size_t>(p)];
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -173,10 +177,20 @@ void SidechainPanel::DrawPump(AppState& app, std::array<PumpSettings, kNumPumps>
     char title[24]; std::snprintf(title, sizeof title, "PUMP %d", p + 1);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(title);
-    ImGui::SameLine(inner - 46.0f);
+    ImGui::SameLine(inner - 46.0f - 4.0f - 22.0f);
     if (!ps.on) ImGui::PopStyleVar();
     if (ToggleButton(ps.on ? "ON" : "OFF", ps.on, ImVec2(46, 0), ToggleTeal())) ps.on = !ps.on;
     if (ImGui::IsItemHovered()) Hint("%s: switch this pump on or off (the instruments come back up in 10 ms).", title);
+    // X: remove the whole pump (a pump that is off still keeps its instruments; this clears it)
+    const bool canRemove = PumpInUse(ps) || shown > 1;
+    bool removeNow = false;
+    ImGui::SameLine(0, 4.0f);
+    ImGui::BeginDisabled(!canRemove);
+    if (ImGui::Button("X##rmPump", ImVec2(22, 0))) removeNow = true;
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        Hint(canRemove ? "%s: remove this pump (its source, shape and every instrument it turns down). Cmd+Z brings it back. Right-click the pump does the same."
+                       : "%s: empty, nothing to remove.", title);
     if (!ps.on) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.55f);
 
     // SOURCE
@@ -260,6 +274,18 @@ void SidechainPanel::DrawPump(AppState& app, std::array<PumpSettings, kNumPumps>
     ImGui::EndGroup();
     ImGui::SetCursorScreenPos(p0);
     ImGui::Dummy(ImVec2(w, h));
+
+    // right-click anywhere on the pump: a small menu with "Remove pump"
+    if (canRemove && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+        ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + w, p0.y + h)) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+        ImGui::OpenPopup("##pumpctx");
+    if (ImGui::BeginPopup("##pumpctx")) {
+        char item[40]; std::snprintf(item, sizeof item, "Remove %s", title);
+        if (ImGui::MenuItem(item)) removeNow = true;
+        if (ImGui::MenuItem(ps.on ? "Switch off" : "Switch on")) ps.on = !ps.on;
+        ImGui::EndPopup();
+    }
+    if (removeNow) RemovePump(app, np, p, shown);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -295,7 +321,8 @@ void SidechainPanel::DrawCells(AppState& app, std::array<PumpSettings, kNumPumps
                 ImGui::PopStyleColor(2);
                 if (ImGui::IsItemHovered()) Hint("PUMP %d: click to turn %s down by 50 %% when %s hits.", p + 1, MixTrackName(t), PumpSourceName(ps.source));
             } else {
-                const float barW = colW - 96.0f;   // the bar, then the number beside it (the thumb would sit on top of it)
+                const float xW = 18.0f;
+                const float barW = colW - 96.0f - xW;   // the bar, the number beside it (the thumb would sit on top of it), then X
                 ValueSpec sp = BarSpec(0.0f, 1.0f, 0.0f, barW);
                 sp.color = IM_COL32(226, 160, 74, 160);
                 sp.scale = 100.0f; sp.unit = "%"; sp.fmt = "%.0f";
@@ -313,8 +340,14 @@ void SidechainPanel::DrawCells(AppState& app, std::array<PumpSettings, kNumPumps
                 else std::snprintf(txt, sizeof txt, "%.0f%% silent", d * 100.0f);
                 dl->AddText(ImVec2(c0.x + barW + 8, c0.y + (rowH - 2 - ImGui::GetTextLineHeight()) * 0.5f), vis::kText, txt);
                 if (ImGui::IsItemHovered() || ImGui::IsItemActive())
-                    Hint("%s <- %s: down by %s. Drag left / right to change, double-click to type, Option+click or right-click to remove.",
+                    Hint("%s <- %s: down by %s. Drag left / right to change, double-click to type; X, right-click or Option+click removes it.",
                          MixTrackName(t), PumpSourceName(ps.source), txt);
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::SetCursorScreenPos(ImVec2(c0.x + colW - xW, c0.y));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(IM_COL32(29, 31, 38, 255)));
+                if (ImGui::Button("X##rmCell", ImVec2(xW, rowH - 2))) { d = 0.0f; sel_ = t; }
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) Hint("PUMP %d: stop turning %s down.", p + 1, MixTrackName(t));
             }
             ImGui::PopID();
         }
@@ -400,7 +433,7 @@ void SidechainPanel::DrawPresets(AppState& app, std::array<PumpSettings, kNumPum
         if (ImGui::Button(pr.name, ImVec2(bw, 0))) {
             int free = -1;
             for (int p = 0; p < kNumPumps && free < 0; ++p) if (!PumpInUse(np[static_cast<size_t>(p)])) free = p;
-            if (free < 0) app.SetStatus("SIDECHAIN: ALL 4 PUMPS ARE IN USE - CLEAR ONE FIRST (OPTION+CLICK ITS CELLS, OFF)");
+            if (free < 0) app.SetStatus("SIDECHAIN: ALL 4 PUMPS ARE IN USE - REMOVE ONE FIRST (X ON THE PUMP)");
             else {
                 PumpSettings& ps = np[static_cast<size_t>(free)];
                 ps = PumpSettings{};
