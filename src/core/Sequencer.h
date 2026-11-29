@@ -584,6 +584,7 @@ private:
         int synthIndex = 0;
         int8_t synthNote = 60;
         float velocity = 0.8f;
+        double gateFrames = -1.0;   // sampler ENV: how long the step holds this hit, in output frames (< 0 = no gate)
         // Phase 6: a ratcheted Chord-track step re-strikes the SAME set of
         // notes each retrigger (captured up front, same "don't re-read
         // Track/Step later" reasoning as everything else here) -- isChord

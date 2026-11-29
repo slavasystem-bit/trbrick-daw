@@ -638,13 +638,16 @@ void Sequencer::FireTick(int tick) {
             perfDue = false;   // a new chord: the one being performed stops here
             StartChord(p, cNotes, cCount, std::max(1, static_cast<int>(step.lengthSteps)), velocity, off, ratchet, step.slide || chordTie);
         } else if (t.type == TrackType::Sampler) {
-            // v44.50: ONE-SHOT: the note picks the pitch, the sample plays on its own (no note-off); a ratchet re-strikes it
+            // v44.50: ONE-SHOT: the note picks the pitch; a ratchet re-strikes it. Format 16: the step's length is the gate of the sampler's
+            // ENV (SUSTAIN while it lasts, then RELEASE), counted from each hit to the end of the step's length; RELEASE END ignores it.
             RatchetEvent ev;
             ev.isDrum = false;
             ev.isSampler = true;
             ev.synthNote = step.note;
             ev.velocity = velocity;
-            for (int r = 0; r < ratchet; ++r) ScheduleHit(hitPos(r), ev);
+            const double sps = SamplesPerStep(engine_ ? engine_->SampleRate() : kSampleRate);
+            const double lenSteps = std::max(1, static_cast<int>(step.lengthSteps));
+            for (int r = 0; r < ratchet; ++r) { ev.gateFrames = std::max(1.0, (lenSteps - hitPos(r)) * sps); ScheduleHit(hitPos(r), ev); }
         } else {
             int synthIdx = t.slotIndex;
             const bool tied = step.slide || (synthIdx >= 0 && synthIdx < kNumSynthTracks && synthTie[synthIdx]);
@@ -862,7 +865,7 @@ void Sequencer::FireRatchetEvent(const RatchetEvent& ev) {
     } else if (ev.isDrum) {
         engine_->TriggerDrum(ev.drumSlot, ev.velocity, ev.drumVariant, ev.drumParams);
     } else if (ev.isSampler) {
-        engine_->SamplerNoteOn(ev.synthNote, ev.velocity);
+        engine_->SamplerNoteOn(ev.synthNote, ev.velocity, ev.gateFrames);
     } else if (ev.isChordVoice) {
         if (ev.chordVoice < 0) engine_->ChordNoteOff();
         else if (ev.chordOn) engine_->ChordVoiceOn(ev.chordVoice, ev.synthNote, ev.velocity, false);
