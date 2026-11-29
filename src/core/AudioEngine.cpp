@@ -165,7 +165,10 @@ void AudioEngine::SamplerNoteOn(int midiNote, float velocity, double gateFrames)
 
 void AudioEngine::SamplerSet(const SamplePtr& sample, const SamplerPatch& patch) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (sample != sampler_.Sample()) sampler_.SetSample(sample);   // a new sample stops what sounded; a change of the patch alone never does
+    if (sample != sampler_.Sample()) {   // a new sample stops what sounded; a change of the patch alone never does
+        if (SameSampleSource(sample, sampler_.Sample())) sampler_.SwapSource(sample);   // KEY: another version of the same sample goes on in place
+        else sampler_.SetSample(sample);
+    }
     sampler_.SetPatch(patch);
 }
 

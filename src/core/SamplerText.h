@@ -15,7 +15,7 @@ namespace t8 {
 inline std::string SamplerToString(const SamplerPatch& s) {
     std::ostringstream o;
     o << s.file << "|" << static_cast<int>(s.root) << "|" << s.start << "|" << s.attackMs << "|" << s.decay << "|" << (s.poly ? 1 : 0) << "|" << (s.reverse ? 1 : 0);
-    const bool filter = !s.FilterIsDefault() || !s.EnvLfoIsDefault();   // field 13: the FILTER (format 15) and the ENV + LFO (format 17)
+    const bool filter = !s.FilterIsDefault() || !s.EnvLfoIsDefault() || s.keySemi != 0;   // field 13: the FILTER (format 15), the ENV + LFO (format 17), KEY (format 18)
     if (s.tuneCents != 0 || s.gainDb != 0 || s.mode != 0 || s.slices != 8 || s.fitBars != -1 || s.markCount > 0 || filter)   // v44.51 / v44.52, only when used: older files stay byte for byte the same
         o << "|" << static_cast<int>(s.tuneCents) << "|" << static_cast<int>(s.gainDb) << "|" << static_cast<int>(s.mode) << "|" << static_cast<int>(s.slices) << "|" << static_cast<int>(s.fitBars);
     if (s.markCount > 0 || filter) { o << "|"; for (int i = 0; i < s.markCount; ++i) o << (i ? "," : "") << s.marks[static_cast<size_t>(i)]; }   // v44.52.1 (empty when only the filter follows)
@@ -37,6 +37,7 @@ inline std::string SamplerToString(const SamplerPatch& s) {
         if (s.lfoRate != d.lfoRate) put("lr", s.lfoRate);
         if (s.lfoDepth != d.lfoDepth) put("ld", s.lfoDepth);
         if (s.lfoShape != d.lfoShape) put("ls", s.lfoShape);
+        if (s.keySemi != d.keySemi) put("ky", s.keySemi);
     }
     return o.str();
 }
@@ -93,6 +94,7 @@ inline SamplerPatch SamplerFromString(const std::string& v) {
                     else if (k == "lr") s.lfoRate = std::clamp(static_cast<float>(v), 0.05f, 20.0f);
                     else if (k == "ld") s.lfoDepth = std::clamp(static_cast<float>(v), 0.0f, 1.0f);
                     else if (k == "ls") s.lfoShape = static_cast<uint8_t>(std::clamp(static_cast<int>(v), 0, kNumSamplerLfoShapes - 1));
+                    else if (k == "ky") s.keySemi = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(v)), -12, 12));   // format 18
                 }
             }
             if (q == std::string::npos) break;

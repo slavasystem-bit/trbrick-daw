@@ -314,6 +314,7 @@ int main(int argc, char** argv) {
     }
     if (resumedUntitled) app.MarkUnsaved(); else app.MarkSaved();   // U8b: what the document is compared with from now on
     app.sequencer.SetSongFollowsEdit(false); // desktop LIVE: the chain moves playback only, the editor stays where the user put it
+    app.shifter.Start();  // Sample KEY: the shifted copies are made on a thread of their own
     app.loader.Start();   // N1: from here on samples, kits and folder scans are read off the scene lock (the first sound above is already loaded)
 
     // The audio device was opened above (paused); only now start the callback.
@@ -406,6 +407,7 @@ int main(int argc, char** argv) {
                 if (!path.empty()) userdirs::SetLastOutput(path);
             }
         }
+        app.shifter.Poll();     // Sample KEY: a finished copy is put in place (the next sync hands it to the sequencer)
         app.loader.Poll();      // N1: files read on the loader thread are put in place here (outside every panel's scene lock)
         app.PollSamplePick();   // v44.50: a file chosen in the native window (takes the scene lock itself, after the file is read)
         if (app.statusMessageTimer > 0.0f) app.statusMessageTimer -= static_cast<float>(dt);
@@ -526,6 +528,8 @@ int main(int argc, char** argv) {
     if (audioDev != 0) SDL_CloseAudioDevice(audioDev);
     app.recorder.Shutdown();               // N1: a take still running at quit is closed properly (the file is already on disk)
     app.engine.Multitrack().Shutdown();
+    app.CancelShifts();   // a copy being made stops at its next frame, so quitting does not wait for it
+    app.shifter.Stop();
     app.loader.Stop();
     app.FlushSampleTags();                 // a sample-tags write still waiting in the loader was dropped by Stop(): write it now
     app.FlushSampleSets();                 // the same for the performance sets of the SAMPLES browser

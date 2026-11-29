@@ -26,14 +26,30 @@ struct SampleData {
     int frames() const { return channels > 0 ? static_cast<int>(data.size()) / channels : 0; }
 };
 using SamplePtr = std::shared_ptr<const SampleData>;
+// Sample KEY: the copy of a sample shifted by KEY keeps its name, its length and its format, so it can take the place of the one that
+// plays at the same position (SamplerVoice::SwapSource) instead of starting the sound over.
+inline bool SameSampleSource(const SamplePtr& a, const SamplePtr& b) {
+    return a && b && a->channels == b->channels && a->sampleRate == b->sampleRate && a->frames() == b->frames() && a->name == b->name;
+}
 
 class SamplerVoice {
 public:
     static constexpr int kVoices = 4;
     static constexpr double kLoopFadeSec = 0.002;   // v44.52.1: the crossfade at the seam of a LOOP
+    static constexpr float kSwapFadeSec = 0.010f;    // Sample KEY: the crossfade from one version of the sample to the next
 
     void SetSample(const SamplePtr& s) { sample_ = s; Stop(); }
     const SamplePtr& Sample() const { return sample_; }
+    // Sample KEY: another version of the same sample (SameSampleSource) replaces the playing one in place: every hit and the loop go on
+    // where they are and cross over to the new version in kSwapFadeSec. The caller keeps both versions referenced (no free here).
+    void SwapSource(const SamplePtr& s) {
+        if (!SameSampleSource(s, sample_)) { SetSample(s); return; }
+        for (Voice& v : voices_) {
+            if (!v.active) { v.sample.reset(); v.fadeFrom.reset(); continue; }   // an idle voice holds no old version
+            if (v.sample && v.sample != s) { v.fadeFrom = v.sample; v.sample = s; v.swapT = 0.0f; }
+        }
+        sample_ = s;
+    }
     void SetPatch(const SamplerPatch& p) {
         if (patch_.mode == 2 && p.mode != 2) for (Voice& v : voices_) if (v.active && v.loop) v.killStep = 0.01f;   // leaving LOOP: the loop fades out
         patch_ = p;
@@ -49,7 +65,9 @@ public:
     // Sampler FILTER: the parameter rows of the playing scene / brick move CUTOFF (in octaves) and RESONANCE, like on a synth.
     void SetMod(float cutoffOct, float resAdd) { modCutoffOct_ = cutoffOct; modRes_ = resAdd; }
 
-    void Stop() { for (Voice& v : voices_) v.active = false; }
+    // A stopped voice lets go of its sample too (the caches still hold every sample, so nothing is freed here): a KEY copy retired later
+    // is then never held by a voice that sits idle (AppState frees a retired copy once the engine's current sample is another one).
+    void Stop() { for (Voice& v : voices_) { v.active = false; v.sample.reset(); v.fadeFrom.reset(); } }
     // Fades every hit out in a few ms (transport stop, panic): a long sample must not keep playing after STOP.
     void FadeOutAll(int engineRate) { for (Voice& v : voices_) if (v.active) v.killStep = 1.0f / std::max(8.0f, 0.004f * static_cast<float>(engineRate)); }
     bool IsActive() const { for (const Voice& v : voices_) if (v.active) return true; return false; }
@@ -124,7 +142,7 @@ public:
     }
     // LOOP: starts (or restarts) the loop at its beginning; called when the transport starts and when the scene's sample changes.
     void LoopRestart(int engineRate) {
-        for (Voice& v : voices_) if (v.active && v.loop) v.active = false;
+        for (Voice& v : voices_) if (v.active && v.loop) { v.active = false; v.sample.reset(); v.fadeFrom.reset(); }
         if (!sample_ || sample_->frames() < 2 || patch_.mode != 2) return;
         double a, b; Region(a, b);
         StartVoice(a, b, 0.0, 0.9f, engineRate, true, FitFactor(a, b));
@@ -152,11 +170,12 @@ public:
             if (!vChunked) { v.lfoPitch = 1.0; v.lfoVol = 1.0f; }
             const SampleData& s = *v.sample;
             const int n = s.frames(), ch = s.channels;
-            auto at = [&](int i, int c) -> float {
-                i = std::clamp(i, 0, n - 1);
-                return s.data[static_cast<size_t>(i) * ch + (ch == 2 ? c : 0)];
-            };
-            auto interp = [&](double pos, float& l, float& r) {   // Catmull-Rom between i0 and i0+1
+            const float swapStep = 1.0f / std::max(1.0f, kSwapFadeSec * static_cast<float>(engineRate));
+            auto interp1 = [&](const SampleData& sd, double pos, float& l, float& r) {   // Catmull-Rom between i0 and i0+1
+                auto at = [&](int i, int c) -> float {
+                    i = std::clamp(i, 0, n - 1);
+                    return sd.data[static_cast<size_t>(i) * ch + (ch == 2 ? c : 0)];
+                };
                 const int i0 = static_cast<int>(pos);
                 const float f = static_cast<float>(pos - i0);
                 const float c0 = at(i0 - 1, 0), c1 = at(i0, 0), c2 = at(i0 + 1, 0), c3 = at(i0 + 2, 0);
@@ -165,6 +184,13 @@ public:
                     const float d0 = at(i0 - 1, 1), d1 = at(i0, 1), d2 = at(i0 + 1, 1), d3 = at(i0 + 2, 1);
                     r = d1 + 0.5f * f * (d2 - d0 + f * (2.0f * d0 - 5.0f * d1 + 4.0f * d2 - d3 + f * (3.0f * (d1 - d2) + d3 - d0)));
                 } else r = l;
+            };
+            auto interp = [&](double pos, float& l, float& r) {   // the sample, crossing over from the version it played before (KEY)
+                interp1(s, pos, l, r);
+                if (v.fadeFrom) {
+                    float l0, r0; interp1(*v.fadeFrom, pos, l0, r0);
+                    l = l0 + (l - l0) * v.swapT; r = r0 + (r - r0) * v.swapT;
+                }
             };
             double xf = 0.0, period = 0.0;   // a LOOP crosses the end into the beginning over xf source frames (no click at the seam)
             if (v.loop) {   // a LOOP follows START / LENGTH / TUNE / the project tempo live (once per block)
@@ -220,8 +246,9 @@ public:
                 out[static_cast<size_t>(i) * 2 + 0] += l * g;
                 out[static_cast<size_t>(i) * 2 + 1] += r * g;
                 v.pos += v.inc * pitchMul_ * v.lfoPitch;
+                if (v.fadeFrom) { v.swapT += swapStep; if (v.swapT >= 1.0f) { v.swapT = 1.0f; v.fadeFrom.reset(); } }   // the caller still holds it: no free here
             }
-            if (!v.active) v.sample.reset();
+            if (!v.active) { v.sample.reset(); v.fadeFrom.reset(); }
         }
         if (lfoOn) { lfoPhase_ += lfoStep * frames; lfoPhase_ -= std::floor(lfoPhase_); }
     }
@@ -245,6 +272,7 @@ private:
         slot->gain = std::clamp(velocity, 0.0f, 1.0f) * (patch_.gainDb == 0 ? 1.0f : std::pow(10.0f, static_cast<float>(patch_.gainDb) / 20.0f));
         slot->env = 0.0f;
         slot->attackStep = patch_.attackMs <= 0.05f ? 1.0f : 1.0f / std::max(1.0f, patch_.attackMs * 0.001f * static_cast<float>(engineRate));
+        slot->fadeFrom.reset(); slot->swapT = 1.0f;
         slot->sample = sample_;     // the voice keeps its own reference: a swap of the sample never frees what it is playing
         slot->ktSemi = static_cast<float>(semitones * 12.0);   // `semitones` is in octaves here (see NoteOn)
         slot->envT = 0.0f; slot->chunkLeft = 0; slot->cutoffSmooth = -1.0f; slot->filtering = false;
@@ -259,6 +287,8 @@ private:
         double pos = 0, inc = 1, a = 0, b = 0, semi = 0;   // semi: the pitch of a (keyed) LOOP voice in semitones, followed live with the tuning
         float gain = 1, env = 0, attackStep = 1, kill = 1, killStep = 0;
         SamplePtr sample;
+        SamplePtr fadeFrom;         // Sample KEY: the version this hit is crossing over from (SwapSource), for kSwapFadeSec
+        float swapT = 1.0f;
         // the FILTER of this hit: its own envelope time, the semitones above ROOT (KEYTRK), the smoothed cutoff, the two channels
         float envT = 0, ktSemi = 0, cutoffSmooth = -1;
         int chunkLeft = 0;
