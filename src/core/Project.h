@@ -60,6 +60,12 @@ struct ProjectHead {
     // v44.58: LINKED scenes. sceneLink[i] = 0: scene i stands alone; n > 0: scenes with the same n are one group and share mute and solo
     // (a change in one is made in all, and moving between them leaves the mixer as it is). Saved with the project.
     std::array<uint8_t, kNumLiveScenes> sceneLink{};
+    // The performer's own mute buttons in LIVE (third column next to ALL DRUMS / HATS / MUTE ALL): bits = the instruments one press
+    // mutes (bit t = track t, as ChainStep::muteMask), name = the button's label. bits == 0 = the slot is free. Saved with the project.
+    struct LiveGroup { uint16_t bits = 0; std::string name; bool operator==(const LiveGroup& o) const { return bits == o.bits && name == o.name; } };
+    static constexpr int kNumLiveGroups = 3;
+    static constexpr int kLiveGroupNameMax = 12;
+    std::array<LiveGroup, kNumLiveGroups> liveGroups{};
     // v44.23: which parts of the track's sound are defined (bits kSoundSynth0.. of AppState); the sound itself is patterns[kTrackSoundSlot].
     int trackSoundMask = 0;
 

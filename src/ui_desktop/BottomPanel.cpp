@@ -568,8 +568,10 @@ void BottomPanel::DrawMutePads(AppState& app) {
         ImGui::PopID();
     }
     DrawGroups(app, brick, ImVec2(o.x + StripWidth() + 10.0f, o.y), 62.0f, 26.0f, 3.0f);
+    constexpr float kMineW = 70.0f;   // the performer's own mute buttons, a third column
+    DrawLiveGroups(app, ImVec2(o.x + StripWidth() + 10.0f + 2 * 62.0f + 2 * 3.0f, o.y), kMineW, 26.0f, 3.0f);
     ImGui::SetCursorScreenPos(o);
-    ImGui::Dummy(ImVec2(StripWidth() + 10.0f + 2 * 62.0f + 3.0f, bh + 3.0f + kSoloH));
+    ImGui::Dummy(ImVec2(StripWidth() + 10.0f + 2 * 62.0f + 2 * 3.0f + kMineW, bh + 3.0f + kSoloH));
     ImGui::EndGroup();
 }
 

@@ -469,6 +469,10 @@ static void WriteProject(std::ostream& f, const Project& project) {
         bool any = false; for (uint8_t g : project.sceneLink) if (g) any = true;
         if (any) { f << "sceneLink="; for (int i = 0; i < kNumLiveScenes; ++i) f << (i ? "," : "") << static_cast<int>(project.sceneLink[static_cast<size_t>(i)]); f << "\n"; }
     }
+    for (int i = 0; i < Project::kNumLiveGroups; ++i) {   // format 14: the performer's own LIVE mute buttons (only the ones in use)
+        const Project::LiveGroup& g = project.liveGroups[static_cast<size_t>(i)];
+        if (g.bits != 0) f << "liveGroup" << i << "=" << g.bits << "," << g.name << "\n";
+    }
     f << "chordsFollowKey=" << (project.chordsFollowKey ? 1 : 0) << "\n";
     f << "chordBankOn=" << (project.chordBankOn ? 1 : 0) << "\n";
     f << "chordSceneEdit=" << project.chordSceneEdit << "\n";
@@ -919,6 +923,13 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
                     if (c == std::string::npos) break;
                     pos = c + 1;
                 }
+            }
+            else if (key.size() == 10 && key.compare(0, 9, "liveGroup") == 0 && key[9] >= '0' && key[9] < '0' + Project::kNumLiveGroups) {   // format 14
+                Project::LiveGroup& g = project.liveGroups[static_cast<size_t>(key[9] - '0')];
+                const size_t c = val.find(',');
+                g.bits = static_cast<uint16_t>(std::clamp(std::atoi(val.substr(0, c).c_str()), 0, static_cast<int>(kMuteAllTracks)));
+                g.name = c == std::string::npos ? std::string() : val.substr(c + 1, Project::kLiveGroupNameMax);
+                if (g.bits == 0) g.name.clear();
             }
             else if (key == "chordsFollowKey") project.chordsFollowKey = std::atoi(val.c_str()) != 0;
             else if (key == "chordBankOn") project.chordBankOn = std::atoi(val.c_str()) != 0;

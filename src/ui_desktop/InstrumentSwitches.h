@@ -13,6 +13,8 @@
 #include "imgui.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 
 namespace t8::desktop::instrument_switches {
 
@@ -117,6 +119,104 @@ inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, floa
     ImGui::PopStyleVar();
     ImGui::PopFont();
     return ImVec2(2 * bw + gap, 3 * bh + 2 * gap);
+}
+
+// The label of a LIVE group with no name of its own: its instruments, "KICK+BASS"; more than two: "KICK+BASS+2".
+inline std::string LiveGroupAutoName(uint16_t bits) {
+    std::string out; int n = 0, extra = 0;
+    for (int t = 0; t < kNumTracks; ++t) {
+        if (!(bits & (1u << t))) continue;
+        if (n < 2) { if (n) out += "+"; out += InstrumentName(t); } else ++extra;
+        ++n;
+    }
+    if (extra) out += "+" + std::to_string(extra);
+    return out;
+}
+inline std::string LiveGroupLabel(const Project::LiveGroup& g) { return g.name.empty() ? LiveGroupAutoName(g.bits) : g.name; }
+
+// The performer's own mute buttons of LIVE: one column of Project::kNumLiveGroups next to the six group buttons. A set button mutes /
+// brings back its instruments in one press (through LiveSwitch, so NEXT BAR waits for the bar line like the other groups); right-click
+// changes it. The first free slot is "+ MY GROUP", which opens the same little editor. Returns the size it takes.
+inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, float gap, float fontSize = 11.0f) {
+    static int editing = -1;   // the slot the editor is open for
+    using QS = AppState::QueuedSwitch;
+    ImGui::PushFont(nullptr, fontSize);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, 2.0f));
+    bool shownAdd = false;
+    const ImGuiID popupId = ImGui::GetID("##liveGroupEdit");   // opened from inside the PushID of a slot, begun outside it
+    for (int i = 0; i < Project::kNumLiveGroups; ++i) {
+        const Project::LiveGroup& g = app.project.liveGroups[static_cast<size_t>(i)];
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + i * (bh + gap)));
+        ImGui::PushID(100 + i);
+        if (g.bits != 0) {
+            const std::string label = LiveGroupLabel(g) + "##lg";
+            const bool hit = ToggleButton(label.c_str(), app.SwGroupMuted(-1, g.bits), ImVec2(bw, bh), ToggleRed());
+            if (app.SwQueued(QS::Group, g.bits)) PendingOutline(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), 4.0f);
+            if (hit) app.LiveSwitch(QS::Group, g.bits);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { editing = i; ImGui::OpenPopup(popupId); }
+            if (ImGui::IsItemHovered()) {
+                std::string who;
+                for (int t = 0; t < kNumTracks; ++t) if (g.bits & (1u << t)) { if (!who.empty()) who += ", "; who += InstrumentName(t); }
+                Hint("%s: %s off or on together.  Right-click = change or delete this button.", LiveGroupLabel(g).c_str(), who.c_str());
+            }
+        } else if (!shownAdd) {
+            shownAdd = true;
+            ImGui::PushStyleColor(ImGuiCol_Text, vis::kTextDim);
+            if (ImGui::Button("+ MY GROUP##lgAdd", ImVec2(bw, bh))) { editing = i; ImGui::OpenPopup(popupId); }
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) Hint("MY GROUP: your own mute button. Pick the instruments it mutes (or take the ones muted now); one press then mutes them all.");
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
+
+    // The editor: which instruments, or the ones muted now; the name (empty = made from the instruments); DONE / DELETE. Every change is
+    // stored at once, so closing it any way keeps what is shown.
+    if (ImGui::BeginPopup("##liveGroupEdit")) {
+        if (editing < 0 || editing >= Project::kNumLiveGroups) { ImGui::CloseCurrentPopup(); ImGui::EndPopup(); return ImVec2(bw, Project::kNumLiveGroups * bh + (Project::kNumLiveGroups - 1) * gap); }
+        const Project::LiveGroup cur = app.project.liveGroups[static_cast<size_t>(editing)];
+        uint16_t bits = cur.bits;
+        ImGui::TextDisabled("WHAT THIS BUTTON MUTES:");
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        constexpr float h = 30.0f;
+        for (int t = 0; t < kNumTracks; ++t) {
+            const ImVec2 p0(o.x + t * (kBarW + kBarGap), o.y), p1(p0.x + kBarW, p0.y + h);
+            const bool on = (bits & (1u << t)) != 0;
+            ImGui::PushID(t);
+            ImGui::SetCursorScreenPos(p0);
+            if (ImGui::InvisibleButton("##lgBar", ImVec2(kBarW, h))) bits = static_cast<uint16_t>(bits ^ (1u << t));
+            const bool hov = ImGui::IsItemHovered();
+            DrawBar(dl, t, p0, p1, true, !on, false);
+            if (on) dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), IM_COL32(255, 255, 255, 230), 3.0f, 0, 2.0f);
+            else if (hov) dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), vis::kLineHi, 3.0f);
+            if (hov) Hint("%s: %s.  Click = in / out of this button.", InstrumentName(t), on ? "this button mutes it" : "not in this button");
+            ImGui::PopID();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + h + 6.0f));
+        if (ImGui::Button("TAKE WHAT IS MUTED NOW")) {
+            const uint16_t now = app.SwMask(-1);
+            if (now) bits = now; else app.SetStatus("NOTHING IS MUTED NOW: MUTE THE INSTRUMENTS ON THE PANEL FIRST, OR CLICK THEM ABOVE");
+        }
+        if (ImGui::IsItemHovered()) Hint("The instruments muted on the LIVE panel right now become this button.");
+        char buf[Project::kLiveGroupNameMax + 1] = {};
+        std::snprintf(buf, sizeof(buf), "%s", cur.name.c_str());
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("NAME");
+        ImGui::SameLine(0, 6);
+        ImGui::SetNextItemWidth(150.0f);
+        const std::string autoName = LiveGroupAutoName(bits);
+        std::string name = cur.name;
+        if (ImGui::InputTextWithHint("##lgName", autoName.empty() ? "pick instruments" : autoName.c_str(), buf, sizeof(buf), ImGuiInputTextFlags_CharsUppercase)) name = buf;
+        if (ImGui::IsItemHovered()) Hint("The word on the button. Empty = made from its instruments (%s).", autoName.empty() ? "none yet" : autoName.c_str());
+        if (bits != cur.bits || name != cur.name) app.SetLiveGroup(editing, bits, name);
+        if (ToggleButton("DONE##lg", true, ImVec2(70, 0), ToggleTeal())) ImGui::CloseCurrentPopup();
+        ImGui::SameLine(0, 6);
+        if (ImGui::Button("DELETE##lg", ImVec2(70, 0))) { app.SetLiveGroup(editing, 0, std::string()); app.SetStatus("MY GROUP BUTTON DELETED"); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    return ImVec2(bw, Project::kNumLiveGroups * bh + (Project::kNumLiveGroups - 1) * gap);
 }
 
 } // namespace t8::desktop::instrument_switches
