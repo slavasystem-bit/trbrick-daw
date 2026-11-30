@@ -240,6 +240,7 @@ public:
         pinnedPlay_.store(-1);
         pendingScene_.store(-1);
         bpmOverride_.store(0.0f);   // the track plays every brick at its own tempo
+        rampActive_ = false; rampTarget_ = -1;
         if (active && project_ && project_->songChainLength > 0) {
             songChainPos_ = std::clamp(startPos, 0, project_->songChainLength - 1);
             const ChainStep& step = project_->songChain[static_cast<size_t>(songChainPos_)];
@@ -693,6 +694,12 @@ private:
     std::atomic<int> launchQuant_{kLaunchBar};   // see LaunchScene (default: next bar)
     // Live decks: a scene launched on a bar line / loop end starts from its own step 1. The tick counter starts again at 0 and every
     // stored absolute tick moves with it (note-offs are counted as ticks left, so they need nothing). Audio thread, under the pattern lock.
+    // RAMP (live decks): while a launch of a RAMP scene waits, FireTick glides bpmOverride_ from rampFrom_ to the scene's bpm over the
+    // rampTotal_ ticks that were left when the glide began. Cancelled: back to rampRestore_ (the override before the glide). Audio thread.
+    bool rampActive_ = false;
+    int rampTarget_ = -1, rampTotal_ = 1;
+    float rampFrom_ = 120.0f, rampRestore_ = 0.0f;
+    void UpdateTempoRamp(int tick);
     std::atomic<float> bpmOverride_{0.0f};   // > 0: a KEEP launch plays the scene at this tempo (see PlayBpm); cleared by Stop / Play / song mode
     bool loopRestarted_ = false;   // ApplySceneSound has just restarted the sampler LOOP (a launch boundary then does not restart it again)
     void RebaseTicks() {
@@ -731,6 +738,7 @@ private:
     void ApplyScene(int p) {
         // live decks: a scene set to KEEP plays on at the tempo that is playing; any other launch (or a stopped player) takes its own tempo
         // (launching the scene that already plays, LAUNCH = NOW, leaves the tempo as it is)
+        rampActive_ = false; rampTarget_ = -1;   // a RAMP ends on its landing: the scene takes its own tempo (not KEEP, so 0 below)
         if (p != PlayPatternIndex() || !playing_.load() || songModeActive_) {
             const bool keep = playing_.load() && !songModeActive_ && p != PlayPatternIndex() && project_->patterns[static_cast<size_t>(std::clamp(p, 0, kNumPatterns - 1))].launchTempo == Pattern::kLaunchTempoKeep;
             bpmOverride_.store(keep ? PlayBpm() : 0.0f);

@@ -70,8 +70,12 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
         ToggleColors tc; tc.on = ImVec4(0.37f, 0.88f, 0.79f, 1.0f); tc.textOn = ImVec4(0.06f, 0.09f, 0.09f, 1.0f);
         const bool keep = pat.launchTempo == Pattern::kLaunchTempoKeep;
         ImGui::BeginDisabled(same);
-        if (ToggleButton("JUMP", !keep, ImVec2(46, bh), tc)) app.SetLaunchTempo(scene, Pattern::kLaunchTempoJump);
+        if (ToggleButton("JUMP", pat.launchTempo == Pattern::kLaunchTempoJump, ImVec2(46, bh), tc)) app.SetLaunchTempo(scene, Pattern::kLaunchTempoJump);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("JUMP = %.0f BPM from the first beat of B (as before).", to);
+        ImGui::SameLine(0, 0);
+        ImGui::SetCursorPosY(ty);
+        if (ToggleButton("RAMP", pat.launchTempo == Pattern::kLaunchTempoRamp, ImVec2(48, bh), tc)) app.SetLaunchTempo(scene, Pattern::kLaunchTempoRamp);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("RAMP = after GO the tempo glides from %.0f to %.0f while B waits, and B starts at %.0f.\nThe glide lasts the wait: LAUNCH: LOOP = to the end of A's loop, BAR = to the next bar line.", from, to, to);
         ImGui::SameLine(0, 0);
         ImGui::SetCursorPosY(ty);
         char kl[24]; std::snprintf(kl, sizeof(kl), "KEEP %.0f###keep", from);

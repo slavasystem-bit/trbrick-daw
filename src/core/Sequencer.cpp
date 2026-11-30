@@ -44,6 +44,7 @@ void Sequencer::Play() {
     fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); riserArmedFor_ = -1;
     liveSmpActive_.store(false);   // a pending live fill stays: tick 0 is a bar line, it starts at once
     bpmOverride_.store(0.0f);      // a scene starts at its own tempo
+    rampActive_ = false; rampTarget_ = -1;
     ApplyStepOverlay();
     engine_->SamplerSetTempo(PlayBpm());
     engine_->SamplerLoopRestart();   // v44.52: a sampler LOOP starts with the first step
@@ -56,6 +57,7 @@ void Sequencer::Stop() {
     pinnedPlay_.store(-1);
     pendingScene_.store(-1);
     bpmOverride_.store(0.0f);
+    rampActive_ = false; rampTarget_ = -1;
     pendingChordScene_.store(-1);
     pendingRiserArmed_.store(false);
     riserTicksLeft_.store(-1);
@@ -277,6 +279,30 @@ void Sequencer::StartChord(const Pattern& p, std::array<int8_t, 6> cNotes, int c
     }
 }
 
+// RAMP (live decks): the tempo glides to the waiting scene's own over the ticks left until its launch boundary, one step at a time.
+void Sequencer::UpdateTempoRamp(int tick) {
+    if (!project_) return;
+    const int ps = pendingScene_.load();
+    const bool want = ps >= 0 && ps < kNumPatterns && playing_.load() && !songModeActive_ && ps != PlayPatternIndex() &&
+                      project_->patterns[static_cast<size_t>(ps)].launchTempo == Pattern::kLaunchTempoRamp;
+    if (!want) {
+        if (rampActive_) { bpmOverride_.store(rampRestore_); rampActive_ = false; rampTarget_ = -1; }   // cancelled (or another scene waits)
+        return;
+    }
+    const int q = LaunchQuantumTicks();
+    const int left = (q - tick % q) % q;   // ticks before the boundary (0 = it lands on this tick)
+    if (rampTarget_ != ps) {
+        if (!rampActive_) rampRestore_ = bpmOverride_.load();
+        rampActive_ = true; rampTarget_ = ps;
+        rampFrom_ = PlayBpm();
+        rampTotal_ = std::max(1, left);
+    }
+    if (left <= 0) return;   // the launch lands on this tick: ApplyScene gives the scene its own tempo
+    const float to = project_->patterns[static_cast<size_t>(ps)].bpm;
+    const double frac = std::clamp(1.0 - static_cast<double>(left) / static_cast<double>(rampTotal_), 0.0, 1.0);
+    bpmOverride_.store(std::max(20.0f, static_cast<float>(rampFrom_ + (to - rampFrom_) * frac)));
+}
+
 void Sequencer::FireTick(int tick) {
     SceneLock lock(patternMutex_, "Sequencer::FireTick");
     ApplyRepeaterRequest(false, tick);
@@ -291,6 +317,7 @@ void Sequencer::FireTick(int tick) {
             }
         }
     }
+    UpdateTempoRamp(tick);
     // Queued scene launch (see LaunchScene): applied exactly on the boundary.
     {
         int ps = pendingScene_.load();

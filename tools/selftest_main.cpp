@@ -875,10 +875,39 @@ int main(int argc, char** argv) {
         sq.LaunchScene(1); sq.Play();
         check(!sq.TempoKept() && std::fabs(sq.PlayBpm() - 90.0f) < 0.01f, "tempo: started from stop, a KEEP scene plays its own tempo");
         sq.Stop();
+        {   // RAMP: while the launch waits, the tempo glides from the one that plays to the scene's own; it lands at its own
+            pj.patterns[0].masterLength = 64; pj.patterns[1].launchTempo = Pattern::kLaunchTempoRamp;
+            pj.currentPattern = 0;
+            auto toTick = [&](int t) { for (int g = 0; g < 100000 && sq.GlobalTick() < t; ++g) sq.RenderAndAdvance(buf.data(), 64, kSampleRate); };
+            sq.SetLaunchQuantize(Sequencer::kLaunchLoop); sq.Play();
+            toTick(2);
+            sq.LaunchScene(1);
+            toTick(4);
+            const float early = sq.PlayBpm();
+            toTick(33);
+            const float mid = sq.PlayBpm();
+            toTick(63);
+            const float late = sq.PlayBpm();
+            check(early > 118.0f && mid < 112.0f && mid > 98.0f && late < 92.0f && late > 89.0f, "tempo RAMP: the tempo glides 120 -> 90 over the wait (early / middle / last step)");
+            for (int g = 0; g < 1000 && pj.currentPattern != 1; ++g) sq.RenderAndAdvance(buf.data(), 64, kSampleRate);
+            check(pj.currentPattern == 1 && !sq.TempoKept() && std::fabs(sq.PlayBpm() - 90.0f) < 0.01f, "tempo RAMP: the scene lands at its own tempo");
+            pj.patterns[0].launchTempo = Pattern::kLaunchTempoRamp;   // back to 0 (64 steps away at most): glide 90 -> 120, then cancel
+            pj.patterns[1].masterLength = 64;
+            sq.LaunchScene(0);
+            const int t0 = sq.GlobalTick(); toTick(t0 + 30);
+            const float gliding = sq.PlayBpm();
+            sq.LaunchScene(1);   // the scene that plays: cancels the waiting launch
+            toTick(t0 + 32);
+            check(gliding > 95.0f && pj.currentPattern == 1 && !sq.TempoKept() && std::fabs(sq.PlayBpm() - 90.0f) < 0.01f, "tempo RAMP: a cancelled launch puts the tempo back");
+            sq.Stop();
+            pj.patterns[0].launchTempo = Pattern::kLaunchTempoJump; pj.patterns[1].launchTempo = Pattern::kLaunchTempoKeep;
+            pj.patterns[0].masterLength = 16; pj.patterns[1].masterLength = 16;
+            pj.patterns[6].launchTempo = Pattern::kLaunchTempoRamp;
+        }
         // the file keeps it; an AppState change is one undo step
         pj.patterns[5].launchTempo = Pattern::kLaunchTempoKeep;
         check(SaveProject(pj, "selftest_tempo.t8proj", false), "tempo: save");
-        Project back; check(LoadProject(back, "selftest_tempo.t8proj") && back.patterns[5].launchTempo == Pattern::kLaunchTempoKeep && back.patterns[1].launchTempo == Pattern::kLaunchTempoKeep && back.patterns[2].launchTempo == Pattern::kLaunchTempoJump, "tempo: KEEP is saved per scene");
+        Project back; check(LoadProject(back, "selftest_tempo.t8proj") && back.patterns[5].launchTempo == Pattern::kLaunchTempoKeep && back.patterns[1].launchTempo == Pattern::kLaunchTempoKeep && back.patterns[2].launchTempo == Pattern::kLaunchTempoJump && back.patterns[6].launchTempo == Pattern::kLaunchTempoRamp, "tempo: KEEP and RAMP are saved per scene");
         std::remove("selftest_tempo.t8proj");
         AppState a; a.engine.Init(kSampleRate); a.sequencer.Init(&a.engine, &a.project);
         a.project.currentPattern = 0;
