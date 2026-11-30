@@ -2998,7 +2998,7 @@ struct AppState {
         pat.launchTempo = m;
         char b[96];
         if (m == Pattern::kLaunchTempoKeep) std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d KEEPS THE TEMPO THAT PLAYS WHEN IT STARTS", s + 1);
-        else if (m == Pattern::kLaunchTempoRamp) std::snprintf(b, sizeof(b), "TEMPO: AFTER GO THE TEMPO GLIDES TO %.0f BPM, SCENE %02d STARTS AT IT", static_cast<double>(pat.bpm), s + 1);
+        else if (m == Pattern::kLaunchTempoRamp) std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d GLIDES TO %.0f BPM AFTER GO (SAMPLE LOOPS BEND IN PITCH)", s + 1, static_cast<double>(pat.bpm));
         else std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d JUMPS TO ITS OWN %.0f BPM WHEN IT STARTS", s + 1, static_cast<double>(pat.bpm));
         SetStatus(b);
     }

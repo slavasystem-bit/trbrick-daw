@@ -698,8 +698,11 @@ private:
     // rampTotal_ ticks that were left when the glide began. Cancelled: back to rampRestore_ (the override before the glide). Audio thread.
     bool rampActive_ = false;
     int rampTarget_ = -1, rampTotal_ = 1;
+    int rampQuant_ = 0, rampLeft_ = 0;   // the launch grid and the ticks left on the last tick (a change restarts the glide from where it is)
     float rampFrom_ = 120.0f, rampRestore_ = 0.0f;
     void UpdateTempoRamp(int tick);
+    float RampBpmAt(int left) const;
+    double FramesAhead(int tick, int ticks, int sampleRate) const;
     std::atomic<float> bpmOverride_{0.0f};   // > 0: a KEEP launch plays the scene at this tempo (see PlayBpm); cleared by Stop / Play / song mode
     bool loopRestarted_ = false;   // ApplySceneSound has just restarted the sampler LOOP (a launch boundary then does not restart it again)
     void RebaseTicks() {
@@ -738,7 +741,10 @@ private:
     void ApplyScene(int p) {
         // live decks: a scene set to KEEP plays on at the tempo that is playing; any other launch (or a stopped player) takes its own tempo
         // (launching the scene that already plays, LAUNCH = NOW, leaves the tempo as it is)
-        rampActive_ = false; rampTarget_ = -1;   // a RAMP ends on its landing: the scene takes its own tempo (not KEEP, so 0 below)
+        // a RAMP ends on its landing: the scene takes its own tempo (not KEEP, so 0 below). Any other launch while it glides (the
+        // playing scene again with LAUNCH = NOW) first puts back the tempo from before the glide, so it never stays mid-glide.
+        if (rampActive_) bpmOverride_.store(rampRestore_);
+        rampActive_ = false; rampTarget_ = -1;
         if (p != PlayPatternIndex() || !playing_.load() || songModeActive_) {
             const bool keep = playing_.load() && !songModeActive_ && p != PlayPatternIndex() && project_->patterns[static_cast<size_t>(std::clamp(p, 0, kNumPatterns - 1))].launchTempo == Pattern::kLaunchTempoKeep;
             bpmOverride_.store(keep ? PlayBpm() : 0.0f);

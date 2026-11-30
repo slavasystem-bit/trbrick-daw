@@ -899,6 +899,20 @@ int main(int argc, char** argv) {
             sq.LaunchScene(1);   // the scene that plays: cancels the waiting launch
             toTick(t0 + 32);
             check(gliding > 95.0f && pj.currentPattern == 1 && !sq.TempoKept() && std::fabs(sq.PlayBpm() - 90.0f) < 0.01f, "tempo RAMP: a cancelled launch puts the tempo back");
+            {   // review of #78: switching the LAUNCH grid (LOOP <-> BAR) while it glides never jumps the tempo
+                float worst = 0.0f, prev = sq.PlayBpm();
+                auto watch = [&](int t) { while (sq.GlobalTick() < t) { sq.RenderAndAdvance(buf.data(), 64, kSampleRate); worst = std::max(worst, std::fabs(sq.PlayBpm() - prev)); prev = sq.PlayBpm(); } };
+                const int s0 = sq.GlobalTick() + ((64 - sq.GlobalTick() % 64) % 64);   // the start of the next loop of scene 1
+                watch(s0 + 1);
+                sq.LaunchScene(0); watch(s0 + 20);
+                sq.SetLaunchQuantize(Sequencer::kLaunchBar); watch(s0 + 30);
+                sq.SetLaunchQuantize(Sequencer::kLaunchLoop); watch(s0 + 40);
+                check(pj.currentPattern == 1 && worst < 2.0f && sq.PlayBpm() > 90.5f, "tempo RAMP: a grid switch mid-glide glides on, no jump");
+                // and the playing scene launched again with NOW while it glides puts the tempo back (never stuck mid-glide)
+                sq.SetLaunchQuantize(Sequencer::kLaunchNow); sq.LaunchScene(1); watch(sq.GlobalTick() + 2);
+                check(pj.currentPattern == 1 && !sq.TempoKept() && std::fabs(sq.PlayBpm() - 90.0f) < 0.01f, "tempo RAMP: NOW relaunch mid-glide puts the tempo back");
+                sq.SetLaunchQuantize(Sequencer::kLaunchLoop);
+            }
             sq.Stop();
             pj.patterns[0].launchTempo = Pattern::kLaunchTempoJump; pj.patterns[1].launchTempo = Pattern::kLaunchTempoKeep;
             pj.patterns[0].masterLength = 16; pj.patterns[1].masterLength = 16;

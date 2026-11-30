@@ -75,7 +75,7 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
         ImGui::SameLine(0, 0);
         ImGui::SetCursorPosY(ty);
         if (ToggleButton("RAMP", pat.launchTempo == Pattern::kLaunchTempoRamp, ImVec2(48, bh), tc)) app.SetLaunchTempo(scene, Pattern::kLaunchTempoRamp);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("RAMP = after GO the tempo glides from %.0f to %.0f while B waits, and B starts at %.0f.\nThe glide lasts the wait: LAUNCH: LOOP = to the end of A's loop, BAR = to the next bar line.", from, to, to);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("RAMP = after GO the tempo glides from %.0f to %.0f while B waits, and B starts at %.0f.\nThe glide lasts the wait: LAUNCH: LOOP = to the end of A's loop, BAR = to the next bar line.\nSample loops follow the glide by speed, so their pitch bends with it (like a turntable).", from, to, to);
         ImGui::SameLine(0, 0);
         ImGui::SetCursorPosY(ty);
         char kl[24]; std::snprintf(kl, sizeof(kl), "KEEP %.0f###keep", from);
