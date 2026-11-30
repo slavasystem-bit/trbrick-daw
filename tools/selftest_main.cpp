@@ -811,6 +811,75 @@ int main(int argc, char** argv) {
         check(lp.currentPattern == 0, "launch: NOW is immediate while playing");
         lSeq.Stop();
     }
+    {   // Live decks: LAUNCH = BAR is the bar line, LOOP the end of the playing scene's loop; both start the new scene from step 1
+        AudioEngine lEngine; lEngine.Init(kSampleRate);
+        Project lp; lp.kitFolder = kitFolder;
+        lp.patterns[0].masterLength = 32; lp.patterns[1].masterLength = 64; lp.patterns[2].masterLength = 16;
+        Sequencer lSeq; lSeq.Init(&lEngine, &lp);
+        std::vector<float> lbuf(256 * 2);
+        const double spStep = 60.0 / 120.0 / 4.0 * kSampleRate;
+        double done = 0.0, at = 0.0;   // render to absolute positions (in steps) so rounding never adds up
+        auto renderTo = [&](double steps) { at += steps; const int n = static_cast<int>(spStep * at - done); int r = 0; for (; r < n; r += 256) lSeq.RenderAndAdvance(lbuf.data(), 256, kSampleRate); done += r; };
+        lSeq.SetLaunchQuantize(Sequencer::kLaunchBar);
+        lSeq.Play();
+        renderTo(5.5);
+        lSeq.LaunchScene(1);
+        check(lSeq.TicksUntilLaunch() == 11, "launch BAR: waits for the next bar line (step 17), not the end of a 2-bar scene");
+        renderTo(10.0);   // 15.5
+        check(lp.currentPattern == 0, "launch BAR: still waiting before the bar line");
+        renderTo(1.0);    // 16.5
+        check(lp.currentPattern == 1 && lSeq.GlobalTick() == 0 && lSeq.StepForTrack(0) == 0, "launch BAR: the 4-bar scene starts from its step 1, not from step 17");
+        renderTo(20.0);   // 20 steps into scene 1
+        check(lSeq.StepForTrack(0) == 20, "launch BAR: the new scene then runs on from its own step 1");
+        lSeq.SetLaunchQuantize(Sequencer::kLaunchLoop);
+        lSeq.LaunchScene(2);
+        check(lSeq.TicksUntilLaunch() == 44 && std::abs(lSeq.LaunchQuantumBeats() - 16.0) < 1e-9, "launch LOOP: waits for the end of the playing scene's loop (64 steps)");
+        renderTo(43.0);
+        check(lp.currentPattern == 1, "launch LOOP: the playing scene finishes its loop first");
+        renderTo(1.0);
+        check(lp.currentPattern == 2 && lSeq.StepForTrack(0) == 0, "launch LOOP: the next scene starts from its step 1");
+        lSeq.SetLaunchQuantize(Sequencer::kLaunchBeat);
+        renderTo(5.0);    // step 6 of scene 2 (tick 5)
+        lSeq.LaunchScene(1);
+        renderTo(3.0);
+        check(lp.currentPattern == 1 && lSeq.StepForTrack(0) == 8, "launch BEAT: keeps the place in the bar, as before");
+        lSeq.SetLaunchQuantize(9);
+        check(lSeq.LaunchQuantize() == Sequencer::kLaunchLoop, "launch: an out-of-range quantize is clamped to LOOP");
+        lSeq.Stop();
+    }
+    // Live decks review (#75): a scene launched on BAR / LOOP restarts the sampler LOOP from its start; the loop that sounds fades out
+    // (3 ms) instead of being cut, so the launch does not click. A 2-bar sine loop in both scenes; the largest step between two output
+    // samples at the launch must stay near the steady sine's.
+    for (int q : {Sequencer::kLaunchBar, Sequencer::kLaunchLoop}) {
+        const int SR = kSampleRate;
+        AudioEngine eng; eng.Init(SR);
+        Project pj; pj.kitFolder = kitFolder;
+        for (auto& p : pj.patterns) { p.bpm = 120; for (auto& t : p.tracks) for (auto& st : t.steps) st.active = false; }
+        auto smp = std::make_shared<SampleData>(); smp->channels = 2; smp->sampleRate = SR; smp->name = "loop.wav";
+        const int n = SR * 4; smp->data.resize(static_cast<size_t>(n) * 2);
+        for (int i = 0; i < n; ++i) smp->data[static_cast<size_t>(i) * 2] = smp->data[static_cast<size_t>(i) * 2 + 1] = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 220.0 * i / SR));
+        std::array<SamplePtr, kNumPatterns> ss{}; ss[0] = smp; ss[1] = smp;
+        for (int k = 0; k < 2; ++k) { auto& sp = pj.patterns[static_cast<size_t>(k)].samplerPatch; sp.file = "loop.wav"; sp.mode = 2; sp.fitBars = -1; sp.attackMs = 0; pj.patterns[static_cast<size_t>(k)].masterLength = 16; }
+        Sequencer sq; sq.Init(&eng, &pj); sq.SetSceneSamples(ss);
+        sq.SetLaunchQuantize(q); sq.Play();
+        std::vector<float> buf(64 * 2), out;
+        const long spStep = SR * 60 / 120 / 4;
+        long frames = 0, boundary = -1; int lastPat = 0; bool launched = false;
+        while (frames < spStep * 24) {
+            if (!launched && frames >= spStep * 5) { sq.LaunchScene(1); launched = true; }   // in bar 1: lands on step 17 (bar 2, the loop's middle)
+            sq.RenderAndAdvance(buf.data(), 64, SR);
+            for (int i = 0; i < 64; ++i) out.push_back(buf[static_cast<size_t>(i) * 2]);
+            if (pj.currentPattern != lastPat && boundary < 0) boundary = frames + 64;
+            lastPat = pj.currentPattern; frames += 64;
+        }
+        float steady = 0.0f, at = 0.0f;
+        for (size_t i = 1; i < out.size(); ++i) {
+            const float d = std::fabs(out[i] - out[i - 1]);
+            if (static_cast<long>(i) < spStep * 4) steady = std::max(steady, d);
+            if (boundary >= 0 && std::labs(static_cast<long>(i) - boundary) < 400) at = std::max(at, d);
+        }
+        check(boundary > 0 && steady > 0.0f && at < steady * 2.5f, q == Sequencer::kLaunchBar ? "launch BAR: the sampler LOOP restarts without a click" : "launch LOOP: the sampler LOOP restarts without a click");
+    }
 
 
     {   // v44.54: NEXT BAR - LIVE mute / solo / groups queue to the next bar line like a fill

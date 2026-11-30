@@ -129,8 +129,7 @@ double Sequencer::BeatsUntilLaunch() const {
 double Sequencer::LaunchQuantumBeats() const {
     if (!project_) return 1.0;
     const int spb = std::max(1, StepsPerBeat());
-    const int q = launchQuant_.load() == 1 ? spb : std::max(1, project_->patterns[static_cast<size_t>(PlayPatternIndex())].masterLength);
-    return static_cast<double>(q) / static_cast<double>(spb);
+    return static_cast<double>(LaunchQuantumTicks()) / static_cast<double>(spb);
 }
 int Sequencer::StepsPerBeat() const { return ClampGrid(project_->patterns[PlayPatternIndex()].stepsPerBeat); }
 int Sequencer::StepsPerBar() const { return 4 * StepsPerBeat(); }
@@ -284,7 +283,7 @@ void Sequencer::FireTick(int tick) {
     {
         int pc = pendingChordScene_.load();
         if (pc >= 0) {
-            int q = launchQuant_.load() == 1 ? StepsPerBeat() : std::max(1, PlayPattern().masterLength);
+            const int q = LaunchQuantumTicks();
             if (tick % q == 0) {
                 pendingChordScene_.store(-1);
                 ApplyChordScene(pc, true);
@@ -295,10 +294,16 @@ void Sequencer::FireTick(int tick) {
     {
         int ps = pendingScene_.load();
         if (ps >= 0) {
-            int q = launchQuant_.load() == 1 ? StepsPerBeat() : std::max(1, PlayPattern().masterLength);
+            const int q = LaunchQuantumTicks();
             if (tick % q == 0) {
                 pendingScene_.store(-1);
+                // bar line / loop end: the new scene starts from its step 1 (a 4-bar scene after a 1-bar one plays its bar 1, not bar 2-4)
+                const bool rebase = launchQuant_.load() >= kLaunchBar && ps != PlayPatternIndex();
+                if (rebase) { RebaseTicks(); tick = 0; }
+                loopRestarted_ = false;
                 ApplyScene(ps);
+                // the new scene's sampler LOOP starts with its step 1 too (as on Play), unless its new sound has just started it
+                if (rebase && !loopRestarted_ && engine_->SamplerCurrentPatch().mode == 2) engine_->SamplerLoopRestart();
             }
         }
     }

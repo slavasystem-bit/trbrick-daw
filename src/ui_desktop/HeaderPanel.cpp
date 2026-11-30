@@ -216,10 +216,10 @@ void HeaderPanel::Draw(AppState& app) {
     if (app.ShownTab() != 1) {
         Gap(8);
         Label("LAUNCH");
-        static const char* const kLaunchNames[3] = {"NOW", "BEAT", "BAR"};
+        static const char* const kLaunchNames[Sequencer::kNumLaunchQuant] = {"NOW", "BEAT", "BAR", "LOOP"};
         int lq = app.sequencer.LaunchQuantize();
-        if (Segmented("##launchq", &lq, kLaunchNames, 3)) app.sequencer.SetLaunchQuantize(lq);
-        if (ImGui::IsItemHovered()) Hint("When a scene click takes effect while playing:\nNOW = immediately, BEAT = next beat, BAR = next bar");
+        if (Segmented("##launchq", &lq, kLaunchNames, Sequencer::kNumLaunchQuant)) app.sequencer.SetLaunchQuantize(lq);
+        if (ImGui::IsItemHovered()) Hint("When a scene click takes effect while playing:\nNOW = immediately, BEAT = next beat, BAR = next bar line, LOOP = when the playing scene ends its loop.\nWith BAR and LOOP the new scene starts from its first step.");
     }
 
     // ---- KEY / SCALE (shared with the RANDOM / CHORDS generators) -------
