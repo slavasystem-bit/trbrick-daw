@@ -879,7 +879,8 @@ void ContextPanel::DrawWaveCard(AppState& app, const char* id, const float* data
 }
 
 // v44.52: the knobs that edit a sample, identical on every instrument that plays one (drum tracks and the sampler).
-void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std::function<void()>& onChange, bool drum, bool lastSeparator, bool hideAttack) {
+void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std::function<void()>& onChange, bool drum, bool lastSeparator, bool hideAttack,
+                                        int8_t* keySemi, bool keyPending) {
     char buf[24];
     (void)drum;
     BlockBegin("SAMPLE");
@@ -899,6 +900,13 @@ void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std
     BlockEnd(true);
 
     BlockBegin("TUNE / LEVEL");
+    if (keySemi) {   // Sample KEY: semitones that keep the speed (the SAMPLER track only)
+        if (*keySemi == 0) std::snprintf(buf, sizeof(buf), "0 ST"); else std::snprintf(buf, sizeof(buf), "%+d ST", static_cast<int>(*keySemi));
+        FloatCell(app, "skey", "KEY", static_cast<float>(*keySemi), -12.0f, 12.0f, 1.0f, buf, [&](float v) { *keySemi = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f, true);
+        if (ImGui::IsItemHovered()) Hint(keyPending ? "KEY: raises or lowers the sample in semitones while it keeps its speed and length (the loop stays on the beat). Option+click = 0.\nNow: preparing the shifted sample; the one you heard plays until it is ready."
+                                                    : "KEY: raises or lowers the sample in semitones while it keeps its speed and length (the loop stays on the beat). Option+click = 0.");
+        ImGui::SameLine(0, 6);
+    }
     std::snprintf(buf, sizeof(buf), "%+d CT", static_cast<int>(ed.fineCents));
     FloatCell(app, "stune", "FINE", static_cast<float>(ed.fineCents), -100.0f, 100.0f, 1.0f, buf, [&](float v) { ed.fineCents = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
     if (ImGui::IsItemHovered()) Hint("Fine tune in cents (100 = a semitone), on top of TUNE / ROOT.");
@@ -1015,7 +1023,8 @@ void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
     DrawSampleEditBlocks(app, ed, [&] {
         sp.start = ed.start; sp.decay = ed.length; sp.attackMs = ed.attackMs; sp.tuneCents = ed.fineCents; sp.gainDb = ed.gainDb; sp.reverse = ed.reverse;
         push();
-    }, false, !synthTgt, true);   // ATTACK is on the ENV + LFO tab (the sampler's own, or a synth's envelope)
+    }, false, !synthTgt, true,   // ATTACK is on the ENV + LFO tab (the sampler's own, or a synth's envelope)
+       synthTgt ? nullptr : &sp.keySemi, !synthTgt && app.ShiftPending(sp.file, sp.keySemi));   // KEY: the SAMPLER track only
     if (synthTgt) return;
 
     BlockBegin("VOICES");
