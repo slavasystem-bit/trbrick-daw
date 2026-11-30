@@ -44,7 +44,7 @@ float HeaderPanel::DrawPitch(AppState& app, float rightX) {
     double bpm;
     {
         SceneLock lock(app.sequencer.PatternMutex(), "PITCH");
-        bpm = app.CurrentPattern().bpm;
+        bpm = app.sequencer.IsPlaying() && app.EditIsPlaying() ? app.sequencer.PlayBpm() : app.CurrentPattern().bpm;   // a kept tempo (live decks) is what plays
     }
     const float stripW = app.pitchMode ? 452.0f : 118.0f;
     ImGui::SetCursorScreenPos(ImVec2(rightX - stripW, ImGui::GetCursorScreenPos().y - 1.0f));

@@ -2318,7 +2318,7 @@ struct AppState {
             const int gi = FindBuiltinGrooveIndex(sd.groove);
             if (gi >= 0) { pat.groove = BuiltinGrooves()[static_cast<size_t>(gi)]; pat.grooveAmount = sd.grooveAmount; BakeGroove(pat); }
         }
-        if (styleTempo) { pat.bpm = static_cast<float>(sd.bpm); say("TEMPO " + std::to_string(sd.bpm)); }
+        if (styleTempo) { pat.bpm = static_cast<float>(sd.bpm); say("TEMPO " + std::to_string(sd.bpm)); if (EditIsPlaying()) sequencer.EndTempoKeep(); }   // a tempo set on purpose is heard
         SyncMixer(pat);
         styleIndex = index;
         SetStatus(std::string("STYLE ") + sd.name + ": " + said + " (ONE UNDO STEP)");
@@ -2984,6 +2984,9 @@ struct AppState {
         if (!DecksActive() || sequencer.IsPlaying() || !DeckEditingB()) return;
         SelectSceneForEdit(deckNow);
     }
+    // The tempo a HEAR preview of the edited scene's sample is told: the tempo that plays when the edited scene is the playing one (a kept
+    // tempo, live decks), else the scene's own. Telling the shared sampler voice another tempo would leave the playing loop out of time.
+    float HearTempo() const { return sequencer.IsPlaying() && EditIsPlaying() ? sequencer.PlayBpm() : project.patterns[static_cast<size_t>(std::clamp(project.currentPattern, 0, kNumPatterns - 1))].bpm; }
     // TEMPO on deck B: what scene `s` does with the tempo when it is launched while another scene plays (JUMP / KEEP). One undo step.
     void SetLaunchTempo(int s, int mode) {
         if (s < 0 || s >= kNumLiveScenes) return;
@@ -5325,7 +5328,7 @@ struct AppState {
     float midiCaptureBpm_ = 120.0f; // pattern bpm snapshotted at Start(), used to quantize the export grid
 
     void StartMidiCapture() {
-        midiCaptureBpm_ = CurrentPattern().bpm;
+        midiCaptureBpm_ = sequencer.IsPlaying() && EditIsPlaying() ? sequencer.PlayBpm() : CurrentPattern().bpm;   // live decks: a kept tempo is what plays
         engine.Capture().Start();
         midiCaptureActive = true;
         SetStatus("MIDI CAPTURE STARTED -- PLAY OR RUN THE SEQUENCER");

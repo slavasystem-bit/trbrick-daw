@@ -867,6 +867,8 @@ int main(int argc, char** argv) {
         check(sq.GlobalTick() - tick0 == 4, "tempo KEEP: the steps run at the kept tempo");
         sq.LaunchScene(3); runSec(2.1);
         check(pj.currentPattern == 3 && std::fabs(sq.PlayBpm() - 120.0f) < 0.01f, "tempo KEEP after KEEP: the tempo carries on");
+        sq.SetLaunchQuantize(Sequencer::kLaunchNow); sq.LaunchScene(3); sq.SetLaunchQuantize(Sequencer::kLaunchBar);
+        check(pj.currentPattern == 3 && sq.TempoKept() && std::fabs(sq.PlayBpm() - 120.0f) < 0.01f, "tempo KEEP: launching the scene that plays (NOW) keeps the tempo");
         sq.LaunchScene(2); runSec(2.1);
         check(pj.currentPattern == 2 && !sq.TempoKept() && std::fabs(sq.PlayBpm() - 100.0f) < 0.01f, "tempo JUMP: the scene jumps to its own tempo");
         sq.Stop();
@@ -880,6 +882,17 @@ int main(int argc, char** argv) {
         std::remove("selftest_tempo.t8proj");
         AppState a; a.engine.Init(kSampleRate); a.sequencer.Init(&a.engine, &a.project);
         a.project.currentPattern = 0;
+        {   // review of #77: a HEAR preview of the playing scene's sample is told the kept tempo, not the scene's own
+            a.project.patterns[0].bpm = 120.0f; a.project.patterns[1].bpm = 90.0f; a.project.patterns[1].launchTempo = Pattern::kLaunchTempoKeep;
+            a.project.patterns[0].masterLength = 16; a.project.patterns[1].masterLength = 16;
+            a.sequencer.SetLaunchQuantize(Sequencer::kLaunchBar); a.sequencer.Play();
+            a.sequencer.LaunchScene(1);
+            std::vector<float> hb(256 * 2); for (int r = 0; r < static_cast<int>(2.1 * kSampleRate); r += 256) a.sequencer.RenderAndAdvance(hb.data(), 256, kSampleRate);
+            check(a.project.currentPattern == 1 && std::fabs(a.HearTempo() - 120.0f) < 0.01f, "tempo KEEP: HEAR uses the kept tempo of the playing scene");
+            a.sequencer.Stop();
+            check(std::fabs(a.HearTempo() - 90.0f) < 0.01f, "tempo: stopped, HEAR uses the scene's own tempo");
+            a.project.patterns[1].launchTempo = Pattern::kLaunchTempoJump; a.project.currentPattern = 0;
+        }
         a.SetLaunchTempo(4, Pattern::kLaunchTempoKeep);
         check(a.project.patterns[4].launchTempo == Pattern::kLaunchTempoKeep, "tempo: SetLaunchTempo sets the scene");
         a.SelectSceneForEdit(4); a.project.currentPattern = 4;

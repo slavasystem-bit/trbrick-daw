@@ -730,8 +730,11 @@ private:
     }
     void ApplyScene(int p) {
         // live decks: a scene set to KEEP plays on at the tempo that is playing; any other launch (or a stopped player) takes its own tempo
-        const bool keep = playing_.load() && !songModeActive_ && p != PlayPatternIndex() && project_->patterns[static_cast<size_t>(std::clamp(p, 0, kNumPatterns - 1))].launchTempo == Pattern::kLaunchTempoKeep;
-        bpmOverride_.store(keep ? PlayBpm() : 0.0f);
+        // (launching the scene that already plays, LAUNCH = NOW, leaves the tempo as it is)
+        if (p != PlayPatternIndex() || !playing_.load() || songModeActive_) {
+            const bool keep = playing_.load() && !songModeActive_ && p != PlayPatternIndex() && project_->patterns[static_cast<size_t>(std::clamp(p, 0, kNumPatterns - 1))].launchTempo == Pattern::kLaunchTempoKeep;
+            bpmOverride_.store(keep ? PlayBpm() : 0.0f);
+        }
         lastSamplerBpm_ = 0.0f;   // RenderAndAdvance tells the sampler the tempo again
         CarryLinkedFlags(PlayPatternIndex(), p);
         if (pinnedPlay_.load() >= 0 && !(songModeActive_ && project_->songChainLength > 0)) {   // a launch that was queued on LIVE lands while TRACK is open: the editor stays where it is
