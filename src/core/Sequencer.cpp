@@ -44,6 +44,7 @@ void Sequencer::Play() {
     fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); riserArmedFor_ = -1;
     liveSmpActive_.store(false);   // a pending live fill stays: tick 0 is a bar line, it starts at once
     bpmOverride_.store(0.0f);      // a scene starts at its own tempo
+    rampActive_ = false; rampTarget_ = -1;
     ApplyStepOverlay();
     engine_->SamplerSetTempo(PlayBpm());
     engine_->SamplerLoopRestart();   // v44.52: a sampler LOOP starts with the first step
@@ -56,6 +57,7 @@ void Sequencer::Stop() {
     pinnedPlay_.store(-1);
     pendingScene_.store(-1);
     bpmOverride_.store(0.0f);
+    rampActive_ = false; rampTarget_ = -1;
     pendingChordScene_.store(-1);
     pendingRiserArmed_.store(false);
     riserTicksLeft_.store(-1);
@@ -277,6 +279,56 @@ void Sequencer::StartChord(const Pattern& p, std::array<int8_t, 6> cNotes, int c
     }
 }
 
+// RAMP (live decks): the tempo glides to the waiting scene's own over the ticks left until its launch boundary, one step at a time.
+void Sequencer::UpdateTempoRamp(int tick) {
+    if (!project_) return;
+    const int ps = pendingScene_.load();
+    const bool want = ps >= 0 && ps < kNumPatterns && playing_.load() && !songModeActive_ && ps != PlayPatternIndex() &&
+                      project_->patterns[static_cast<size_t>(ps)].launchTempo == Pattern::kLaunchTempoRamp;
+    if (!want) {
+        if (rampActive_) { bpmOverride_.store(rampRestore_); rampActive_ = false; rampTarget_ = -1; }   // cancelled (or another scene waits)
+        return;
+    }
+    const int q = LaunchQuantumTicks();
+    const int left = (q - tick % q) % q;   // ticks before the boundary (0 = it lands on this tick)
+    // A new glide, or the wait changed under it (LAUNCH grid switched, A's loop length changed): glide on from the tempo that plays
+    // over the ticks that are left now, so the tempo never jumps.
+    if (rampTarget_ != ps || q != rampQuant_ || left > rampLeft_) {
+        if (!rampActive_) rampRestore_ = bpmOverride_.load();
+        rampActive_ = true; rampTarget_ = ps;
+        rampFrom_ = PlayBpm();
+        rampTotal_ = std::max(1, left);
+    }
+    rampQuant_ = q; rampLeft_ = left;
+    if (left <= 0) return;   // the launch lands on this tick: ApplyScene gives the scene its own tempo
+    bpmOverride_.store(RampBpmAt(left));
+}
+
+// The glide's tempo on the tick that is `left` ticks before the boundary (0 or less = the scene has landed: its own tempo).
+float Sequencer::RampBpmAt(int left) const {
+    const float to = project_->patterns[static_cast<size_t>(std::clamp(rampTarget_, 0, kNumPatterns - 1))].bpm;
+    if (left <= 0) return std::max(20.0f, to);
+    const double frac = std::clamp(1.0 - static_cast<double>(left) / static_cast<double>(rampTotal_), 0.0, 1.0);
+    return std::max(20.0f, static_cast<float>(rampFrom_ + (to - rampFrom_) * frac));
+}
+
+// Frames from the start of this tick to `ticks` ticks later. Steady tempo: ticks * the step length; while a RAMP glides, each tick
+// at the tempo it will have (the steps get longer or shorter), and after the boundary at the landing scene's own tempo and grid.
+// Audio thread, under the pattern lock; no allocation.
+double Sequencer::FramesAhead(int tick, int ticks, int sampleRate) const {
+    if (!rampActive_ || ticks <= 0) return std::max(0, ticks) * SamplesPerStep(sampleRate);
+    const int q = std::max(1, rampQuant_);
+    const int left0 = (q - tick % q) % q;
+    const int gridNow = ClampGrid(project_->patterns[PlayPatternIndex()].stepsPerBeat);
+    const int gridNext = ClampGrid(project_->patterns[static_cast<size_t>(std::clamp(rampTarget_, 0, kNumPatterns - 1))].stepsPerBeat);
+    double frames = 0.0;
+    for (int k = 0; k < ticks; ++k) {
+        const int l = left0 - k;
+        frames += 60.0 / RampBpmAt(l) / (l > 0 ? gridNow : gridNext) * sampleRate;
+    }
+    return frames;
+}
+
 void Sequencer::FireTick(int tick) {
     SceneLock lock(patternMutex_, "Sequencer::FireTick");
     ApplyRepeaterRequest(false, tick);
@@ -291,6 +343,7 @@ void Sequencer::FireTick(int tick) {
             }
         }
     }
+    UpdateTempoRamp(tick);
     // Queued scene launch (see LaunchScene): applied exactly on the boundary.
     {
         int ps = pendingScene_.load();
@@ -437,7 +490,7 @@ void Sequencer::FireTick(int tick) {
             while (left * spt < minLead) left += bar;                  // never a drop that is already on top of us
             left += bar * (std::max(1, pendingRiserBars_.load()) - 1);
         }
-        const double timeLeft = left * spt;                           // frames from this tick to the drop
+        const double timeLeft = FramesAhead(tick, left, sr);           // frames from this tick to the drop (follows a RAMP glide)
         const double delay = timeLeft - hit;
         if (hit <= 0.0 || delay < spt) {
             pendingRiserArmed_.store(false);

@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
             case 46: a.AdjustChordsToScale(R(2)); break;
             case 47: a.SnapTrackToScale(kNumDrumTracks + R(kNumSynthTracks + 1)); break;
             case 48: p.randomizerKeyRoot = R(12); p.randomizerScale = R(kNumScales); a.TickKeyFollow(); break;
-            case 49: a.sequencer.SetLaunchQuantize(R(Sequencer::kNumLaunchQuant)); a.sequencer.LaunchScene(R(kNumLiveScenes)); break;
+            case 49: { const int sc = R(kNumLiveScenes); a.SetLaunchTempo(sc, R(Pattern::kNumLaunchTempo)); a.sequencer.SetLaunchQuantize(R(Sequencer::kNumLaunchQuant)); a.sequencer.LaunchScene(sc); break; }
             case 50: a.seqCursorTrack = kNumDrumTracks + syn; a.ApplySynthPreset(R(static_cast<int>(AllSynthPresets().size()))); break;
             case 51: a.chdLiveSlot = -1; a.RefreshChordLive(true); break;   // v44.44: the live chord is gone from the UI; the engine path stays off
             case 52: a.ApplyChordProgression(R(static_cast<int>(AllChordProgressions().size()))); break;   // C2 part 3b: the VOICING settings are gone

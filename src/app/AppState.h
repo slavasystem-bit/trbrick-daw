@@ -2987,7 +2987,7 @@ struct AppState {
     // The tempo a HEAR preview of the edited scene's sample is told: the tempo that plays when the edited scene is the playing one (a kept
     // tempo, live decks), else the scene's own. Telling the shared sampler voice another tempo would leave the playing loop out of time.
     float HearTempo() const { return sequencer.IsPlaying() && EditIsPlaying() ? sequencer.PlayBpm() : project.patterns[static_cast<size_t>(std::clamp(project.currentPattern, 0, kNumPatterns - 1))].bpm; }
-    // TEMPO on deck B: what scene `s` does with the tempo when it is launched while another scene plays (JUMP / KEEP). One undo step.
+    // TEMPO on deck B: what scene `s` does with the tempo when it is launched while another scene plays (JUMP / RAMP / KEEP). One undo step.
     void SetLaunchTempo(int s, int mode) {
         if (s < 0 || s >= kNumLiveScenes) return;
         SceneLock lock(sequencer.PatternMutex(), "SetLaunchTempo");
@@ -2998,6 +2998,7 @@ struct AppState {
         pat.launchTempo = m;
         char b[96];
         if (m == Pattern::kLaunchTempoKeep) std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d KEEPS THE TEMPO THAT PLAYS WHEN IT STARTS", s + 1);
+        else if (m == Pattern::kLaunchTempoRamp) std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d GLIDES TO %.0f BPM AFTER GO (SAMPLE LOOPS BEND IN PITCH)", s + 1, static_cast<double>(pat.bpm));
         else std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d JUMPS TO ITS OWN %.0f BPM WHEN IT STARTS", s + 1, static_cast<double>(pat.bpm));
         SetStatus(b);
     }
