@@ -912,9 +912,13 @@ int main(int argc, char** argv) {
         steps(14.0);   // past the bar line (step 17)
         check(a.sequencer.PlayPatternIndex() == 3 && a.DeckA() == 3 && a.sequencer.StepForTrack(0) == 0, "decks: GO lands on the bar line, deck B becomes deck A from its step 1");
         check(a.deckNext == 4 && !a.DeckEditingB() && a.project.currentPattern == 3, "decks: deck B moves on to the next number, the editor stays on the scene that plays");
+        a.ScenePadInput(1, AppState::PadGesture::DoubleClick); a.DeckSync();
+        check(a.deckNext == 1 && a.DeckEditingB() && a.DeckA() == 3, "decks: a double click while playing opens the scene on deck B, never inside deck A");
+        a.DeckFocus(false); a.DeckSetNext(4);
         a.TransportToggle();   // stop
         a.DeckFocus(true);
         check(a.project.currentPattern == 4 && a.deckNow == 3, "decks, stopped: deck B can be edited, deck A stays");
+        check(a.ArmedScene() == 3, "decks, stopped: the LIVE panel still plays deck A while deck B is edited");
         a.TransportToggle();   // play
         check(a.sequencer.IsPlaying() && a.sequencer.PlayPatternIndex() == 3 && a.DeckA() == 3, "decks: Space starts deck A even while deck B is edited");
         a.TransportToggle();

@@ -16,7 +16,7 @@ public:
     void Draw(AppState& app, const LiveLayout& layout, float height, SequencerPanel& seq);
 
 private:
-    void DrawHeader(AppState& app, bool deckB, bool editing);
+    void DrawHeader(AppState& app, bool deckB);
     bool DrawPicture(AppState& app, int scene, bool deckA, const LiveLayout& layout);   // true = clicked
 };
 

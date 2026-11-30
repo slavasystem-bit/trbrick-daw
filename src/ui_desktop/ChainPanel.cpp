@@ -446,7 +446,7 @@ void ChainPanel::Draw(AppState& app) {
         ImGui::SetCursorPosY(textY);
         if (decksView) {
             ImGui::TextDisabled("CLICK = PUT ON DECK B");
-            if (ImGui::IsItemHovered()) Hint("In the DECKS view a click on a pad puts that scene on deck B; nothing is heard until GO. A double click still opens a scene.");
+            if (ImGui::IsItemHovered()) Hint("In the DECKS view a click on a pad puts that scene on deck B; nothing is heard until GO. A double click opens the scene on deck B for editing.");
         } else {
         ImGui::TextDisabled("CLICK");
         ImGui::SameLine(0, 6);

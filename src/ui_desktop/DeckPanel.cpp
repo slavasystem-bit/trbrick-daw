@@ -17,7 +17,7 @@ constexpr ImU32 kNowGreen = IM_COL32(95, 208, 122, 255);
 constexpr ImU32 kNextTeal = IM_COL32(64, 208, 184, 255);
 }
 
-void DeckPanel::DrawHeader(AppState& app, bool deckB, bool editing) {
+void DeckPanel::DrawHeader(AppState& app, bool deckB) {
     const int a = app.DeckA();
     const int scene = deckB ? app.deckNext : a;
     const Pattern& pat = app.project.patterns[static_cast<size_t>(scene)];
@@ -89,7 +89,6 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB, bool editing) {
             else Hint("GO (key G): scene %02d plays from the %s (LAUNCH in the header). Deck B then moves over to deck A.", app.deckNext + 1, app.DeckLaunchWord());
         }
     }
-    (void)editing;
     ImGui::SetCursorPos(ImVec2(o.x, o.y + kHeaderH));
 }
 
@@ -161,7 +160,7 @@ void DeckPanel::Draw(AppState& app, const LiveLayout& layout, float height, Sequ
         ImGui::PopStyleColor();
         {
             SceneLock lock(app.sequencer.PatternMutex(), "DECKS");
-            DrawHeader(app, deckB, editing);
+            DrawHeader(app, deckB);
         }
         if (editing) {
             seq.Draw(app, layout);
