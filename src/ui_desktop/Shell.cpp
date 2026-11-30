@@ -41,6 +41,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
     HandleShortcuts(app);
     app.RunPasteRequest();   // C4b (e): a paste from the track menu, outside the scene lock
     app.TickKeyFollow();
+    app.DeckSync();   // LIVE decks: deck A follows the player, deck B moves on after GO
     app.TickTransport();
     app.RefreshChordLive();
 
@@ -91,7 +92,8 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         const float gaps = (2.0f + (ctxMin > 0.0f ? 1.0f : 0.0f) + (bottomH > 0.0f ? 1.0f : 0.0f)) * sp;
         LiveLayout layout;
         float midMax = availY - aboveH - bottomH - ctxMin - gaps;
-        float overhead = layout.padY * 2 + layout.headerH + layout.footerH + 4.0f;
+        const bool decks = app.DecksActive();   // LIVE, VIEW: DECKS - the deck strip sits above the grid
+        float overhead = layout.padY * 2 + layout.headerH + layout.footerH + 4.0f + (decks ? DeckPanel::kHeaderH : 0.0f);
         layout.rowH = std::clamp((midMax - overhead) / kNumTracks, minRow, maxRow);
         float midH = overhead + layout.rowH * kNumTracks;
         float ctxH = ctxMin > 0.0f ? std::max(ctxMin, availY - aboveH - bottomH - midH - gaps) : 0.0f;
@@ -110,6 +112,9 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         }
         float seqW = std::min(660.0f, avail.x * 0.45f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(layout.padX, layout.padY));
+        if (decks) {
+            p.deckPanel.Draw(app, layout, midH, p.seqPanel);
+        } else {
         ImGui::BeginChild("SeqChild", ImVec2(seqW, midH), ImGuiChildFlags_Borders, fixedFlags);
         p.seqPanel.Draw(app, layout);
         ImGui::EndChild();
@@ -125,6 +130,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         else if (showLanes) p.lanePanel.Draw(app, layout);
         else p.mixPanel.Draw(app, layout);
         ImGui::EndChild();
+        }
         ImGui::PopStyleVar();
 
         // 4. context block for the selected instrument (LIVE only)

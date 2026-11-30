@@ -143,6 +143,7 @@ set(T8_UI_SOURCES
     src/ui_desktop/ChainPanel.cpp
     src/ui_desktop/BricksPanel.cpp
     src/ui_desktop/SequencerPanel.cpp
+    src/ui_desktop/DeckPanel.cpp
     src/ui_desktop/MixerPanel.cpp
     src/ui_desktop/LanePanel.cpp
     src/ui_desktop/GroovePanel.cpp

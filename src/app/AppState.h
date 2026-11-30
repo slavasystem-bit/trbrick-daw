@@ -1353,6 +1353,7 @@ struct AppState {
         if (sequencer.IsPlaying()) { sequencer.Stop(); TickTransport(); return; }
         if (activeTab == 2 || project.songChainLength <= 0) {   // v44.27: LIVE (or no bricks at all): the player plays the scene you are on
             if (sequencer.IsSongModeActive()) sequencer.SetSongModeActive(false);
+            DeckBeforePlay();
             sequencer.Play();
             return;
         }
@@ -2893,6 +2894,104 @@ struct AppState {
         if (EditIsPlaying()) { engine.GetMixer().SyncFromPattern(CurrentPattern()); sequencer.ApplySceneSound(project.currentPattern); }
     }
     void GoToEditedScene() { sequencer.LaunchScene(project.currentPattern); }
+
+    // ---- Live decks (VIEW: ONE | DECKS on LIVE, mockup approved 2026-11-30) --------------------------------------------------------------
+    // Deck A (left) is the scene that plays, deck B (right) the scene that comes next; it is silent until GO. Nothing new is stored in the
+    // project: B is the existing "open apart" state (the editor on B, the player pinned to A) and GO is the existing quantized launch.
+    // While stopped deck A is the scene the player will start with (`deckNow`). After GO lands, B becomes A and B moves on to the scene
+    // with the next number. `liveDecks` is remembered in ui_settings.cfg (decks=). UI thread.
+    bool liveDecks = false;
+    int deckNow = 0, deckNext = 1;
+    bool deckGoWaiting = false;   // GO pressed while the kit of B is still being read: launched by DeckSync as soon as it is there
+    bool DecksActive() const { return liveDecks && ShownTab() == 2 && !sequencer.IsSongModeActive(); }
+    int DeckA() const {
+        if (sequencer.IsPlaying() && !sequencer.IsSongModeActive()) { const int p = sequencer.PlayPatternIndex(); if (p >= 0 && p < kNumLiveScenes) return p; }
+        return std::clamp(deckNow, 0, kNumLiveScenes - 1);
+    }
+    bool DeckEditingB() const { return project.currentPattern == deckNext && deckNext != DeckA(); }
+    static int DeckStep(int from, int dir, int skip) {   // the next / previous scene number, wrapping, never `skip` (the playing scene)
+        int s = from;
+        for (int k = 0; k < kNumLiveScenes; ++k) { s = (s + dir + kNumLiveScenes) % kNumLiveScenes; if (s != skip) return s; }
+        return from;
+    }
+    // Edit deck A (false) or deck B (true): the instrument block, REC and the grid follow the deck in the EDITING frame.
+    void DeckFocus(bool b) {
+        SceneLock lock(sequencer.PatternMutex(), "DeckFocus");
+        const int a = DeckA();
+        if (b && deckNext == a) deckNext = DeckStep(a, 1, a);
+        SelectSceneForEdit(b ? deckNext : a);
+    }
+    // Put scene `s` on deck B (a click on a pad in the DECKS view, or < > on deck B). Nothing is heard; a GO that waits moves with it.
+    void DeckSetNext(int s) {
+        if (s < 0 || s >= kNumLiveScenes) return;
+        SceneLock lock(sequencer.PatternMutex(), "DeckSetNext");
+        const int a = DeckA();
+        if (s == a) { SetStatus("SCENE " + Two(s) + " IS ALREADY PLAYING ON DECK A"); return; }
+        const bool editB = DeckEditingB();
+        const bool queued = sequencer.PendingScene() == deckNext && sequencer.IsPlaying();
+        deckNext = s;
+        if (editB) SelectSceneForEdit(s);
+        if (queued) sequencer.LaunchScene(s);
+        SetStatus("SCENE " + Two(s) + " IS NEXT (DECK B). PRESS GO OR G TO PLAY IT.");
+    }
+    // GO: B is launched on the LAUNCH grid (pressed again while it waits: cancelled). Stopped: B becomes A at once.
+    void DeckGo() {
+        SceneLock lock(sequencer.PatternMutex(), "DeckGo");
+        const int a = DeckA();
+        if (deckNext == a) deckNext = DeckStep(a, 1, a);
+        if (sequencer.IsPlaying() && (sequencer.PendingScene() == deckNext || deckGoWaiting)) {
+            sequencer.ClearPendingScene(); deckGoWaiting = false;
+            SetStatus("GO CANCELLED: SCENE " + Two(a) + " KEEPS PLAYING");
+            return;
+        }
+        if (!sequencer.IsPlaying()) {
+            deckNow = deckNext;
+            SelectSceneForEdit(deckNext);   // stopped: the scene is simply the one the player starts with
+            deckNext = DeckStep(deckNow, 1, deckNow);
+            SetStatus("DECK A: SCENE " + Two(deckNow) + " (PRESS SPACE TO PLAY). NEXT ON DECK B: " + Two(deckNext));
+            return;
+        }
+        if (SceneKitPending(deckNext)) { deckGoWaiting = true; SetStatus("B: LOADING THE KIT OF SCENE " + Two(deckNext) + "... GO WILL WAIT UNTIL IT IS READY."); return; }
+        sequencer.LaunchScene(deckNext);
+        SetStatus(sequencer.PendingScene() == deckNext ? "GO: SCENE " + Two(deckNext) + " STARTS ON THE " + std::string(DeckLaunchWord()) + ". CLICK GO AGAIN TO CANCEL." : "GO: SCENE " + Two(deckNext) + " PLAYS");
+    }
+    const char* DeckLaunchWord() const {
+        switch (sequencer.LaunchQuantize()) { case Sequencer::kLaunchBeat: return "NEXT BEAT"; case Sequencer::kLaunchLoop: return "END OF THE LOOP"; case Sequencer::kLaunchNow: return "NEXT STEP"; default: return "NEXT BAR"; }
+    }
+    bool DeckGoQueued() const { return deckGoWaiting || (sequencer.IsPlaying() && sequencer.PendingScene() == deckNext && deckNext != DeckA()); }
+    // Once per frame on LIVE: deck A follows the player; when B has become A (GO landed), B moves on to the next number.
+    void DeckSync() {
+        if (!DecksActive()) { deckGoWaiting = false; return; }
+        SceneLock lock(sequencer.PatternMutex(), "DeckSync");
+        if (sequencer.IsPlaying()) deckNow = DeckA();
+        else if (project.currentPattern < kNumLiveScenes && project.currentPattern != deckNext) deckNow = project.currentPattern;
+        deckNext = std::clamp(deckNext, 0, kNumLiveScenes - 1);
+        if (deckNext == deckNow) { deckNext = DeckStep(deckNow, 1, deckNow); deckGoWaiting = false; }
+        if (deckGoWaiting && (!sequencer.IsPlaying() || !SceneKitPending(deckNext))) {
+            deckGoWaiting = false;
+            if (sequencer.IsPlaying()) { sequencer.LaunchScene(deckNext); SetStatus("B: KIT READY. GO: SCENE " + Two(deckNext) + " STARTS ON THE " + std::string(DeckLaunchWord()) + "."); }
+        }
+    }
+    // Play (Space) in the DECKS view starts deck A, also when deck B is in the EDITING frame.
+    void DeckBeforePlay() {
+        if (!DecksActive() || sequencer.IsPlaying() || !DeckEditingB()) return;
+        SelectSceneForEdit(deckNow);
+    }
+    // The kit of scene `s` (or of one of its drums) is still being read from disk.
+    bool SceneKitPending(int s) const {
+        if (s < 0 || s >= kNumPatterns) return false;
+        const Pattern& pat = project.patterns[static_cast<size_t>(s)];
+        if (KitPending(pat.kitFolder.empty() ? project.kitFolder : pat.kitFolder)) return true;
+        for (int t = 0; t < kNumDrumTracks; ++t) if (!pat.tracks[static_cast<size_t>(t)].kitFolder.empty() && KitPending(pat.tracks[static_cast<size_t>(t)].kitFolder)) return true;
+        return false;
+    }
+    std::string SceneKitName(int s) const {
+        if (s < 0 || s >= kNumPatterns) return "";
+        const std::string& f = project.patterns[static_cast<size_t>(s)].kitFolder.empty() ? project.kitFolder : project.patterns[static_cast<size_t>(s)].kitFolder;
+        const size_t sl = f.find_last_of('/');
+        return sl == std::string::npos ? f : f.substr(sl + 1);
+    }
+    static std::string Two(int s) { char b[16]; std::snprintf(b, sizeof(b), "%02d", s + 1); return b; }
     // A double click on a pad: open it without launching. With LAUNCH on BEAT / BAR the first click only queued the launch: it is cancelled.
     // (With LAUNCH = NOW the first click has already started the scene; CLICK: OPEN is the way to prepare a scene silently.)
     void OpenScenePad(int scene) {
@@ -2932,7 +3031,8 @@ struct AppState {
             case PadGesture::SelectAdd:   SelectScenePad(scene, false, true); break;
             case PadGesture::Click:
                 SelectScenePad(scene, false, false);
-                if (clickOpens) SelectSceneForEdit(scene); else LaunchScenePad(scene);
+                if (DecksActive()) DeckSetNext(scene);   // the DECKS view: a click puts the scene on deck B, nothing is heard
+                else if (clickOpens) SelectSceneForEdit(scene); else LaunchScenePad(scene);
                 break;
             case PadGesture::DoubleClick: OpenScenePad(scene); break;
             case PadGesture::None: break;
@@ -2953,6 +3053,7 @@ struct AppState {
     // The scene a click on the LIVE switches means. While a launch waits for its boundary it is the scene that is coming, so a kick muted now
     // is muted from the first beat of that scene (and the playing scene is not touched); otherwise the edited scene. -1: the edited scene.
     int ArmedScene() const {
+        if (DecksActive()) return SceneIsHeldApart() ? sequencer.PlayPatternIndex() : -1;   // the DECKS view: the LIVE panel always plays deck A
         const int pend = sequencer.PendingScene();
         if (pend < 0 || pend >= kNumLiveScenes || !sequencer.IsPlaying() || sequencer.IsSongModeActive()) return -1;
         if (project.currentPattern >= kNumLiveScenes || pend == project.currentPattern) return -1;
