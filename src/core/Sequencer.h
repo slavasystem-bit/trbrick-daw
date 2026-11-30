@@ -380,10 +380,13 @@ public:
     // ---- Quantized scene launch ---------------------------------------------
     // Outside song mode the edited scene IS the played scene. LaunchScene()
     // switches to `p` immediately when stopped / quantize = NOW / song mode
-    // is driving; otherwise it is queued and applied on the next beat (4 steps)
-    // or bar (the playing scene's own length) boundary, Ableton-style.
-    // Thread-safe (takes the pattern lock). 0 = NOW, 1 = BEAT, 2 = BAR.
-    void SetLaunchQuantize(int q) { launchQuant_.store(std::clamp(q, 0, 2)); }
+    // is driving; otherwise it is queued and applied on the next beat, the next
+    // bar line (4 beats) or the end of the playing scene's loop, Ableton-style.
+    // A launch on a bar line or a loop end starts the new scene from its step 1
+    // (RebaseTicks); NOW and BEAT keep the place in the bar, as before.
+    // Thread-safe (takes the pattern lock). 0 = NOW, 1 = BEAT, 2 = BAR, 3 = LOOP.
+    enum : int { kLaunchNow = 0, kLaunchBeat = 1, kLaunchBar = 2, kLaunchLoop = 3, kNumLaunchQuant = 4 };
+    void SetLaunchQuantize(int q) { launchQuant_.store(std::clamp(q, 0, kNumLaunchQuant - 1)); }
     int LaunchQuantize() const { return launchQuant_.load(); }
     // Scene waiting for its boundary, or -1.
     int PendingScene() const { return pendingScene_.load(); }
@@ -412,13 +415,25 @@ public:
     // Ticks until the queued scene starts (0 if none queued); for UI countdown.
     int TicksUntilLaunch() const {
         if (pendingScene_.load() < 0 || !project_) return 0;
-        int q = launchQuant_.load() == 1 ? ClampGrid(project_->patterns[PlayPatternIndex()].stepsPerBeat) : std::max(1, project_->patterns[PlayPatternIndex()].masterLength);
+        const int q = LaunchQuantumTicks();
         return q - (globalTick_ % q);
     }
 
     // v44.40: the same countdown in beats, with the part of the current step already gone taken off (0 if nothing is queued).
     double BeatsUntilLaunch() const;
-    double LaunchQuantumBeats() const;   // length of the launch grid in beats (1 for BEAT, the scene's loop for BAR)
+    double LaunchQuantumBeats() const;   // length of the launch grid in beats (1 for BEAT, 4 for BAR, the scene's loop for LOOP)
+    // Length of the launch grid in ticks of the playing scene (1 for NOW).
+    int LaunchQuantumTicks() const {
+        if (!project_) return 1;
+        const Pattern& p = project_->patterns[static_cast<size_t>(PlayPatternIndex())];
+        const int spb = ClampGrid(p.stepsPerBeat);
+        switch (launchQuant_.load()) {
+            case kLaunchBeat: return std::max(1, spb);
+            case kLaunchBar:  return std::max(1, 4 * spb);
+            case kLaunchLoop: return std::max(1, p.masterLength);
+            default:          return 1;
+        }
+    }
 
     // ---- Chord bank (see ChordScene in Types.h) ------------------------------
     // With Project::chordBankOn the chord track plays the steps of chord scene
@@ -450,7 +465,7 @@ public:
     void ClearPendingChordScene() { pendingChordScene_.store(-1); }
     int TicksUntilChordLaunch() const {
         if (pendingChordScene_.load() < 0 || !project_) return 0;
-        int q = launchQuant_.load() == 1 ? ClampGrid(project_->patterns[PlayPatternIndex()].stepsPerBeat) : std::max(1, project_->patterns[PlayPatternIndex()].masterLength);
+        const int q = LaunchQuantumTicks();
         return q - (globalTick_ % q);
     }
     // The track whose STEPS play for track `i` of pattern `p`: the chord scene's
@@ -665,7 +680,16 @@ private:
     std::array<int8_t, 6> chordLiveNotes_{{60, 60, 60, 60, 60, 60}};
     bool songFollowsEdit_ = true;
     int songPlayPattern_ = 0;      // pattern the chain is currently playing (song mode only)
-    std::atomic<int> launchQuant_{2};   // see LaunchScene (default: next bar)
+    std::atomic<int> launchQuant_{kLaunchBar};   // see LaunchScene (default: next bar)
+    // Live decks: a scene launched on a bar line / loop end starts from its own step 1. The tick counter starts again at 0 and every
+    // stored absolute tick moves with it (note-offs are counted as ticks left, so they need nothing). Audio thread, under the pattern lock.
+    void RebaseTicks() {
+        const int d = globalTick_;
+        if (d == 0) return;
+        globalTick_ = 0;
+        chordBaseTick_ -= d;
+        liveBreakStartTick_ -= d;
+    }
     std::atomic<int> pendingScene_{-1};
     std::function<void()> barHook_;               // v44.54: see SetBarHook (under the pattern lock)
     std::atomic<bool> barHookArmed_{false};

@@ -811,6 +811,42 @@ int main(int argc, char** argv) {
         check(lp.currentPattern == 0, "launch: NOW is immediate while playing");
         lSeq.Stop();
     }
+    {   // Live decks: LAUNCH = BAR is the bar line, LOOP the end of the playing scene's loop; both start the new scene from step 1
+        AudioEngine lEngine; lEngine.Init(kSampleRate);
+        Project lp; lp.kitFolder = kitFolder;
+        lp.patterns[0].masterLength = 32; lp.patterns[1].masterLength = 64; lp.patterns[2].masterLength = 16;
+        Sequencer lSeq; lSeq.Init(&lEngine, &lp);
+        std::vector<float> lbuf(256 * 2);
+        const double spStep = 60.0 / 120.0 / 4.0 * kSampleRate;
+        double done = 0.0, at = 0.0;   // render to absolute positions (in steps) so rounding never adds up
+        auto renderTo = [&](double steps) { at += steps; const int n = static_cast<int>(spStep * at - done); int r = 0; for (; r < n; r += 256) lSeq.RenderAndAdvance(lbuf.data(), 256, kSampleRate); done += r; };
+        lSeq.SetLaunchQuantize(Sequencer::kLaunchBar);
+        lSeq.Play();
+        renderTo(5.5);
+        lSeq.LaunchScene(1);
+        check(lSeq.TicksUntilLaunch() == 11, "launch BAR: waits for the next bar line (step 17), not the end of a 2-bar scene");
+        renderTo(10.0);   // 15.5
+        check(lp.currentPattern == 0, "launch BAR: still waiting before the bar line");
+        renderTo(1.0);    // 16.5
+        check(lp.currentPattern == 1 && lSeq.GlobalTick() == 0 && lSeq.StepForTrack(0) == 0, "launch BAR: the 4-bar scene starts from its step 1, not from step 17");
+        renderTo(20.0);   // 20 steps into scene 1
+        check(lSeq.StepForTrack(0) == 20, "launch BAR: the new scene then runs on from its own step 1");
+        lSeq.SetLaunchQuantize(Sequencer::kLaunchLoop);
+        lSeq.LaunchScene(2);
+        check(lSeq.TicksUntilLaunch() == 44 && std::abs(lSeq.LaunchQuantumBeats() - 16.0) < 1e-9, "launch LOOP: waits for the end of the playing scene's loop (64 steps)");
+        renderTo(43.0);
+        check(lp.currentPattern == 1, "launch LOOP: the playing scene finishes its loop first");
+        renderTo(1.0);
+        check(lp.currentPattern == 2 && lSeq.StepForTrack(0) == 0, "launch LOOP: the next scene starts from its step 1");
+        lSeq.SetLaunchQuantize(Sequencer::kLaunchBeat);
+        renderTo(5.0);    // step 6 of scene 2 (tick 5)
+        lSeq.LaunchScene(1);
+        renderTo(3.0);
+        check(lp.currentPattern == 1 && lSeq.StepForTrack(0) == 8, "launch BEAT: keeps the place in the bar, as before");
+        lSeq.SetLaunchQuantize(9);
+        check(lSeq.LaunchQuantize() == Sequencer::kLaunchLoop, "launch: an out-of-range quantize is clamped to LOOP");
+        lSeq.Stop();
+    }
 
 
     {   // v44.54: NEXT BAR - LIVE mute / solo / groups queue to the next bar line like a fill

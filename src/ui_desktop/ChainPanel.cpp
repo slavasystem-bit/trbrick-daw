@@ -372,7 +372,8 @@ void ChainPanel::Draw(AppState& app) {
             Hint(empty ? "Make a loop first (click the squares), then throw it into the track." : "Happy with this loop? It becomes the next brick of the track,\nand the TRACK screen opens to build the track from the bricks.");
     }
     if (app.sequencer.PendingScene() >= 0 && app.sequencer.IsPlaying()) {   // v44.40: what is waiting, and for how long
-        const char* qn = app.sequencer.LaunchQuantize() == 1 ? "BEAT" : "BAR";
+        const int lqv = app.sequencer.LaunchQuantize();
+        const char* qn = lqv == Sequencer::kLaunchBeat ? "BEAT" : (lqv == Sequencer::kLaunchLoop ? "LOOP" : "BAR");
         const double beats = app.sequencer.BeatsUntilLaunch();
         const double q = app.sequencer.LaunchQuantumBeats();
         ImGui::SetCursorPos(ImVec2(cx - 360.0f, rowY + 34.0f));
