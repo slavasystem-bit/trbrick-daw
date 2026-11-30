@@ -239,6 +239,7 @@ public:
         songModeActive_ = active;
         pinnedPlay_.store(-1);
         pendingScene_.store(-1);
+        bpmOverride_.store(0.0f);   // the track plays every brick at its own tempo
         if (active && project_ && project_->songChainLength > 0) {
             songChainPos_ = std::clamp(startPos, 0, project_->songChainLength - 1);
             const ChainStep& step = project_->songChain[static_cast<size_t>(songChainPos_)];
@@ -297,7 +298,7 @@ public:
             const bool sampleChanged = sp != was;
             const bool newSound = sampleChanged && !SameSampleSource(sp, was);   // KEY: a shifted version of the same sample is not a new sound
             if (sampleChanged || pat.samplerPatch != cur) {
-                engine_->SamplerSetTempo(pat.bpm);
+                engine_->SamplerSetTempo(p == PlayPatternIndex() ? PlayBpm() : pat.bpm);
                 engine_->SamplerSet(sp, pat.samplerPatch);
                 // a LOOP starts again only when its sample (not a KEY version of it) or mode changes; a tweak of START / LENGTH / TUNE is followed live
                 if (playing_ && pat.samplerPatch.mode == 2 && (newSound || cur.mode != 2)) { engine_->SamplerLoopRestart(); loopRestarted_ = true; }
@@ -349,6 +350,15 @@ public:
     // Index of the pattern that is actually being PLAYED: the chain's
     // current pattern while song mode is driving, otherwise the one being
     // edited (project_->currentPattern).
+    // The tempo that plays: the playing scene's bpm, or the tempo a KEEP launch carried over (live decks). Everything timed on the
+    // audio thread (step length, delay, sampler loops, fills, risers) reads this.
+    float PlayBpm() const {
+        const float o = bpmOverride_.load();
+        if (o > 0.0f) return o;
+        return project_ ? project_->patterns[static_cast<size_t>(PlayPatternIndex())].bpm : 120.0f;
+    }
+    bool TempoKept() const { return bpmOverride_.load() > 0.0f; }
+    void EndTempoKeep() { bpmOverride_.store(0.0f); }   // the playing scene's own bpm again (its BPM was changed by hand)
     int PlayPatternIndex() const {
         if (songModeActive_ && project_ && project_->songChainLength > 0)
             return std::clamp(songPlayPattern_, 0, kNumPatterns - 1);
@@ -683,6 +693,7 @@ private:
     std::atomic<int> launchQuant_{kLaunchBar};   // see LaunchScene (default: next bar)
     // Live decks: a scene launched on a bar line / loop end starts from its own step 1. The tick counter starts again at 0 and every
     // stored absolute tick moves with it (note-offs are counted as ticks left, so they need nothing). Audio thread, under the pattern lock.
+    std::atomic<float> bpmOverride_{0.0f};   // > 0: a KEEP launch plays the scene at this tempo (see PlayBpm); cleared by Stop / Play / song mode
     bool loopRestarted_ = false;   // ApplySceneSound has just restarted the sampler LOOP (a launch boundary then does not restart it again)
     void RebaseTicks() {
         const int d = globalTick_;
@@ -718,6 +729,10 @@ private:
         }
     }
     void ApplyScene(int p) {
+        // live decks: a scene set to KEEP plays on at the tempo that is playing; any other launch (or a stopped player) takes its own tempo
+        const bool keep = playing_.load() && !songModeActive_ && p != PlayPatternIndex() && project_->patterns[static_cast<size_t>(std::clamp(p, 0, kNumPatterns - 1))].launchTempo == Pattern::kLaunchTempoKeep;
+        bpmOverride_.store(keep ? PlayBpm() : 0.0f);
+        lastSamplerBpm_ = 0.0f;   // RenderAndAdvance tells the sampler the tempo again
         CarryLinkedFlags(PlayPatternIndex(), p);
         if (pinnedPlay_.load() >= 0 && !(songModeActive_ && project_->songChainLength > 0)) {   // a launch that was queued on LIVE lands while TRACK is open: the editor stays where it is
             pinnedPlay_.store(p == project_->currentPattern ? -1 : p);   // v44.58: launching the scene that is being edited ends the pin

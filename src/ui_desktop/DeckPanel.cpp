@@ -8,6 +8,7 @@
 #include "InfoLine.h"
 #include "imgui.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace t8::desktop {
@@ -53,6 +54,32 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
     const bool pending = app.SceneKitPending(scene);
     ImGui::TextDisabled("kit %s%s", app.SceneKitName(scene).c_str(), pending ? "  loading..." : "");
     if (ImGui::IsItemHovered()) Hint(pending ? "The kit of this scene is still being read from disk. GO waits until it is ready, so the sound does not break." : "The kit of this scene. Every scene keeps its own sound.");
+    if (deckB) {   // TEMPO: what the next scene does with the tempo on GO (JUMP = its own, KEEP = the one that plays)
+        const float from = app.DeckABpm(), to = pat.bpm;
+        const bool same = std::fabs(from - to) < 0.05f;
+        ImGui::SameLine(0, 12);
+        ImGui::SetCursorPosY(ty);
+        ImGui::AlignTextToFramePadding();
+        if (same) ImGui::TextDisabled("TEMPO %.0f", to);
+        else ImGui::Text("TEMPO %.0f > %.0f", from, to);
+        if (ImGui::IsItemHovered()) Hint(same ? "Both scenes have the same tempo." : "The tempo that plays now > the tempo of the next scene.");
+        ImGui::SameLine(0, 6);
+        ImGui::SetCursorPosY(ty);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        ToggleColors tc; tc.on = ImVec4(0.37f, 0.88f, 0.79f, 1.0f); tc.textOn = ImVec4(0.06f, 0.09f, 0.09f, 1.0f);
+        const bool keep = pat.launchTempo == Pattern::kLaunchTempoKeep;
+        ImGui::BeginDisabled(same);
+        if (ToggleButton("JUMP", !keep, ImVec2(46, bh), tc)) app.SetLaunchTempo(scene, Pattern::kLaunchTempoJump);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("JUMP = %.0f BPM from the first beat of B (as before).", to);
+        ImGui::SameLine(0, 0);
+        ImGui::SetCursorPosY(ty);
+        char kl[24]; std::snprintf(kl, sizeof(kl), "KEEP %.0f###keep", from);
+        if (ToggleButton(kl, keep, ImVec2(70, bh), tc)) app.SetLaunchTempo(scene, Pattern::kLaunchTempoKeep);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("KEEP = B plays at %.0f, like a continuation of the same song. Its own tempo (%.0f) is not changed.", from, to);
+        ImGui::EndDisabled();
+        ImGui::PopStyleVar(2);
+    }
 
     // right side: deck A = where the loop is; deck B = GO
     const int spb = ClampGrid(pat.stepsPerBeat), bars = std::max(1, (pat.masterLength + 4 * spb - 1) / (4 * spb));

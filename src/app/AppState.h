@@ -2984,6 +2984,22 @@ struct AppState {
         if (!DecksActive() || sequencer.IsPlaying() || !DeckEditingB()) return;
         SelectSceneForEdit(deckNow);
     }
+    // TEMPO on deck B: what scene `s` does with the tempo when it is launched while another scene plays (JUMP / KEEP). One undo step.
+    void SetLaunchTempo(int s, int mode) {
+        if (s < 0 || s >= kNumLiveScenes) return;
+        SceneLock lock(sequencer.PatternMutex(), "SetLaunchTempo");
+        Pattern& pat = project.patterns[static_cast<size_t>(s)];
+        const uint8_t m = static_cast<uint8_t>(std::clamp(mode, 0, Pattern::kNumLaunchTempo - 1));
+        if (pat.launchTempo == m) return;
+        PushUndoForScene(s);
+        pat.launchTempo = m;
+        char b[96];
+        if (m == Pattern::kLaunchTempoKeep) std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d KEEPS THE TEMPO THAT PLAYS WHEN IT STARTS", s + 1);
+        else std::snprintf(b, sizeof(b), "TEMPO: SCENE %02d JUMPS TO ITS OWN %.0f BPM WHEN IT STARTS", s + 1, static_cast<double>(pat.bpm));
+        SetStatus(b);
+    }
+    // The tempo deck A plays (the tempo a KEEP launch would carry on).
+    float DeckABpm() const { return sequencer.IsPlaying() && !sequencer.IsSongModeActive() ? sequencer.PlayBpm() : project.patterns[static_cast<size_t>(DeckA())].bpm; }
     // The kit of scene `s` (or of one of its drums) is still being read from disk.
     bool SceneKitPending(int s) const {
         if (s < 0 || s >= kNumPatterns) return false;

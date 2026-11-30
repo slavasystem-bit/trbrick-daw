@@ -847,6 +847,44 @@ int main(int argc, char** argv) {
         check(lSeq.LaunchQuantize() == Sequencer::kLaunchLoop, "launch: an out-of-range quantize is clamped to LOOP");
         lSeq.Stop();
     }
+    {   // Live decks, TEMPO: a scene set to KEEP plays on at the tempo that plays when it is launched; JUMP (default) takes its own
+        AudioEngine eng; eng.Init(kSampleRate);
+        Project pj; pj.kitFolder = kitFolder;
+        for (int k = 0; k < 4; ++k) pj.patterns[static_cast<size_t>(k)].masterLength = 16;
+        pj.patterns[0].bpm = 120.0f; pj.patterns[1].bpm = 90.0f; pj.patterns[2].bpm = 100.0f; pj.patterns[3].bpm = 140.0f;
+        pj.patterns[1].launchTempo = Pattern::kLaunchTempoKeep; pj.patterns[3].launchTempo = Pattern::kLaunchTempoKeep;
+        Sequencer sq; sq.Init(&eng, &pj);
+        std::vector<float> buf(256 * 2);
+        auto runSec = [&](double sec) { const int n = static_cast<int>(sec * kSampleRate); for (int r = 0; r < n; r += 256) sq.RenderAndAdvance(buf.data(), 256, kSampleRate); };
+        sq.SetLaunchQuantize(Sequencer::kLaunchBar);
+        sq.Play();
+        check(!sq.TempoKept() && std::fabs(sq.PlayBpm() - 120.0f) < 0.01f, "tempo: a scene starts at its own tempo");
+        sq.LaunchScene(1); runSec(2.1);   // one bar at 120 = 2 s
+        check(pj.currentPattern == 1 && sq.TempoKept() && std::fabs(sq.PlayBpm() - 120.0f) < 0.01f && std::fabs(pj.patterns[1].bpm - 90.0f) < 0.01f,
+              "tempo KEEP: the scene plays on at 120, its own 90 is not changed");
+        const double stepAt120 = 60.0 / 120.0 / 4.0 * kSampleRate;
+        const int tick0 = sq.GlobalTick(); runSec(stepAt120 * 4.0 / kSampleRate);
+        check(sq.GlobalTick() - tick0 == 4, "tempo KEEP: the steps run at the kept tempo");
+        sq.LaunchScene(3); runSec(2.1);
+        check(pj.currentPattern == 3 && std::fabs(sq.PlayBpm() - 120.0f) < 0.01f, "tempo KEEP after KEEP: the tempo carries on");
+        sq.LaunchScene(2); runSec(2.1);
+        check(pj.currentPattern == 2 && !sq.TempoKept() && std::fabs(sq.PlayBpm() - 100.0f) < 0.01f, "tempo JUMP: the scene jumps to its own tempo");
+        sq.Stop();
+        sq.LaunchScene(1); sq.Play();
+        check(!sq.TempoKept() && std::fabs(sq.PlayBpm() - 90.0f) < 0.01f, "tempo: started from stop, a KEEP scene plays its own tempo");
+        sq.Stop();
+        // the file keeps it; an AppState change is one undo step
+        pj.patterns[5].launchTempo = Pattern::kLaunchTempoKeep;
+        check(SaveProject(pj, "selftest_tempo.t8proj", false), "tempo: save");
+        Project back; check(LoadProject(back, "selftest_tempo.t8proj") && back.patterns[5].launchTempo == Pattern::kLaunchTempoKeep && back.patterns[1].launchTempo == Pattern::kLaunchTempoKeep && back.patterns[2].launchTempo == Pattern::kLaunchTempoJump, "tempo: KEEP is saved per scene");
+        std::remove("selftest_tempo.t8proj");
+        AppState a; a.engine.Init(kSampleRate); a.sequencer.Init(&a.engine, &a.project);
+        a.project.currentPattern = 0;
+        a.SetLaunchTempo(4, Pattern::kLaunchTempoKeep);
+        check(a.project.patterns[4].launchTempo == Pattern::kLaunchTempoKeep, "tempo: SetLaunchTempo sets the scene");
+        a.SelectSceneForEdit(4); a.project.currentPattern = 4;
+        check(a.Undo() && a.project.patterns[4].launchTempo == Pattern::kLaunchTempoJump, "tempo: Cmd+Z takes it back");
+    }
     // Live decks review (#75): a scene launched on BAR / LOOP restarts the sampler LOOP from its start; the loop that sounds fades out
     // (3 ms) instead of being cut, so the launch does not click. A 2-bar sine loop in both scenes; the largest step between two output
     // samples at the launch must stay near the steady sine's.

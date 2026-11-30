@@ -43,8 +43,9 @@ void Sequencer::Play() {
     prefire_.fill(Prefire{});
     fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); riserArmedFor_ = -1;
     liveSmpActive_.store(false);   // a pending live fill stays: tick 0 is a bar line, it starts at once
+    bpmOverride_.store(0.0f);      // a scene starts at its own tempo
     ApplyStepOverlay();
-    engine_->SamplerSetTempo(project_->patterns[PlayPatternIndex()].bpm);
+    engine_->SamplerSetTempo(PlayBpm());
     engine_->SamplerLoopRestart();   // v44.52: a sampler LOOP starts with the first step
     FireTick(0); // sound step 1 immediately instead of waiting a full step
 }
@@ -54,6 +55,7 @@ void Sequencer::Stop() {
     playing_ = false;
     pinnedPlay_.store(-1);
     pendingScene_.store(-1);
+    bpmOverride_.store(0.0f);
     pendingChordScene_.store(-1);
     pendingRiserArmed_.store(false);
     riserTicksLeft_.store(-1);
@@ -108,7 +110,7 @@ void Sequencer::TogglePlay() {
 
 double Sequencer::SamplesPerStep(int sampleRate) const {
     const Pattern& p = project_->patterns[PlayPatternIndex()];
-    float bpm = std::max(20.0f, p.bpm);
+    float bpm = std::max(20.0f, PlayBpm());
     // one step = a beat / stepsPerBeat (1/16 notes by default, 1/32 or triplets on the other grids)
     double secondsPerStep = 60.0 / bpm / ClampGrid(p.stepsPerBeat);
     return secondsPerStep * sampleRate;
@@ -116,8 +118,7 @@ double Sequencer::SamplesPerStep(int sampleRate) const {
 
 // The length of a 16th note, whatever the grid: the stutter / beat repeat is counted in these.
 double Sequencer::SamplesPerSixteenth(int sampleRate) const {
-    const Pattern& p = project_->patterns[PlayPatternIndex()];
-    return 60.0 / std::max(20.0f, p.bpm) / 4.0 * sampleRate;
+    return 60.0 / std::max(20.0f, PlayBpm()) / 4.0 * sampleRate;
 }
 
 double Sequencer::BeatsUntilLaunch() const {
@@ -966,7 +967,7 @@ void Sequencer::RenderAndAdvance(float* out, int numFrames, int sampleRate) {
     // actually reads (see FxView.cpp for where user edits update the
     // Project copy first).
     {
-        float bpm = project_->patterns[PlayPatternIndex()].bpm;
+        float bpm = PlayBpm();
         float seconds = DelayDivisionSeconds(project_->fx.delayDivisionIndex, bpm);
         project_->fx.delayTimeSec = seconds;
         engine_->GetMixer().fx.delayTimeSec = seconds;
