@@ -703,19 +703,20 @@ void ContextPanel::DrawSampleBlock(AppState& app, int ti, float width) {
     }
     if (sh.hear && smp) {
         const bool live = app.sequencer.IsPlaying() && app.EditIsPlaying();   // the engine holds the sound of the PLAYED scene; the edited one may not be playing
+        const float hearBpm = app.HearTempo();
         if (!synthTgt) {
             const SamplePtr keyed = app.SampleForKey(sp.file, sp.keySemi);   // KEY: the shifted copy once it is ready
             if (!live) app.engine.SamplerSet(keyed ? keyed : smp, sp);
-            app.engine.SamplerSetTempo(app.CurrentPattern().bpm);
+            app.engine.SamplerSetTempo(hearBpm);
             if (sp.mode == 2) app.engine.SamplerLoopPreview();   // a LOOP is heard once, at the project tempo
             else app.engine.SamplerNoteOn(sp.root, 0.9f);
         } else {   // v44.53: the note ROOT through the synth (envelope, filter, LFO ...), released after what the sample lasts
             const bool chord = tgt >= kNumSynthTracks;
             if (!live) { app.engine.SynthSampleSet(tgt, smp); app.engine.SynthPatchSet(tgt, app.EditedPatch(chord, tgt)); }
-            app.engine.SamplerSetTempo(app.CurrentPattern().bpm);
+            app.engine.SamplerSetTempo(hearBpm);
             SamplerVoice probe; probe.SetSample(smp); probe.SetPatch(sp);
             double ra, rb; probe.Region(ra, rb);
-            const double rate = std::max(0.05, SamplerVoice::FitRate(*smp, sp, app.CurrentPattern().bpm, ra, rb));
+            const double rate = std::max(0.05, SamplerVoice::FitRate(*smp, sp, hearBpm, ra, rb));
             const double secs = (rb - ra) / std::max(1, smp->sampleRate) / rate;
             if (hearOffAt_ > 0.0) StopHear(app);
             const int8_t note = sp.root;

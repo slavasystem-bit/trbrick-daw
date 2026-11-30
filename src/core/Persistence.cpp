@@ -535,6 +535,7 @@ static void WriteProject(std::ostream& f, const Project& project) {
         f << "swing=" << pat.swing << "\n";
         if (pat.stepsPerBeat != 4) f << "stepsPerBeat=" << pat.stepsPerBeat << "\n";   // v43
         if (pat.role != SceneRole::None) f << "role=" << static_cast<int>(pat.role) << "\n";   // v44.5
+        if (pat.launchTempo != Pattern::kLaunchTempoJump) f << "launchTempo=" << static_cast<int>(pat.launchTempo) << "\n";   // live decks (format 19)
         if (pat.fill.when != FillWhen::Off)
             f << "fill=" << static_cast<int>(pat.fill.when) << "," << static_cast<int>(pat.fill.kind) << "," << static_cast<int>(pat.fill.beats) << ","
               << static_cast<int>(pat.fill.everyBars) << "," << static_cast<int>(pat.fill.breakIndex) << "\n";
@@ -1203,6 +1204,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
                     ownKick[static_cast<size_t>(curPattern)] = true;
                 }
             }
+            else if (key == "launchTempo") pat.launchTempo = static_cast<uint8_t>(std::clamp(std::atoi(val.c_str()), 0, Pattern::kNumLaunchTempo - 1));
             else if (key == "role") pat.role = static_cast<SceneRole>(std::clamp(std::atoi(val.c_str()), 0, kNumRoles - 1));
             else if (key == "fill") {
                 int a = 0, b = 0, c = 2, d = 4, e = 0;

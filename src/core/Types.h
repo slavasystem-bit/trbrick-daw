@@ -726,6 +726,10 @@ struct Pattern {
     // v44.5 arrangement habits of the scene: its role (a tag) and the fill it usually ends with.
     SceneRole role = SceneRole::None;
     FillRule fill;
+    // Live decks: the tempo when this scene is launched while another one plays. JUMP (default, as before) = its own bpm from its first
+    // beat; KEEP = it plays on at the tempo that is playing, like a continuation of the same song (`bpm` itself is not changed).
+    enum : uint8_t { kLaunchTempoJump = 0, kLaunchTempoKeep = 1, kNumLaunchTempo = 2 };
+    uint8_t launchTempo = kLaunchTempoJump;
     // v44.5.4: the SOUND belongs to the scene - the three synth patches, the chord patch, the built-in kick and the drum kit
     // (kitFolder empty = the project's kit, Project::kitFolder). Drum tune / decay already live in the tracks.
     std::array<SynthPatch, kNumSynthTracks> synthPatches{};

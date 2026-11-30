@@ -44,7 +44,7 @@ float HeaderPanel::DrawPitch(AppState& app, float rightX) {
     double bpm;
     {
         SceneLock lock(app.sequencer.PatternMutex(), "PITCH");
-        bpm = app.CurrentPattern().bpm;
+        bpm = app.sequencer.IsPlaying() && app.EditIsPlaying() ? app.sequencer.PlayBpm() : app.CurrentPattern().bpm;   // a kept tempo (live decks) is what plays
     }
     const float stripW = app.pitchMode ? 452.0f : 118.0f;
     ImGui::SetCursorScreenPos(ImVec2(rightX - stripW, ImGui::GetCursorScreenPos().y - 1.0f));
@@ -188,9 +188,16 @@ void HeaderPanel::Draw(AppState& app) {
         ValueSpec sp; sp.lo = 20.0f; sp.hi = 300.0f; sp.step = 0.5f; sp.wheel = 1.0f; sp.def = 120.0f; sp.integer = false; sp.fmt = "%.0f";
         const ValueResult r = ValueField("##bpm", &bpm, sp, 64);
         if (r.started) app.PushUndo();
-        if (r.changed) pat.bpm = std::clamp(bpm, 20.0f, 300.0f);
+        const bool keptHere = app.sequencer.TempoKept() && app.EditIsPlaying();
+        if (r.changed) { pat.bpm = std::clamp(bpm, 20.0f, 300.0f); if (keptHere) app.sequencer.EndTempoKeep(); }   // a tempo set by hand is heard
         if (r.cancelled) app.DropLastUndo();
         if (ImGui::IsItemHovered()) Hint("Tempo of this scene (20-300 BPM). Option+click = 120.");
+        if (keptHere) {   // live decks: launched with TEMPO: KEEP, the scene plays on at the tempo that was playing
+            ImGui::SameLine(0, 6);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ImVec4(0.37f, 0.82f, 0.48f, 1.0f), "PLAYS %.0f", app.sequencer.PlayBpm());
+            if (ImGui::IsItemHovered()) Hint("This scene was launched with TEMPO: KEEP, so it plays on at %.0f BPM (its own tempo is %.0f). Change BPM to hear its own tempo again.", app.sequencer.PlayBpm(), pat.bpm);
+        }
     }
 
     // ---- PATTERN --------------------------------------------------------
