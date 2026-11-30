@@ -253,7 +253,7 @@ void WriteSynth(std::ostream& f, const std::string& section, const SynthPatch& p
     f << "acid=" << (p.acid ? 1 : 0) << "\n";
     f << "drift=" << p.drift << "\n";
     f << "keytrack=" << p.keytrack << "\n";
-    if (p.engineType == SynthEngineType::Sample || p.sample.HasFile() || p.sample.mode != 0 || p.sample.markCount > 0)   // v44.53, only when used: older files stay byte for byte the same
+    if (p.engineType == SynthEngineType::Sample || p.sample.HasFile() || p.sample.mode != 0 || p.sample.markCount > 0 || p.sample.keySemi != 0)   // v44.53, only when used: older files stay byte for byte the same
         f << "sample=" << SamplerToString(ToSamplerPatch(p.sample)) << "\n";
     f << "\n";
 }
@@ -315,6 +315,7 @@ void WriteTrackBody(std::ostream& f, const Track& t) {
     f << "drumDecay=" << t.drumDecay << "\n";
     if (!t.edit.IsDefault())   // v44.52, only when used
         f << "sedit=" << t.edit.start << "|" << t.edit.length << "|" << t.edit.attackMs << "|" << static_cast<int>(t.edit.fineCents) << "|" << static_cast<int>(t.edit.gainDb) << "|" << (t.edit.reverse ? 1 : 0) << "\n";
+    if (t.edit.keySemi != 0) f << "drumKey=" << static_cast<int>(t.edit.keySemi) << "\n";   // format 21: sample KEY of a drum track, only when used
     WriteChannel(f, t, kChSends | kChInserts | kChStereo);
     // channel EQ (v29): only written when something is not flat, so old files stay byte-identical
     if (t.eqHpfHz > 20.5f || t.eqLowDb != 0 || t.eqMidDb != 0 || t.eqHighDb != 0) WriteChannel(f, t, kChEq);
@@ -696,6 +697,7 @@ struct Sanitizer {
         if (!std::isfinite(t.swing)) { t.swing = -1.0f; ++fixed; }
         F(t.drumTune, -24.0f, 24.0f, 0.0f);
         F(t.drumDecay, 0.25f, 2.0f, 1.0f);
+        if (t.edit.keySemi < -12 || t.edit.keySemi > 12) { t.edit.keySemi = static_cast<int8_t>(std::clamp<int>(t.edit.keySemi, -12, 12)); ++fixed; }   // format 21
         for (const ChannelField& cf : kChannelFields) {   // C3 part 2: every channel value, range and default from ChannelMix.h
             float& v = t.*cf.member;
             F(v, cf.lo, cf.hi, cf.def);
@@ -845,6 +847,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
         else if (key == "solo") t.solo = std::atoi(val.c_str()) != 0;
         else if (key == "drumTune") t.drumTune = std::stof(val);
         else if (key == "drumDecay") t.drumDecay = std::stof(val);
+        else if (key == "drumKey") t.edit.keySemi = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -12, 12));   // format 21
         else if (key == "sedit") {   // v44.52
             float st = 0, ln = 1, at = 0; int fc = 0, gd = 0, rv = 0;
             if (std::sscanf(val.c_str(), "%f|%f|%f|%d|%d|%d", &st, &ln, &at, &fc, &gd, &rv) == 6) {

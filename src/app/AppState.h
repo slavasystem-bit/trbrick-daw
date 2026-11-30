@@ -3256,6 +3256,80 @@ struct AppState {
     std::array<bool, kNumPatterns> kitSyncedInUse_{};   // v44.33: which slots had a brick pointing at them when the banks were last handed over
     std::string kitSyncedDefault_, kitSyncedDir_;
     bool kitsDirty_ = true;
+    // ---- Sample KEY on the drum tracks (format 21) ----
+    // A drum track with KEY plays copies of the variants of its slot shifted by KEY semitones that keep their length (core/PitchShift.h).
+    // They are made on `shifter` (like the SAMPLER's copies), one job per slot and KEY, and put into the scene's kit bank in place of the
+    // originals (SyncSceneKits builds a mixed bank, as for a drum with a kit of its own), so the audio thread only sees another bank.
+    // While a copy is being made the sequencer keeps the banks it has (the old sound plays). A copy no scene wants any more is retired
+    // and freed only when nothing else holds it (the banks, a voice) and a few seconds have passed: the audio thread never frees one.
+    using DrumVariants = std::vector<std::shared_ptr<const SampleBuffer>>;
+    struct DrumShift { DrumVariants src, out; };
+    std::map<std::string, DrumShift> drumShift_;                                    // DrumShiftKey -> the shifted variants
+    std::map<std::string, std::shared_ptr<std::atomic<bool>>> drumShiftPending_;    // DrumShiftKey -> its cancel flag
+    struct RetiredDrumShift { std::chrono::steady_clock::time_point when; std::string key; DrumShift shift; };
+    std::vector<RetiredDrumShift> drumShiftRetired_;
+    bool drumShiftDone_ = false;                                                    // a copy was finished: hand the banks over again
+    std::array<std::array<int, kNumDrumTracks>, kNumPatterns> kitSyncedKey_{};     // the KEY of each drum, as last handed over
+    // The sources are kept alive by the entry, so the address of the first one names them for as long as the entry exists.
+    static std::string DrumShiftKey(const DrumVariants& v, int key) {
+        return std::to_string(reinterpret_cast<uintptr_t>(v.empty() ? nullptr : v.front().get())) + "#" + std::to_string(v.size()) + "#" + std::to_string(key);
+    }
+    // The KEY drum track t of scene i plays with: 0 when the scene is not in use or the built-in kick plays alone (SOURCE SYNTH).
+    int DrumKeyWanted(int i, int t) const {
+        if (!SlotInUse(i) || t < 0 || t >= kNumDrumTracks) return 0;
+        const Pattern& pat = project.patterns[static_cast<size_t>(i)];
+        if (t == static_cast<int>(DrumSlot::Kick) && pat.kick.mode == 1) return 0;
+        return std::clamp<int>(pat.tracks[static_cast<size_t>(t)].edit.keySemi, -12, 12);
+    }
+    // The variants drum track t of scene i plays before KEY: those of its own kit when that kit has the slot, else of the scene's kit
+    // (exactly what SyncSceneKits puts in the mixed bank). Empty while a bank is still being read.
+    DrumVariants DrumBaseVariants(int i, int t) {
+        const Pattern& pat = project.patterns[static_cast<size_t>(i)];
+        const std::string& tf = pat.tracks[static_cast<size_t>(t)].kitFolder;
+        if (!tf.empty()) { DrumKit::BankPtr tb = KitBank(tf); if (tb && !tb->variants[static_cast<size_t>(t)].empty()) return tb->variants[static_cast<size_t>(t)]; }
+        DrumKit::BankPtr base = KitBank(pat.kitFolder.empty() ? project.kitFolder : pat.kitFolder);
+        return base ? base->variants[static_cast<size_t>(t)] : DrumVariants{};
+    }
+    // For the KEY cell: the copies drum track t of scene i needs are still being made.
+    bool DrumShiftPendingFor(int i, int t) {
+        if (i < 0 || i >= kNumPatterns || t < 0 || t >= kNumDrumTracks) return false;
+        const int key = std::clamp<int>(project.patterns[static_cast<size_t>(i)].tracks[static_cast<size_t>(t)].edit.keySemi, -12, 12);
+        if (key == 0 || drumShiftPending_.empty()) return false;
+        const DrumVariants src = DrumBaseVariants(i, t);
+        return !src.empty() && drumShiftPending_.count(DrumShiftKey(src, key)) != 0;
+    }
+    // The shifted copies of `src` for `key`: true and *out when they are ready; false while they are being made (the job is started here).
+    bool DrumShiftReady(const DrumVariants& src, int key, DrumVariants* out) {
+        if (key == 0 || src.empty()) { if (out) *out = src; return true; }
+        const std::string k = DrumShiftKey(src, key);
+        auto it = drumShift_.find(k);
+        if (it != drumShift_.end() && it->second.src == src) { if (out) *out = it->second.out; return true; }
+        for (auto r = drumShiftRetired_.begin(); r != drumShiftRetired_.end(); ++r)   // turned back to a value just left
+            if (r->key == k && r->shift.src == src) { drumShift_[k] = r->shift; drumShiftRetired_.erase(r); if (out) *out = drumShift_[k].out; return true; }
+        if (drumShiftPending_.count(k)) return false;
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        auto res = std::make_shared<DrumVariants>();
+        drumShiftPending_[k] = cancel;
+        shifter.Post([res, src, key, cancel] {
+            DrumVariants v;
+            for (const auto& b : src) {
+                if (!b || b->empty()) { v.push_back(b); continue; }
+                std::vector<float> d = PitchShiftKeepLength(b->data, b->channels, b->sampleRate, key, cancel.get());
+                if (d.empty()) return;   // cancelled: nothing
+                auto nb = std::make_shared<SampleBuffer>();
+                nb->data = std::move(d); nb->channels = b->channels; nb->sampleRate = b->sampleRate;
+                v.push_back(nb);
+            }
+            *res = std::move(v);
+        }, [this, res, src, k] {
+            drumShiftPending_.erase(k);
+            if (res->size() == src.size()) drumShift_[k] = DrumShift{src, *res};   // cancelled: nothing; asked again if it is wanted after all
+            drumShiftDone_ = true;
+        });
+        it = drumShift_.find(k);   // no shifter thread (tests): made at once
+        if (it != drumShift_.end() && it->second.src == src) { if (out) *out = it->second.out; return true; }
+        return false;
+    }
     const std::string& SceneKitFolder(int scene) const {
         scene = std::clamp(scene, 0, kNumPatterns - 1);
         const std::string& f = project.patterns[static_cast<size_t>(scene)].kitFolder;
@@ -3336,6 +3410,15 @@ struct AppState {
         };
         bool changed = force || kitsDirty_ || kitSyncedDefault_ != project.kitFolder || kitSyncedDir_ != DirNameOf(projectPath);   // C4b (e): project kits are read beside the project file
         for (int i = 0; i < kNumPatterns && !changed; ++i) if (kitSyncedFolder_[static_cast<size_t>(i)] != project.patterns[static_cast<size_t>(i)].kitFolder || trackKitsChanged(i) || kitSyncedInUse_[static_cast<size_t>(i)] != SlotInUse(i)) changed = true;
+        for (int i = 0; i < kNumPatterns && !changed; ++i) for (int t = 0; t < kNumDrumTracks; ++t) if (kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)] != DrumKeyWanted(i, t)) { changed = true; break; }   // KEY
+        if (drumShiftDone_) changed = true;
+        if (!drumShiftRetired_.empty()) {   // KEY: a retired copy is freed once only this list holds it (no bank, no voice) and a while has passed
+            const auto now = std::chrono::steady_clock::now();
+            drumShiftRetired_.erase(std::remove_if(drumShiftRetired_.begin(), drumShiftRetired_.end(), [&](const RetiredDrumShift& r) {
+                if (std::chrono::duration<double>(now - r.when).count() <= kShiftRetireSec) return false;
+                for (const auto& b : r.shift.out) if (b && b.use_count() != 1) return false;
+                return true; }), drumShiftRetired_.end());
+        }
         if (!changed) return;
         {   // N1: every bank this needs must be in the cache first; while one is still being read, the sequencer keeps what it has
             bool waiting = false;
@@ -3348,22 +3431,38 @@ struct AppState {
                 for (int t = 0; t < kNumDrumTracks; ++t) if (!pat.tracks[static_cast<size_t>(t)].kitFolder.empty()) need(pat.tracks[static_cast<size_t>(t)].kitFolder);
             }
             if (waiting) { kitsDirty_ = true; return; }
+            for (int i = 0; i < kNumPatterns; ++i) for (int t = 0; t < kNumDrumTracks; ++t) {   // KEY: and every shifted copy (the old banks play meanwhile)
+                const int key = DrumKeyWanted(i, t);
+                if (key != 0 && !DrumShiftReady(DrumBaseVariants(i, t), key, nullptr)) waiting = true;
+            }
+            if (waiting) return;   // a finished copy sets drumShiftDone_, which brings this back
         }
+        drumShiftDone_ = false;
+        std::set<std::string> drumShiftWanted;   // KEY: the copies some scene plays now
         std::array<DrumKit::BankPtr, kNumPatterns> banks{};
         DrumKit::BankPtr def = KitBank(project.kitFolder);
         std::map<std::string, DrumKit::BankPtr> mixedNow;
         for (int i = 0; i < kNumPatterns; ++i) {
             const Pattern& pat = project.patterns[static_cast<size_t>(i)];
             const std::string& own = pat.kitFolder;
-            bool anyTrackKit = false;
+            bool anyTrackKit = false, anyKey = false;
             for (int t = 0; t < kNumDrumTracks; ++t) { kitSyncedTrack_[static_cast<size_t>(i)][static_cast<size_t>(t)] = pat.tracks[static_cast<size_t>(t)].kitFolder; if (!pat.tracks[static_cast<size_t>(t)].kitFolder.empty()) anyTrackKit = true; }
+            for (int t = 0; t < kNumDrumTracks; ++t) { const int k = kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)] = DrumKeyWanted(i, t); if (k != 0) anyKey = true; }
             kitSyncedFolder_[static_cast<size_t>(i)] = own;
             kitSyncedInUse_[static_cast<size_t>(i)] = SlotInUse(i);   // v44.33: a brick thrown from a scene with its own kit was never given that kit (its slot was not in the chain yet when the kit was synced)
             if (!SlotInUse(i)) continue;
-            if (!anyTrackKit) { if (!own.empty()) banks[static_cast<size_t>(i)] = KitBank(own); continue; }
+            if (!anyTrackKit && !anyKey) { if (!own.empty()) banks[static_cast<size_t>(i)] = KitBank(own); continue; }
             // v44.26: some drums of the scene have a kit of their own: a bank put together from the kit of the scene and those drums
+            // (format 21: and the drums with a KEY play their shifted copies)
             std::string key = own.empty() ? project.kitFolder : own;
             for (int t = 0; t < kNumDrumTracks; ++t) key += "|" + pat.tracks[static_cast<size_t>(t)].kitFolder;
+            for (int t = 0; t < kNumDrumTracks; ++t) if (kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)] != 0) key += "#" + std::to_string(t) + ":" + std::to_string(kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)]);
+            for (int t = 0; t < kNumDrumTracks; ++t) {   // KEY: the copies this scene's bank holds stay wanted, whether it is made again or not
+                const int k = kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)];
+                if (k == 0) continue;
+                const DrumVariants src = DrumBaseVariants(i, t);
+                if (!src.empty()) drumShiftWanted.insert(DrumShiftKey(src, k));
+            }
             auto it = kitMixed_.find(key);
             if (it == kitMixed_.end() || force || kitsDirty_) {   // a dirty kit may have changed on disk: put it together again
                 DrumKit::BankPtr base = KitBank(own.empty() ? project.kitFolder : own);
@@ -3373,6 +3472,11 @@ struct AppState {
                     if (tf.empty()) continue;
                     DrumKit::BankPtr tb = KitBank(tf);
                     if (tb && !tb->variants[static_cast<size_t>(t)].empty()) { nb->variants[static_cast<size_t>(t)] = tb->variants[static_cast<size_t>(t)]; nb->names[static_cast<size_t>(t)] = tb->names[static_cast<size_t>(t)]; }
+                }
+                for (int t = 0; t < kNumDrumTracks; ++t) {   // KEY: the shifted copies in place of the originals (same names, same count)
+                    const int k = kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)];
+                    DrumVariants shifted;
+                    if (k != 0 && DrumShiftReady(nb->variants[static_cast<size_t>(t)], k, &shifted)) nb->variants[static_cast<size_t>(t)] = shifted;
                 }
                 if (it != kitMixed_.end()) kitRetired_.push_back(it->second);
                 kitMixed_[key] = nb;
@@ -3386,13 +3490,21 @@ struct AppState {
         kitSyncedDir_ = DirNameOf(projectPath);
         kitsDirty_ = false;
         sequencer.SetSceneBanks(banks, def);
+        {   // KEY: copies no scene plays now are retired (freed later, see above); copies still being made for a value that is gone stop
+            const auto now = std::chrono::steady_clock::now();
+            for (auto it = drumShift_.begin(); it != drumShift_.end();)
+                if (drumShiftWanted.count(it->first)) ++it; else { drumShiftRetired_.push_back({now, it->first, it->second}); it = drumShift_.erase(it); }
+            for (auto& kv : drumShiftPending_) if (!drumShiftWanted.count(kv.first)) kv.second->store(true);
+        }
         // forget banks no scene uses any more (kept alive in kitRetired_ for a while)
         for (auto it = kitCache_.begin(); it != kitCache_.end();) {
             bool used = it->first == KitDiskPath(project.kitFolder);
             for (const Pattern& p : project.patterns) { if (!p.kitFolder.empty() && KitDiskPath(p.kitFolder) == it->first) used = true; for (int t = 0; t < kNumDrumTracks; ++t) if (!p.tracks[static_cast<size_t>(t)].kitFolder.empty() && KitDiskPath(p.tracks[static_cast<size_t>(t)].kitFolder) == it->first) used = true; }
             if (used) ++it; else { kitRetired_.push_back(it->second); it = kitCache_.erase(it); }
         }
-        while (kitRetired_.size() > 6) kitRetired_.erase(kitRetired_.begin());
+        // Keep the last few; an older one goes only when this list holds its last reference (a bank still in the sequencer or in the
+        // engine is never let go here, so the audio thread can never drop the last one: with KEY, banks are made more often)
+        for (auto it = kitRetired_.begin(); kitRetired_.size() > 6 && it != kitRetired_.end();) it = it->use_count() == 1 ? kitRetired_.erase(it) : std::next(it);
     }
     // After a project is loaded / created / restored: the played scene's patches, kick and kit go to the engine.
     // ---- SAMPLER (v44.50) -------------------------------------------------------------------------------------------------------
@@ -3405,6 +3517,7 @@ struct AppState {
     std::array<std::string, kNumPatterns> sampleSyncedFile_{};
     std::array<int, kNumPatterns> sampleSyncedKey_{};   // KEY of each scene's sample, as last handed over
     std::array<std::array<std::string, kNumSynthTracks + 1>, kNumPatterns> synthSampleSyncedFile_{};   // v44.53: the SAMPLE engines of the synths (0..2) and the chord (3), as last handed over
+    std::array<std::array<int, kNumSynthTracks + 1>, kNumPatterns> synthSampleSyncedKey_{};            // format 21: their KEY, as last handed over
     std::string sampleSyncedDir_;
     std::vector<std::string> fillSampleSynced_;   // C4b: the SAMPLE fill files as last handed over
     bool samplesDirty_ = true;
@@ -3485,7 +3598,7 @@ struct AppState {
     }
     bool ShiftPending(const std::string& file, int key) const { return key != 0 && !file.empty() && shiftPending_.count(ShiftKey(file, key)) != 0; }
     // At quit, before shifter.Stop(): a copy being made stops at its next frame instead of holding the quit up.
-    void CancelShifts() { for (auto& kv : shiftPending_) kv.second->store(true); }
+    void CancelShifts() { for (auto& kv : shiftPending_) kv.second->store(true); for (auto& kv : drumShiftPending_) kv.second->store(true); }
     bool SampleMissing(const std::string& file) { return !file.empty() && SampleFor(file) == nullptr && !SamplePending(file); }
     // Hands the samples of every scene in use to the sequencer when a file name (or the folder) changed. Cheap: names are compared.
     void SyncSceneSamples(bool force = false) {
@@ -3504,7 +3617,7 @@ struct AppState {
             const SamplerPatch& sp = project.patterns[static_cast<size_t>(i)].samplerPatch;
             if ((SlotInUse(i) ? sp.file : std::string()) != sampleSyncedFile_[static_cast<size_t>(i)] || (SlotInUse(i) ? sp.keySemi : 0) != sampleSyncedKey_[static_cast<size_t>(i)]) changed = true;
             for (int k = 0; k <= kNumSynthTracks && !changed; ++k)
-                if (SynthSampleWanted(i, k) != synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)]) changed = true;
+                if (SynthSampleWanted(i, k) != synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)] || SynthSampleKeyWanted(i, k) != synthSampleSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(k)]) changed = true;
         }
         const std::vector<std::string> fillWanted = FillSamplesWanted();   // C4b
         if (fillWanted != fillSampleSynced_) changed = true;
@@ -3518,7 +3631,10 @@ struct AppState {
                     const SamplerPatch& sp = project.patterns[static_cast<size_t>(i)].samplerPatch;
                     if (!SampleForKey(sp.file, sp.keySemi) && (SamplePending(sp.file) || ShiftPending(sp.file, sp.keySemi))) waiting = true;   // KEY: the copy too
                 }
-                for (int k = 0; k <= kNumSynthTracks; ++k) { const std::string f = SynthSampleWanted(i, k); if (!SampleFor(f) && SamplePending(f)) waiting = true; }
+                for (int k = 0; k <= kNumSynthTracks; ++k) {   // format 21: and the KEY copy of a SAMPLE engine
+                    const std::string f = SynthSampleWanted(i, k); const int key = SynthSampleKeyWanted(i, k);
+                    if (!SampleForKey(f, key) && (SamplePending(f) || ShiftPending(f, key))) waiting = true;
+                }
             }
             for (const std::string& f : fillWanted) if (!SampleFor(f) && SamplePending(f)) waiting = true;
             if (waiting) { samplesDirty_ = true; return; }
@@ -3535,8 +3651,10 @@ struct AppState {
         }
         std::array<std::array<SamplePtr, kNumSynthTracks + 1>, kNumPatterns> sptrs{};   // v44.53
         for (int i = 0; i < kNumPatterns; ++i) for (int k = 0; k <= kNumSynthTracks; ++k) {
-            synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)] = SynthSampleWanted(i, k);
-            if (!synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)].empty()) sptrs[static_cast<size_t>(i)][static_cast<size_t>(k)] = SampleFor(synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)]);
+            const std::string& f = synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)] = SynthSampleWanted(i, k);
+            const int key = synthSampleSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(k)] = SynthSampleKeyWanted(i, k);
+            if (!f.empty()) sptrs[static_cast<size_t>(i)][static_cast<size_t>(k)] = SampleForKey(f, key);
+            if (!f.empty() && key != 0) keysWanted.insert(ShiftKey(f, key));
         }
         sampleSyncedDir_ = dir; samplesDirty_ = false;
         sequencer.SetSceneSynthSamples(sptrs);
@@ -3579,6 +3697,13 @@ struct AppState {
         const Pattern& pt = project.patterns[static_cast<size_t>(i)];
         const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : pt.chordPatch;
         return sp.engineType == SynthEngineType::Sample ? sp.sample.File() : std::string();
+    }
+    // format 21: the KEY of that SAMPLE engine (0 when it plays no sample)
+    int SynthSampleKeyWanted(int i, int k) const {
+        if (!SlotInUse(i)) return 0;
+        const Pattern& pt = project.patterns[static_cast<size_t>(i)];
+        const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : pt.chordPatch;
+        return sp.engineType == SynthEngineType::Sample && sp.sample.HasFile() ? std::clamp<int>(sp.sample.keySemi, -12, 12) : 0;
     }
     // C4b (g2): every sample file name anything in memory holds: each scene and brick slot (in use or not) and every Undo / Redo
     // step, whatever the engine type. MOVE UNUSED TO TRASH never touches these.

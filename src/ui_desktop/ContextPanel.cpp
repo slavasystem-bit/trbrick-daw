@@ -615,7 +615,7 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
     char buf[24];
     if (t.slotIndex == static_cast<int>(DrumSlot::Kick)) {   // v44.52: VOICE + SAMPLE + TUNE / LEVEL + KICK SYNTH in one row: the cells give a little width
         const float avail = ImGui::GetContentRegionAvail().x;
-        cellSize_.x = std::clamp((avail - 4.0f * 27.0f - 6.0f * 11.0f) / 15.0f, 48.0f, 62.0f);
+        cellSize_.x = std::clamp((avail - 4.0f * 27.0f - 6.0f * 13.0f) / 18.0f, 42.0f, 62.0f);   // 18 cells in 4 blocks (with KEY, format 21; KICK SYNTH has 9): all fit at 1440
     }
 
     BlockBegin("VOICE");
@@ -626,7 +626,9 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
     FloatCell(app, "decay", "DECAY", t.drumDecay, 0.25f, 2.0f, 0.05f, buf, [&](float v) { t.drumDecay = v; }, false, 1.0f);
     BlockEnd(true);
 
-    DrawSampleEditBlocks(app, t.edit, [] {}, true, t.slotIndex == static_cast<int>(DrumSlot::Kick));   // v44.52: the same SAMPLE knobs as the sampler
+    DrawSampleEditBlocks(app, t.edit, [] {}, true, t.slotIndex == static_cast<int>(DrumSlot::Kick), false,   // v44.52: the same SAMPLE knobs as the sampler
+                         &t.edit.keySemi, app.DrumShiftPendingFor(app.project.currentPattern, ti),            // format 21: KEY, as on the sampler
+                         t.slotIndex == static_cast<int>(DrumSlot::Kick) && app.EditedKick().mode == 1);      // the built-in kick alone: no sample to shift
     if (t.slotIndex == static_cast<int>(DrumSlot::Kick)) {
         // built-in kick synth (v44.5.4: of the edited scene): sine + pitch sweep + click, tuned to the project key
         KickSynthSettings& ks = app.EditedKick();
@@ -649,7 +651,7 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
         FloatCell(app, "ksweep", "SWEEP", ks.sweep, 1.0f, 10.0f, 0.1f, buf, [&](float v) { setF(ks.sweep, v); }, off, KickDef().sweep);
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%.0fMS", ks.sweepMs);
-        FloatCell(app, "ksweept", "SWEEP TIME", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);
+        FloatCell(app, "ksweept", "SWEEP T", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%.0fMS", ks.decayMs);
         FloatCell(app, "kdecay", "LENGTH", ks.decayMs, 80.0f, 1200.0f, 10.0f, buf, [&](float v) { setF(ks.decayMs, v); }, off, KickDef().decayMs);
@@ -712,7 +714,7 @@ void ContextPanel::DrawSampleBlock(AppState& app, int ti, float width) {
             else app.engine.SamplerNoteOn(sp.root, 0.9f);
         } else {   // v44.53: the note ROOT through the synth (envelope, filter, LFO ...), released after what the sample lasts
             const bool chord = tgt >= kNumSynthTracks;
-            if (!live) { app.engine.SynthSampleSet(tgt, smp); app.engine.SynthPatchSet(tgt, app.EditedPatch(chord, tgt)); }
+            if (!live) { const SamplePtr keyed = app.SampleForKey(sp.file, sp.keySemi); app.engine.SynthSampleSet(tgt, keyed ? keyed : smp); app.engine.SynthPatchSet(tgt, app.EditedPatch(chord, tgt)); }   // KEY: the shifted copy once it is ready
             app.engine.SamplerSetTempo(hearBpm);
             SamplerVoice probe; probe.SetSample(smp); probe.SetPatch(sp);
             double ra, rb; probe.Region(ra, rb);
@@ -881,7 +883,7 @@ void ContextPanel::DrawWaveCard(AppState& app, const char* id, const float* data
 
 // v44.52: the knobs that edit a sample, identical on every instrument that plays one (drum tracks and the sampler).
 void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std::function<void()>& onChange, bool drum, bool lastSeparator, bool hideAttack,
-                                        int8_t* keySemi, bool keyPending) {
+                                        int8_t* keySemi, bool keyPending, bool keyDim) {
     char buf[24];
     (void)drum;
     BlockBegin("SAMPLE");
@@ -901,11 +903,16 @@ void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std
     BlockEnd(true);
 
     BlockBegin("TUNE / LEVEL");
-    if (keySemi) {   // Sample KEY: semitones that keep the speed (the SAMPLER track only)
+    if (keySemi) {   // Sample KEY: semitones that keep the speed (the SAMPLER, the SAMPLE engines and, format 21, the drum tracks)
         if (*keySemi == 0) std::snprintf(buf, sizeof(buf), "0 ST"); else std::snprintf(buf, sizeof(buf), "%+d ST", static_cast<int>(*keySemi));
-        FloatCell(app, "skey", "KEY", static_cast<float>(*keySemi), -12.0f, 12.0f, 1.0f, buf, [&](float v) { *keySemi = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f, true);
-        if (ImGui::IsItemHovered()) Hint(keyPending ? "KEY: raises or lowers the sample in semitones while it keeps its speed and length (the loop stays on the beat). Option+click = 0.\nNow: preparing the shifted sample; the one you heard plays until it is ready."
-                                                    : "KEY: raises or lowers the sample in semitones while it keeps its speed and length (the loop stays on the beat). Option+click = 0.");
+        FloatCell(app, "skey", "KEY", static_cast<float>(*keySemi), -12.0f, 12.0f, 1.0f, buf, [&](float v) { *keySemi = static_cast<int8_t>(std::lround(v)); onChange(); }, keyDim, 0.0f, true);
+        if (ImGui::IsItemHovered()) {
+            const char* what = drum ? "KEY: raises or lowers the drum sample in semitones while its length stays the same (TUNE in VOICE changes both, like a record). Option+click = 0."
+                                    : "KEY: raises or lowers the sample in semitones while it keeps its speed and length (the loop stays on the beat). Option+click = 0.";
+            if (keyDim) Hint("%s\nNow: SOURCE is SYNTH, the built-in kick plays alone and has no sample to shift (LAYER shifts the sample part).", what);
+            else if (keyPending) Hint("%s\nNow: preparing the shifted sample; the one you heard plays until it is ready.", what);
+            else Hint("%s", what);
+        }
         ImGui::SameLine(0, 6);
     }
     std::snprintf(buf, sizeof(buf), "%+d CT", static_cast<int>(ed.fineCents));
@@ -1025,7 +1032,7 @@ void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
         sp.start = ed.start; sp.decay = ed.length; sp.attackMs = ed.attackMs; sp.tuneCents = ed.fineCents; sp.gainDb = ed.gainDb; sp.reverse = ed.reverse;
         push();
     }, false, !synthTgt, true,   // ATTACK is on the ENV + LFO tab (the sampler's own, or a synth's envelope)
-       synthTgt ? nullptr : &sp.keySemi, !synthTgt && app.ShiftPending(sp.file, sp.keySemi));   // KEY: the SAMPLER track only
+       &sp.keySemi, app.ShiftPending(sp.file, sp.keySemi));   // KEY: the SAMPLER track and (format 21) the SAMPLE engines
     if (synthTgt) return;
 
     BlockBegin("VOICES");

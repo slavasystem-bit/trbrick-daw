@@ -105,7 +105,7 @@ private:
     bool waveDragMoved_ = false;
     float waveMenuFrac_ = 0.0f; int waveMenuTgt_ = 0;   // the marks menu
     void DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std::function<void()>& onChange, bool drum, bool lastSeparator, bool hideAttack = false,
-                              int8_t* keySemi = nullptr, bool keyPending = false);   // Sample KEY: the SAMPLER's KEY cell, first in TUNE / LEVEL
+                              int8_t* keySemi = nullptr, bool keyPending = false, bool keyDim = false);   // Sample KEY: the SAMPLER's KEY cell, first in TUNE / LEVEL
     void DrawSound(AppState& app, int ti);
     void DrawChords(AppState& app, int ti);
     void DrawAuto(AppState& app, int ti, float availW);   // v44.39: curves of the instrument's knobs over the scene
