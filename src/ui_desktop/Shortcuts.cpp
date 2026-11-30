@@ -57,6 +57,7 @@ void HandleShortcuts(AppState& app) {
         if (ImGui::IsKeyPressed(ImGuiKey_M, false)) { app.ToggleTool(AppState::Tool::MixLab); return; }
         if (ImGui::IsKeyPressed(ImGuiKey_C, false)) { app.ToggleTool(AppState::Tool::ChordLab); return; }
         if (ImGui::IsKeyPressed(ImGuiKey_F, false)) { app.ToggleTool(AppState::Tool::MasterFx); return; }
+        if (ImGui::IsKeyPressed(ImGuiKey_G, false) && app.DecksActive() && app.tool == AppState::Tool::None) { app.DeckGo(); return; }   // LIVE decks: GO
     }
     if (spaceHit) {
         if (cmd) { app.SetStatus("SPACE: CMD OR CTRL COUNTS AS HELD - PRESS AND RELEASE CMD AND CTRL ONCE"); return; }

@@ -579,7 +579,13 @@ void BottomPanel::DrawLive(AppState& app) {
     auto& mixer = app.engine.GetMixer();
     ImGui::BeginGroup();
     ImGui::TextColored(kAmberV, "LIVE");
-    if (const int armed = app.ArmedScene(); armed >= 0) {   // v44.58: the switches below are for the scene that is coming
+    if (app.DecksActive()) {   // LIVE decks: the switches below always play deck A
+        ImGui::SameLine(0, 10);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(0.37f, 0.82f, 0.48f, 1.0f), "DECK A");
+        if (ImGui::IsItemHovered()) Hint("In the DECKS view mute, solo, the groups, FILL, RISER and STUTTER always play deck A (the scene that plays now), also while deck B is edited.");
+        ImGui::SameLine(0, 10);
+    } else if (const int armed = app.ArmedScene(); armed >= 0) {   // v44.58: the switches below are for the scene that is coming
         ImGui::SameLine(0, 10);
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.0f), "NEXT: SCENE %02d", armed + 1);

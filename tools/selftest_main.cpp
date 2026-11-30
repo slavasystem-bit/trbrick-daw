@@ -882,6 +882,53 @@ int main(int argc, char** argv) {
     }
 
 
+    {   // Live decks (VIEW: DECKS): deck A plays, deck B is next and silent; a pad click puts a scene on B, GO launches it on the grid
+        AppState a; a.engine.Init(kSampleRate); a.sequencer.Init(&a.engine, &a.project);
+        for (int k = 0; k < 6; ++k) a.project.patterns[static_cast<size_t>(k)].masterLength = 16;
+        a.project.patterns[3].masterLength = 32;
+        a.activeTab = 2; a.liveDecks = true; a.project.currentPattern = 0; a.deckNow = 0; a.deckNext = 1;
+        std::vector<float> dbuf(256 * 2);
+        const double spStep = 60.0 / 120.0 / 4.0 * kSampleRate;
+        double done = 0.0, at = 0.0;
+        auto steps = [&](double n) { at += n; const int k = static_cast<int>(spStep * at - done); int r = 0; for (; r < k; r += 256) a.sequencer.RenderAndAdvance(dbuf.data(), 256, kSampleRate); done += r; a.DeckSync(); };
+        a.sequencer.SetLaunchQuantize(Sequencer::kLaunchBar);
+        a.TransportToggle();
+        steps(2.5);
+        a.ScenePadInput(3, AppState::PadGesture::Click);
+        check(a.deckNext == 3 && a.sequencer.PendingScene() < 0 && a.sequencer.PlayPatternIndex() == 0 && a.project.currentPattern == 0, "decks: a pad click puts the scene on deck B, nothing is launched");
+        a.DeckFocus(true);
+        check(a.DeckEditingB() && a.project.currentPattern == 3 && a.sequencer.PlayPatternIndex() == 0, "decks: editing deck B opens its scene, deck A keeps playing");
+        check(a.ArmedScene() == 0, "decks: the LIVE panel plays deck A while deck B is edited");
+        a.DeckSetNext(0);
+        check(a.deckNext == 3, "decks: the scene that plays cannot be put on deck B");
+        a.DeckGo();
+        check(a.sequencer.PendingScene() == 3 && a.DeckGoQueued(), "decks: GO queues deck B on the LAUNCH grid");
+        a.DeckGo();
+        check(a.sequencer.PendingScene() < 0 && !a.DeckGoQueued() && a.sequencer.PlayPatternIndex() == 0, "decks: GO again cancels");
+        a.DeckGo();
+        a.DeckSetNext(5);
+        check(a.deckNext == 5 && a.sequencer.PendingScene() == 5 && a.project.currentPattern == 5, "decks: another scene on deck B takes over the waiting GO and the editor");
+        a.DeckSetNext(3);
+        steps(14.0);   // past the bar line (step 17)
+        check(a.sequencer.PlayPatternIndex() == 3 && a.DeckA() == 3 && a.sequencer.StepForTrack(0) == 0, "decks: GO lands on the bar line, deck B becomes deck A from its step 1");
+        check(a.deckNext == 4 && !a.DeckEditingB() && a.project.currentPattern == 3, "decks: deck B moves on to the next number, the editor stays on the scene that plays");
+        a.ScenePadInput(1, AppState::PadGesture::DoubleClick); a.DeckSync();
+        check(a.deckNext == 1 && a.DeckEditingB() && a.DeckA() == 3, "decks: a double click while playing opens the scene on deck B, never inside deck A");
+        a.DeckFocus(false); a.DeckSetNext(4);
+        a.TransportToggle();   // stop
+        a.DeckFocus(true);
+        check(a.project.currentPattern == 4 && a.deckNow == 3, "decks, stopped: deck B can be edited, deck A stays");
+        check(a.ArmedScene() == 3, "decks, stopped: the LIVE panel still plays deck A while deck B is edited");
+        a.TransportToggle();   // play
+        check(a.sequencer.IsPlaying() && a.sequencer.PlayPatternIndex() == 3 && a.DeckA() == 3, "decks: Space starts deck A even while deck B is edited");
+        a.TransportToggle();
+        a.DeckGo();
+        check(!a.sequencer.IsPlaying() && a.deckNow == 4 && a.project.currentPattern == 4 && a.deckNext == 5, "decks, stopped: GO makes deck B deck A at once");
+        a.liveDecks = false;
+        a.ScenePadInput(2, AppState::PadGesture::Click);
+        check(a.project.currentPattern == 2, "decks off: a pad click launches as before");
+    }
+
     {   // v44.54: NEXT BAR - LIVE mute / solo / groups queue to the next bar line like a fill
         AppState a; a.engine.Init(kSampleRate); a.sequencer.Init(&a.engine, &a.project);
         a.project.patterns[0].masterLength = 16; a.project.patterns[1].masterLength = 16;

@@ -1,0 +1,179 @@
+#include "DeckPanel.h"
+#include "ValueField.h"
+#include "Visual.h"
+#include "LiveWidgets.h"
+#include "TrackStyle.h"
+#include "StepGlyphs.h"
+#include "BrickGlyphs.h"
+#include "InfoLine.h"
+#include "imgui.h"
+#include <algorithm>
+#include <cstdio>
+
+namespace t8::desktop {
+
+namespace {
+constexpr ImU32 kNowGreen = IM_COL32(95, 208, 122, 255);
+constexpr ImU32 kNextTeal = IM_COL32(64, 208, 184, 255);
+}
+
+void DeckPanel::DrawHeader(AppState& app, bool deckB) {
+    const int a = app.DeckA();
+    const int scene = deckB ? app.deckNext : a;
+    const Pattern& pat = app.project.patterns[static_cast<size_t>(scene)];
+    const ImVec2 o = ImGui::GetCursorPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float bh = 22.0f, ty = o.y + (kHeaderH - 8.0f - bh) * 0.5f;
+    ImGui::SetCursorPos(ImVec2(o.x, ty));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(deckB ? kNextTeal : kNowGreen), deckB ? "B  NEXT" : "A  NOW");
+    if (ImGui::IsItemHovered()) Hint(deckB ? "Deck B: the scene that comes next. It is silent until GO; what you change here plays after GO." : "Deck A: the scene that plays now. The LIVE panel below (mutes, groups, FILL, RISER, STUTTER) always plays this deck.");
+    ImGui::SameLine(0, 10);
+    ImGui::SetCursorPosY(ty);
+    if (deckB) {
+        ImGui::PushID("deckB");
+        if (ImGui::ArrowButton("##prev", ImGuiDir_Left)) app.DeckSetNext(AppState::DeckStep(app.deckNext, -1, a));
+        if (ImGui::IsItemHovered()) Hint("The previous scene on deck B (the scene that plays is skipped).");
+        ImGui::SameLine(0, 6);
+        ImGui::SetCursorPosY(ty);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("SCENE %02d", scene + 1);
+        ImGui::SameLine(0, 6);
+        ImGui::SetCursorPosY(ty);
+        if (ImGui::ArrowButton("##next", ImGuiDir_Right)) app.DeckSetNext(AppState::DeckStep(app.deckNext, 1, a));
+        if (ImGui::IsItemHovered()) Hint("The next scene on deck B (the scene that plays is skipped).");
+        ImGui::PopID();
+    } else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("SCENE %02d", scene + 1);
+    }
+    ImGui::SameLine(0, 10);
+    ImGui::SetCursorPosY(ty);
+    ImGui::AlignTextToFramePadding();
+    const bool pending = app.SceneKitPending(scene);
+    ImGui::TextDisabled("kit %s%s", app.SceneKitName(scene).c_str(), pending ? "  loading..." : "");
+    if (ImGui::IsItemHovered()) Hint(pending ? "The kit of this scene is still being read from disk. GO waits until it is ready, so the sound does not break." : "The kit of this scene. Every scene keeps its own sound.");
+
+    // right side: deck A = where the loop is; deck B = GO
+    const int spb = ClampGrid(pat.stepsPerBeat), bars = std::max(1, (pat.masterLength + 4 * spb - 1) / (4 * spb));
+    if (!deckB) {
+        const bool playing = app.sequencer.IsPlaying();
+        const double prog = playing ? app.sequencer.SceneProgress() : 0.0;
+        char info[96];
+        if (playing) std::snprintf(info, sizeof(info), "BAR %d / %d  -  LOOP %d", std::min(bars, 1 + static_cast<int>(prog * bars)), bars, 1 + app.sequencer.GlobalTick() / std::max(1, pat.masterLength));
+        else std::snprintf(info, sizeof(info), "%d %s  -  STOPPED", bars, bars == 1 ? "BAR" : "BARS");
+        const float iw = ImGui::CalcTextSize(info).x;
+        ImGui::SameLine(o.x + w - iw - 2.0f);
+        ImGui::SetCursorPosY(ty);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", info);
+        // the loop bar under the strip
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const ImVec2 p0(wp.x + o.x, wp.y + o.y + kHeaderH - 6.0f), p1(wp.x + o.x + w, p0.y + 4.0f);
+        dl->AddRectFilled(p0, p1, vis::kInset, 2.0f);
+        if (prog > 0.0) dl->AddRectFilled(p0, ImVec2(p0.x + static_cast<float>(w * std::clamp(prog, 0.0, 1.0)), p1.y), kNowGreen, 2.0f);
+    } else {
+        const bool queued = app.DeckGoQueued();
+        char lbl[40];
+        if (app.deckGoWaiting) std::snprintf(lbl, sizeof(lbl), "WAIT KIT###deckgo");
+        else if (queued) std::snprintf(lbl, sizeof(lbl), "IN %.1f###deckgo", app.sequencer.BeatsUntilLaunch());
+        else std::snprintf(lbl, sizeof(lbl), "GO > B###deckgo");
+        const float gw = 84.0f;
+        ImGui::SameLine(o.x + w - gw - 2.0f);
+        ImGui::SetCursorPosY(ty);
+        ToggleColors gc; gc.on = ImVec4(0.95f, 0.64f, 0.24f, 1.0f); gc.textOn = ImVec4(0.10f, 0.07f, 0.03f, 1.0f);
+        if (ToggleButton(lbl, queued, ImVec2(gw, bh), gc)) app.DeckGo();
+        if (ImGui::IsItemHovered()) {
+            if (queued) Hint("GO: scene %02d starts in %.1f beats. Click GO again to cancel.", app.deckNext + 1, app.sequencer.BeatsUntilLaunch());
+            else Hint("GO (key G): scene %02d plays from the %s (LAUNCH in the header). Deck B then moves over to deck A.", app.deckNext + 1, app.DeckLaunchWord());
+        }
+    }
+    ImGui::SetCursorPos(ImVec2(o.x, o.y + kHeaderH));
+}
+
+bool DeckPanel::DrawPicture(AppState& app, int scene, bool deckA, const LiveLayout& layout) {
+    const Pattern& pat = app.project.patterns[static_cast<size_t>(scene)];
+    const int spb = ClampGrid(pat.stepsPerBeat);
+    const int kPageSteps = PageStepsFor(spb), kGroup = GroupStepsFor(spb);
+    const float kLabelW = 152.0f, kCellGap = 2.0f, kGroupGap = 6.0f;
+    const ImVec2 origin = ImGui::GetCursorPos();
+    const float innerW = ImGui::GetContentRegionAvail().x;
+    const float cellW = std::max(6.0f, CellWidthFor(innerW, kLabelW, kCellGap, kGroupGap, kPageSteps, kGroup));
+    const float rowH = layout.rowH;
+    const float rowsTop = origin.y + layout.headerH;
+    const bool playing = deckA && app.sequencer.IsPlaying();
+    // the page: deck A follows the playhead, deck B shows its start
+    int page = 0;
+    if (playing) page = std::max(0, app.sequencer.StepForTrack(0)) / kPageSteps;
+    const int base = page * kPageSteps;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos();
+    ImGui::SetCursorPos(ImVec2(origin.x, origin.y + (layout.headerH - ImGui::GetTextLineHeight()) * 0.5f));
+    ImGui::TextDisabled("STEPS %d-%d   click to edit this deck", base + 1, base + kPageSteps);
+    for (int row = 0; row < kNumTracks; ++row) {
+        const Track& t = app.StepTrack(pat, row);
+        const float ry = wp.y + rowsTop + row * rowH;
+        const bool muted = pat.tracks[static_cast<size_t>(row)].mute;
+        DrawInstrumentGlyph(dl, row, ImVec2(wp.x + origin.x + 16.0f, ry + (rowH - 1.0f) * 0.5f), std::clamp(rowH - 8.0f, 11.0f, 15.0f), muted ? ColorAlpha(TrackColor(row), 90) : TrackColor(row));
+        char nameBuf[16];
+        std::snprintf(nameBuf, sizeof(nameBuf), "%.8s", TrackDisplayName(t).c_str());
+        dl->AddText(ImVec2(wp.x + origin.x + 28.0f, ry + (rowH - 1.0f - ImGui::GetTextLineHeight()) * 0.5f), muted ? IM_COL32(110, 114, 130, 255) : vis::kText, nameBuf);
+        if (muted) dl->AddText(ImVec2(wp.x + origin.x + kLabelW - 40.0f, ry + (rowH - 1.0f - ImGui::GetTextLineHeight()) * 0.5f), vis::kRed, "M");
+        const int trackLen = std::max(1, t.useOwnLength ? t.length : pat.masterLength);
+        const int playStep = playing ? app.sequencer.StepForTrack(row) : -1;
+        const PageGeom geom{origin.x + kLabelW, cellW, kCellGap, kGroupGap, base, kPageSteps, kGroup};
+        for (int c = 0; c < kPageSteps; ++c) {
+            const int col = base + c;
+            const ImVec2 p0(wp.x + geom.X(c), ry + 1.0f), p1(p0.x + cellW, p0.y + rowH - 4.0f);
+            const bool inRange = col < trackLen && col < kMaxSteps;
+            const bool shaded = ((c / kGroup) % 2) == 1;
+            if (inRange && t.steps[static_cast<size_t>(col)].active) dl->AddRectFilled(p0, p1, deckA ? TrackColor(row) : ColorAlpha(TrackColor(row), 190), 4.0f);
+            else dl->AddRectFilled(p0, p1, inRange ? (shaded ? vis::kLine : vis::kCellHover) : vis::kInset, 4.0f);
+            if (inRange && playStep == col) dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 230), 4.0f, 0, 2.0f);
+        }
+    }
+    // the whole picture is one button: a click moves the EDITING frame here
+    ImGui::SetCursorPos(origin);
+    const bool clicked = ImGui::InvisibleButton("##deckpic", ImVec2(innerW, layout.headerH + rowH * kNumTracks));
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        Hint(deckA ? "Click to edit deck A (the scene that plays): your changes are heard at once." : "Click to edit deck B (the next scene): your changes are heard after GO.");
+    }
+    ImGui::SetCursorPos(ImVec2(origin.x, rowsTop + kNumTracks * rowH + 4.0f));
+    ImGui::TextDisabled(deckA ? "plays now" : "silent until GO");
+    return clicked;
+}
+
+void DeckPanel::Draw(AppState& app, const LiveLayout& layout, float height, SequencerPanel& seq) {
+    const ImGuiWindowFlags fixedFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    const bool editB = app.DeckEditingB();
+    const float w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    for (int d = 0; d < 2; ++d) {
+        const bool deckB = d == 1;
+        const bool editing = deckB == editB;
+        if (deckB) ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Border, editing ? ImGui::ColorConvertU32ToFloat4(vis::kAccent) : ImGui::GetStyleColorVec4(ImGuiCol_Border));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, editing ? 2.0f : 1.0f);
+        ImGui::BeginChild(deckB ? "DeckB" : "DeckA", ImVec2(deckB ? 0.0f : w, height), ImGuiChildFlags_Borders, fixedFlags);
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        {
+            SceneLock lock(app.sequencer.PatternMutex(), "DECKS");
+            DrawHeader(app, deckB);
+        }
+        if (editing) {
+            seq.Draw(app, layout);
+        } else {
+            bool clicked = false;
+            {
+                SceneLock lock(app.sequencer.PatternMutex(), "DECKS");
+                clicked = DrawPicture(app, deckB ? app.deckNext : app.DeckA(), !deckB, layout);
+            }
+            if (clicked) app.DeckFocus(deckB);
+        }
+        ImGui::EndChild();
+    }
+}
+
+} // namespace t8::desktop

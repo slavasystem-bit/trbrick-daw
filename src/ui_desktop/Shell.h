@@ -9,6 +9,7 @@
 #include "ui_desktop/ChordLabPanel.h"
 #include "ui_desktop/BricksPanel.h"
 #include "ui_desktop/SequencerPanel.h"
+#include "ui_desktop/DeckPanel.h"
 #include "ui_desktop/MixerPanel.h"
 #include "ui_desktop/MixLabPanel.h"
 #include "ui_desktop/LanePanel.h"
@@ -26,6 +27,7 @@ struct ShellPanels {
     ChainPanel chainPanel;
     BricksPanel bricksPanel;
     SequencerPanel seqPanel;
+    DeckPanel deckPanel;   // LIVE, VIEW: DECKS
     MixerPanel mixPanel;
     MixLabPanel mixLabPanel;
     ChordLabPanel chordLabPanel;

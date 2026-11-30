@@ -236,12 +236,19 @@ void ChainPanel::Draw(AppState& app) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
             Hint("Scene %02d%s%s\nClick: %s  -  Double-click: open without launching  -  Shift+click: select several (then LINK)  -  Drag onto another scene: swap  -  Right-click: menu",
                               i + 1, app.SceneGroupOf(i) ? "  -  linked " : "", app.LinkLabel(i).c_str(),
-                              songOn ? "edit" : (app.clickOpens ? "open it (CLICK: OPEN); GO launches it" : (app.sequencer.LaunchQuantize() == 0 ? "launch" : "launch (see LAUNCH in the header)")));
+                              songOn ? "edit" : app.DecksActive() ? "put it on deck B (DECKS view; GO or G plays it)" : (app.clickOpens ? "open it (CLICK: OPEN); GO launches it" : (app.sequencer.LaunchQuantize() == 0 ? "launch" : "launch (see LAUNCH in the header)")));
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(3);
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
             padMenuPattern_ = i;
             padMenuOpenRequest_ = true;
+        }
+        if (app.DecksActive() && (i == app.deckNext || i == app.DeckA())) {   // LIVE decks: which pad is on deck A, which on deck B
+            const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+            const bool onB = i == app.deckNext;
+            const ImU32 c = onB ? IM_COL32(64, 208, 184, 255) : IM_COL32(95, 208, 122, 255);
+            if (onB) ImGui::GetWindowDrawList()->AddRect(ImVec2(a.x - 1, a.y - 1), ImVec2(b.x + 1, b.y + 1), c, 5.0f, 0, 2.0f);
+            ImGui::GetWindowDrawList()->AddText(ImVec2(a.x + 4, b.y - ImGui::GetTextLineHeight() - 1), c, onB ? "B" : "A");
         }
         if (app.sequencer.PendingScene() == i) {
             // queued launch: pulsing outline + countdown in steps
@@ -414,12 +421,38 @@ void ChainPanel::Draw(AppState& app) {
         const float ry = rowY + 36.0f, bh = 20.0f;
         const float textY = ry + std::floor((bh - ImGui::GetTextLineHeight()) * 0.5f);
         ImGui::SetCursorPos(ImVec2(x0 + kLabelW, textY));
+        ToggleColors ec; ec.on = ImVec4(0.37f, 0.88f, 0.79f, 1.0f); ec.textOn = ImVec4(0.06f, 0.09f, 0.09f, 1.0f);
+        // LIVE decks: VIEW: ONE (one scene + lanes, as before) | DECKS (the scene that plays and the next one side by side)
+        ImGui::TextDisabled("VIEW");
+        ImGui::SameLine(0, 6);
+        ImGui::SetCursorPosY(ry);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        if (ToggleButton("ONE", !app.liveDecks, ImVec2(46, bh), ec) && app.liveDecks) {
+            app.liveDecks = false;
+            app.SetStatus("VIEW: ONE - ONE SCENE WITH LANES");
+        }
+        if (ImGui::IsItemHovered()) Hint("VIEW: ONE = one scene with lanes, DECKS = now and next side by side.");
+        ImGui::SameLine(0, 0);
+        ImGui::SetCursorPosY(ry);
+        if (ToggleButton("DECKS", app.liveDecks, ImVec2(56, bh), ec) && !app.liveDecks) {
+            app.liveDecks = true;
+            app.SetStatus("VIEW: DECKS - DECK A PLAYS, DECK B IS NEXT. A CLICK ON A PAD PUTS IT ON DECK B, GO (G) PLAYS IT");
+        }
+        if (ImGui::IsItemHovered()) Hint("VIEW: ONE = one scene with lanes, DECKS = now and next side by side.\nIn DECKS a click on a pad puts the scene on deck B (nothing is heard); GO or G plays it.");
+        ImGui::PopStyleVar(2);
+        const bool decksView = app.DecksActive();
+        ImGui::SameLine(0, 12);
+        ImGui::SetCursorPosY(textY);
+        if (decksView) {
+            ImGui::TextDisabled("CLICK = PUT ON DECK B");
+            if (ImGui::IsItemHovered()) Hint("In the DECKS view a click on a pad puts that scene on deck B; nothing is heard until GO. A double click opens the scene on deck B for editing.");
+        } else {
         ImGui::TextDisabled("CLICK");
         ImGui::SameLine(0, 6);
         ImGui::SetCursorPosY(ry);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-        ToggleColors ec; ec.on = ImVec4(0.37f, 0.88f, 0.79f, 1.0f); ec.textOn = ImVec4(0.06f, 0.09f, 0.09f, 1.0f);
         if (ToggleButton("LAUNCH", !app.clickOpens, ImVec2(60, bh), ec) && app.clickOpens) {
             app.clickOpens = false;
             app.SetStatus("CLICK: LAUNCH - A CLICK ON A PAD LAUNCHES IT; A DOUBLE CLICK OPENS IT WITHOUT LAUNCHING");
@@ -443,8 +476,12 @@ void ChainPanel::Draw(AppState& app) {
         if (ToggleButton(goLbl, apart, ImVec2(54, bh), gc)) app.GoToEditedScene();
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(apart ? "GO: launch the open scene (quantized by LAUNCH in the header)." : "GO: lights up when the open scene is not the one that plays.");
-        ImGui::SameLine(0, 4);
+        ImGui::PopStyleVar();
+        }
+        ImGui::SameLine(0, decksView ? 10.0f : 4.0f);
         ImGui::SetCursorPosY(ry);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 0.0f));
+        const bool apart = app.SceneIsHeldApart() && !decksView;   // in DECKS the decks themselves say what is open and what plays
         // LINK acts on the selected pads; with none selected and the open scene linked it takes the open scene out of its group.
         const int nSel = app.SceneSelCount();
         const bool openLinked = proj.currentPattern < kNumLiveScenes && app.SceneGroupOf(proj.currentPattern) != 0;

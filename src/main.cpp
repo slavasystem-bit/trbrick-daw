@@ -179,6 +179,7 @@ int main(int argc, char** argv) {
             if (line.rfind("pitchrange=", 0) == 0) app.pitchRange16 = std::atoi(line.c_str() + 11) >= 16;   // v44.57 (the fader itself is not saved)
             if (line.rfind("lastproject=", 0) == 0) lastProject = line.substr(12);
             if (line.rfind("clickopen=", 0) == 0) app.clickOpens = std::atoi(line.c_str() + 10) != 0;   // v44.59: CLICK: LAUNCH | OPEN of the SCENES row
+            if (line.rfind("decks=", 0) == 0) app.liveDecks = std::atoi(line.c_str() + 6) != 0;   // LIVE, VIEW: ONE | DECKS
             if (line.rfind("audiobuf=", 0) == 0) app.audioBufferChoice = audiosettings::ValidBuffer(std::atoi(line.c_str() + 9));   // N1: Settings > Audio
             if (line.rfind("audioout=", 0) == 0) app.audioOutputChoice = line.substr(9);
         }
@@ -204,7 +205,7 @@ int main(int argc, char** argv) {
     std::string savedAudioOut = app.audioOutputChoice;
     auto writeUiSettings = [&]() {
         std::ofstream cf("ui_settings.cfg", std::ios::trunc);
-        cf << "zoom=" << app.uiZoomIdx << "\ndetail=" << (app.detailOpen ? 1 : 0) << "\nnextbar=" << (app.quantizeSwitches ? 1 : 0) << "\npitchrange=" << (app.pitchRange16 ? 16 : 8) << "\nclickopen=" << (app.clickOpens ? 1 : 0) << "\naudiobuf=" << app.audioBufferChoice << "\naudioout=" << app.audioOutputChoice << "\nlastproject=" << app.projectPath << "\n";
+        cf << "zoom=" << app.uiZoomIdx << "\ndetail=" << (app.detailOpen ? 1 : 0) << "\nnextbar=" << (app.quantizeSwitches ? 1 : 0) << "\npitchrange=" << (app.pitchRange16 ? 16 : 8) << "\nclickopen=" << (app.clickOpens ? 1 : 0) << "\ndecks=" << (app.liveDecks ? 1 : 0) << "\naudiobuf=" << app.audioBufferChoice << "\naudioout=" << app.audioOutputChoice << "\nlastproject=" << app.projectPath << "\n";
     };
     if (firstRunSettings) writeUiSettings();
     float uiZoom = 1.0f;   // layout zoom of the previous frame (mouse positions are divided by it)
