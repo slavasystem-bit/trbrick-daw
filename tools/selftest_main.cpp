@@ -847,6 +847,39 @@ int main(int argc, char** argv) {
         check(lSeq.LaunchQuantize() == Sequencer::kLaunchLoop, "launch: an out-of-range quantize is clamped to LOOP");
         lSeq.Stop();
     }
+    // Live decks review (#75): a scene launched on BAR / LOOP restarts the sampler LOOP from its start; the loop that sounds fades out
+    // (3 ms) instead of being cut, so the launch does not click. A 2-bar sine loop in both scenes; the largest step between two output
+    // samples at the launch must stay near the steady sine's.
+    for (int q : {Sequencer::kLaunchBar, Sequencer::kLaunchLoop}) {
+        const int SR = kSampleRate;
+        AudioEngine eng; eng.Init(SR);
+        Project pj; pj.kitFolder = kitFolder;
+        for (auto& p : pj.patterns) { p.bpm = 120; for (auto& t : p.tracks) for (auto& st : t.steps) st.active = false; }
+        auto smp = std::make_shared<SampleData>(); smp->channels = 2; smp->sampleRate = SR; smp->name = "loop.wav";
+        const int n = SR * 4; smp->data.resize(static_cast<size_t>(n) * 2);
+        for (int i = 0; i < n; ++i) smp->data[static_cast<size_t>(i) * 2] = smp->data[static_cast<size_t>(i) * 2 + 1] = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 220.0 * i / SR));
+        std::array<SamplePtr, kNumPatterns> ss{}; ss[0] = smp; ss[1] = smp;
+        for (int k = 0; k < 2; ++k) { auto& sp = pj.patterns[static_cast<size_t>(k)].samplerPatch; sp.file = "loop.wav"; sp.mode = 2; sp.fitBars = -1; sp.attackMs = 0; pj.patterns[static_cast<size_t>(k)].masterLength = 16; }
+        Sequencer sq; sq.Init(&eng, &pj); sq.SetSceneSamples(ss);
+        sq.SetLaunchQuantize(q); sq.Play();
+        std::vector<float> buf(64 * 2), out;
+        const long spStep = SR * 60 / 120 / 4;
+        long frames = 0, boundary = -1; int lastPat = 0; bool launched = false;
+        while (frames < spStep * 24) {
+            if (!launched && frames >= spStep * 5) { sq.LaunchScene(1); launched = true; }   // in bar 1: lands on step 17 (bar 2, the loop's middle)
+            sq.RenderAndAdvance(buf.data(), 64, SR);
+            for (int i = 0; i < 64; ++i) out.push_back(buf[static_cast<size_t>(i) * 2]);
+            if (pj.currentPattern != lastPat && boundary < 0) boundary = frames + 64;
+            lastPat = pj.currentPattern; frames += 64;
+        }
+        float steady = 0.0f, at = 0.0f;
+        for (size_t i = 1; i < out.size(); ++i) {
+            const float d = std::fabs(out[i] - out[i - 1]);
+            if (static_cast<long>(i) < spStep * 4) steady = std::max(steady, d);
+            if (boundary >= 0 && std::labs(static_cast<long>(i) - boundary) < 400) at = std::max(at, d);
+        }
+        check(boundary > 0 && steady > 0.0f && at < steady * 2.5f, q == Sequencer::kLaunchBar ? "launch BAR: the sampler LOOP restarts without a click" : "launch LOOP: the sampler LOOP restarts without a click");
+    }
 
 
     {   // v44.54: NEXT BAR - LIVE mute / solo / groups queue to the next bar line like a fill

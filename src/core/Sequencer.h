@@ -300,7 +300,7 @@ public:
                 engine_->SamplerSetTempo(pat.bpm);
                 engine_->SamplerSet(sp, pat.samplerPatch);
                 // a LOOP starts again only when its sample (not a KEY version of it) or mode changes; a tweak of START / LENGTH / TUNE is followed live
-                if (playing_ && pat.samplerPatch.mode == 2 && (newSound || cur.mode != 2)) engine_->SamplerLoopRestart();
+                if (playing_ && pat.samplerPatch.mode == 2 && (newSound || cur.mode != 2)) { engine_->SamplerLoopRestart(); loopRestarted_ = true; }
             }
         }
         if (samplesManaged_) {   // v44.53: the samples of the SAMPLE engines (synth slots 0..2, chord = 3), handed over the same way
@@ -438,7 +438,7 @@ public:
     // ---- Chord bank (see ChordScene in Types.h) ------------------------------
     // With Project::chordBankOn the chord track plays the steps of chord scene
     // `ChordSceneCur()`, independent of the pattern scene. LaunchChordScene uses the
-    // same launch quantize as LaunchScene (NOW / BEAT / BAR); the old chord is
+    // same launch quantize as LaunchScene (NOW / BEAT / BAR / LOOP); the old chord is
     // released exactly on the boundary (or tied into the new one when both steps are
     // legato / full-length), so launching never cuts into the sound early.
     void LaunchChordScene(int c) {
@@ -683,6 +683,7 @@ private:
     std::atomic<int> launchQuant_{kLaunchBar};   // see LaunchScene (default: next bar)
     // Live decks: a scene launched on a bar line / loop end starts from its own step 1. The tick counter starts again at 0 and every
     // stored absolute tick moves with it (note-offs are counted as ticks left, so they need nothing). Audio thread, under the pattern lock.
+    bool loopRestarted_ = false;   // ApplySceneSound has just restarted the sampler LOOP (a launch boundary then does not restart it again)
     void RebaseTicks() {
         const int d = globalTick_;
         if (d == 0) return;

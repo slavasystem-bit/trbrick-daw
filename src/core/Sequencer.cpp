@@ -298,11 +298,12 @@ void Sequencer::FireTick(int tick) {
             if (tick % q == 0) {
                 pendingScene_.store(-1);
                 // bar line / loop end: the new scene starts from its step 1 (a 4-bar scene after a 1-bar one plays its bar 1, not bar 2-4)
-                if (launchQuant_.load() >= kLaunchBar && ps != PlayPatternIndex()) {
-                    RebaseTicks(); tick = 0;
-                    engine_->SamplerLoopRestart();   // a sampler LOOP starts with the new scene's step 1 too (as on Play)
-                }
+                const bool rebase = launchQuant_.load() >= kLaunchBar && ps != PlayPatternIndex();
+                if (rebase) { RebaseTicks(); tick = 0; }
+                loopRestarted_ = false;
                 ApplyScene(ps);
+                // the new scene's sampler LOOP starts with its step 1 too (as on Play), unless its new sound has just started it
+                if (rebase && !loopRestarted_ && engine_->SamplerCurrentPatch().mode == 2) engine_->SamplerLoopRestart();
             }
         }
     }

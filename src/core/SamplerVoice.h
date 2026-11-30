@@ -140,9 +140,10 @@ public:
         }
         StartVoice(a, b, patch_.mode == 1 ? 0.0 : (note - patch_.root) / 12.0, velocity, engineRate, false, FitFactor(a0, b0), gateFrames);
     }
-    // LOOP: starts (or restarts) the loop at its beginning; called when the transport starts and when the scene's sample changes.
+    // LOOP: starts (or restarts) the loop at its beginning; called when the transport starts, when the scene's sample changes and when a
+    // scene is launched on a bar line / loop end (it starts from its step 1). A loop that still sounds fades out in 3 ms (no click).
     void LoopRestart(int engineRate) {
-        for (Voice& v : voices_) if (v.active && v.loop) { v.active = false; v.sample.reset(); v.fadeFrom.reset(); }
+        for (Voice& v : voices_) if (v.active && v.loop) v.killStep = 1.0f / std::max(8.0f, 0.003f * static_cast<float>(engineRate));
         if (!sample_ || sample_->frames() < 2 || patch_.mode != 2) return;
         double a, b; Region(a, b);
         StartVoice(a, b, 0.0, 0.9f, engineRate, true, FitFactor(a, b));
