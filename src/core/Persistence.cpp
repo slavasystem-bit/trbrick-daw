@@ -535,7 +535,7 @@ static void WriteProject(std::ostream& f, const Project& project) {
         f << "swing=" << pat.swing << "\n";
         if (pat.stepsPerBeat != 4) f << "stepsPerBeat=" << pat.stepsPerBeat << "\n";   // v43
         if (pat.role != SceneRole::None) f << "role=" << static_cast<int>(pat.role) << "\n";   // v44.5
-        if (pat.launchTempo != Pattern::kLaunchTempoJump) f << "launchTempo=" << static_cast<int>(pat.launchTempo) << "\n";   // live decks (format 19)
+        if (pat.launchTempo != Pattern::kLaunchTempoJump) f << "launchTempo=" << static_cast<int>(pat.launchTempo) << "\n";   // live decks (format 19; RAMP format 20)
         if (pat.fill.when != FillWhen::Off)
             f << "fill=" << static_cast<int>(pat.fill.when) << "," << static_cast<int>(pat.fill.kind) << "," << static_cast<int>(pat.fill.beats) << ","
               << static_cast<int>(pat.fill.everyBars) << "," << static_cast<int>(pat.fill.breakIndex) << "\n";

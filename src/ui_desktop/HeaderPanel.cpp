@@ -192,11 +192,11 @@ void HeaderPanel::Draw(AppState& app) {
         if (r.changed) { pat.bpm = std::clamp(bpm, 20.0f, 300.0f); if (keptHere) app.sequencer.EndTempoKeep(); }   // a tempo set by hand is heard
         if (r.cancelled) app.DropLastUndo();
         if (ImGui::IsItemHovered()) Hint("Tempo of this scene (20-300 BPM). Option+click = 120.");
-        if (keptHere) {   // live decks: launched with TEMPO: KEEP, the scene plays on at the tempo that was playing
+        if (keptHere) {   // live decks: launched with TEMPO: KEEP (plays on at the tempo that was playing), or a RAMP glides
             ImGui::SameLine(0, 6);
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(ImVec4(0.37f, 0.82f, 0.48f, 1.0f), "PLAYS %.0f", app.sequencer.PlayBpm());
-            if (ImGui::IsItemHovered()) Hint("This scene was launched with TEMPO: KEEP, so it plays on at %.0f BPM (its own tempo is %.0f). Change BPM to hear its own tempo again.", app.sequencer.PlayBpm(), pat.bpm);
+            if (ImGui::IsItemHovered()) Hint("The tempo that plays is %.0f BPM, not this scene's own %.0f: it was launched with TEMPO: KEEP, or a RAMP to the next scene is gliding. Change BPM to hear its own tempo again.", app.sequencer.PlayBpm(), pat.bpm);
         }
     }
 
