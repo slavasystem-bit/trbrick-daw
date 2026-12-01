@@ -11,6 +11,8 @@
 //   red     kDanger   = record / clip / overload / destructive
 //   grey    kHeading  = section headings and captions (never amber: amber is a state, a heading is not)
 #include "imgui.h"
+#include <algorithm>
+#include <cmath>
 
 namespace t8::desktop::vis {
 
@@ -31,6 +33,11 @@ constexpr ImU32 kDanger    = kRed;
 constexpr ImU32 kText      = IM_COL32(236, 237, 242, 255);
 constexpr ImU32 kTextDim   = IM_COL32(142, 146, 163, 255);
 constexpr ImU32 kHeading   = kTextDim;
+// C5: the transport display (an LCD in the tab row)
+constexpr ImU32 kLcdBg     = IM_COL32(11, 14, 13, 255);
+constexpr ImU32 kLcdLine   = IM_COL32(43, 58, 51, 255);
+constexpr ImU32 kLcdText   = IM_COL32(159, 245, 220, 255);
+constexpr ImU32 kLcdDim    = IM_COL32(91, 143, 128, 255);
 // The same roles as ImVec4 for ImGui style colours (PushStyleColor, TextColored, ToggleColors).
 constexpr ImVec4 V4(ImU32 c) {
     return ImVec4(static_cast<float>((c >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f, static_cast<float>((c >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,
@@ -72,6 +79,48 @@ inline void DrawWell(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         dl->AddLine(ImVec2(x, a.y + 2.0f), ImVec2(x, b.y - 2.0f), kGrid, 1.0f);
     }
     dl->AddRect(a, b, kLine, kRoundWell);
+}
+
+// C5: the one knob look (instrument cells, MASTER FX, MIX LAB ...): a 270-degree track, the value as an amber arc from the left
+// stop, a dark cap with a light pointer. Drawn into [a, b] (the largest circle that fits, centred).
+inline void DrawKnob(ImDrawList* dl, ImVec2 a, ImVec2 b, float norm, bool selected, bool hovered, bool active, bool dim) {
+    const float r = std::max(4.0f, std::min(b.x - a.x, b.y - a.y) * 0.5f - 1.0f);
+    const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+    constexpr float kA0 = 2.356194f, kSweep = 4.712389f;            // 135 degrees (lower left) .. +270 degrees (lower right)
+    const float arcR = r - 2.0f, th = std::max(2.0f, r * 0.16f);
+    dl->PathArcTo(c, arcR, kA0, kA0 + kSweep, 32);
+    dl->PathStroke(kInset, 0, th + 1.0f);
+    if (norm > 0.002f) {
+        dl->PathArcTo(c, arcR, kA0, kA0 + kSweep * norm, 32);
+        dl->PathStroke(dim ? IM_COL32(120, 90, 50, 255) : (active ? kAccentHi : kAccent), 0, th);
+    }
+    const float capR = arcR - th - 1.5f;
+    dl->AddCircleFilled(c, capR, active ? IM_COL32(58, 62, 76, 255) : (hovered ? IM_COL32(52, 56, 70, 255) : IM_COL32(44, 47, 59, 255)), 24);
+    dl->AddCircle(c, capR, selected ? kAccent : kLineHi, 24, selected ? 2.0f : 1.0f);
+    const float ang = kA0 + kSweep * norm;
+    const ImVec2 dir(std::cos(ang), std::sin(ang));
+    dl->AddLine(ImVec2(c.x + dir.x * capR * 0.25f, c.y + dir.y * capR * 0.25f), ImVec2(c.x + dir.x * capR * 0.92f, c.y + dir.y * capR * 0.92f),
+                dim ? kTextDim : kText, std::max(1.5f, r * 0.10f));
+    if (selected) dl->AddCircle(c, r + 1.5f, kAccentDim, 32, 2.0f);
+}
+
+// C5: the one level meter (instrument panel, sequencer rows): `peak` is the linear peak (1.0 = full scale). Teal while safe,
+// amber from -6 dB, red from -1 dB; at or over full scale the whole bar is red (clip).
+inline void DrawMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, float peak, bool vertical = false) {
+    dl->AddRectFilled(a, b, kInset, 2.0f);
+    const float p = std::clamp(peak, 0.0f, 1.0f);
+    if (p > 0.001f) {
+        const ImU32 col = peak >= 1.0f ? kDanger : p >= 0.89f ? kDanger : p >= 0.5f ? kAccent : kPlaying;
+        if (vertical) dl->AddRectFilled(ImVec2(a.x, b.y - (b.y - a.y) * p), b, col, 2.0f);
+        else dl->AddRectFilled(a, ImVec2(a.x + (b.x - a.x) * p, b.y), col, 2.0f);
+    }
+    dl->AddRect(a, b, kLine, 2.0f);
+}
+
+// C5: an instrument panel reads as one device: a slightly lighter band behind its title row, with a line under it.
+inline void DrawDeviceBand(ImDrawList* dl, float x0, float x1, float y0, float y1) {
+    dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(255, 255, 255, 14), IM_COL32(255, 255, 255, 14), IM_COL32(255, 255, 255, 4), IM_COL32(255, 255, 255, 4));
+    dl->AddLine(ImVec2(x0, y1), ImVec2(x1, y1), kLine, 1.0f);
 }
 
 } // namespace t8::desktop::vis

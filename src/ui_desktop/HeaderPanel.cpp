@@ -10,6 +10,7 @@
 #include "core/Scales.h"
 #include <SDL.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <mutex>
@@ -103,7 +104,7 @@ float HeaderPanel::DrawPitch(AppState& app, float rightX) {
 
 // N1: audio load and dropouts, right-aligned to `rightX` in the tab row (left of PITCH). It used to sit at the end of the
 // header row, where there is no room at 1440 px, so it was usually hidden. Reads atomics only (no scene lock).
-void HeaderPanel::DrawDropouts(AppState& app, float rightX) {
+float HeaderPanel::DrawDropouts(AppState& app, float rightX) {
     Mixer& mx = app.engine.GetMixer();
     SceneMutex& sm = app.sequencer.PatternMutex();
     const float load = mx.audioLoad.load(), peak = mx.audioLoadPeak.load();
@@ -112,7 +113,8 @@ void HeaderPanel::DrawDropouts(AppState& app, float rightX) {
     char b[64];
     if (xr) std::snprintf(b, sizeof(b), "DSP %.0f%%   XRUN %u (%u ms)", load * 100.0f, xr, longestMs);
     else std::snprintf(b, sizeof(b), "DSP %.0f%%   XRUN 0", load * 100.0f);
-    ImGui::SetCursorScreenPos(ImVec2(rightX - ImGui::CalcTextSize(b).x, ImGui::GetCursorScreenPos().y));
+    const float leftX = rightX - ImGui::CalcTextSize(b).x;
+    ImGui::SetCursorScreenPos(ImVec2(leftX, ImGui::GetCursorScreenPos().y));
     ImGui::AlignTextToFramePadding();
     const ImVec4 col = ImGui::ColorConvertU32ToFloat4(xr ? vis::kRed : (load > 0.6f ? vis::kAccent : vis::kTextDim));   // theme colours (Visual.h)
     ImGui::TextColored(col, "%s", b);
@@ -146,6 +148,7 @@ void HeaderPanel::DrawDropouts(AppState& app, float rightX) {
              recent.empty() ? "" : "\nLast: ", recent.c_str());
     }
     if (ImGui::IsItemClicked()) { mx.ResetDropouts(); sm.ResetMaxHold(); }
+    return leftX;
 }
 
 void HeaderPanel::Draw(AppState& app) {
@@ -392,6 +395,51 @@ void HeaderPanel::Draw(AppState& app) {
     // Needed so ImGui accepts the SetCursorPos() calls above as content.
     ImGui::Dummy(ImVec2(0, 0));
     ImGui::PopID();
+}
+
+float HeaderPanel::DrawLcd(AppState& app, float rightX) {
+    Sequencer& sq = app.sequencer;
+    const bool playing = sq.IsPlaying();
+    char pos[24], bpm[16], scene[24];
+    if (playing) {
+        const int pi = std::clamp(sq.PlayPatternIndex(), 0, kNumPatterns - 1);
+        const int spb = ClampGrid(app.project.patterns[static_cast<size_t>(pi)].stepsPerBeat);
+        const int tick = std::max(0, sq.GlobalTick());
+        std::snprintf(pos, sizeof pos, "%03d.%d.%d", 1 + tick / (4 * spb) % 1000, 1 + (tick / spb) % 4, 1 + tick % spb);
+        std::snprintf(bpm, sizeof bpm, "%.1f", static_cast<double>(sq.PlayBpm()));
+        const int next = sq.PendingScene();
+        if (next >= 0 && next != pi) std::snprintf(scene, sizeof scene, "%02d > %02d", pi + 1, next + 1);
+        else std::snprintf(scene, sizeof scene, "%02d", pi + 1);
+    } else {
+        std::snprintf(pos, sizeof pos, "---.-.-");
+        std::snprintf(bpm, sizeof bpm, "%.1f", static_cast<double>(app.project.patterns[static_cast<size_t>(std::clamp(app.project.currentPattern, 0, kNumPatterns - 1))].bpm));
+        std::snprintf(scene, sizeof scene, "%02d", std::clamp(app.project.currentPattern, 0, kNumPatterns - 1) + 1);
+    }
+    ImFont* mono = ImGui::GetFont();
+    const float fs = 15.0f, cap = vis::kMinTextPt;
+    auto tw = [&](const char* t, float size) { return mono->CalcTextSizeA(size, FLT_MAX, 0.0f, t).x; };
+    const char* caps[3] = {"BAR", "BPM", "SCENE"};
+    const char* vals[3] = {pos, bpm, scene};
+    float w[3], total = 0.0f;
+    for (int k = 0; k < 3; ++k) { w[k] = std::max(tw(vals[k], fs), tw(caps[k], cap)) + 16.0f; total += w[k]; }
+    const float h = ImGui::GetFrameHeight() + 2.0f;
+    const float y = ImGui::GetCursorScreenPos().y - 1.0f;
+    const ImVec2 a(rightX - total, y), b(rightX, y + h);
+    ImGui::SetCursorScreenPos(a);
+    ImGui::InvisibleButton("##lcd", ImVec2(total, h));
+    if (ImGui::IsItemHovered()) Hint("Where the music is: BAR . BEAT . STEP, the tempo that plays (with PITCH and RAMP) and the scene that plays (> the next one, queued).");
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(a, b, vis::kLcdBg, 5.0f);
+    dl->AddRect(a, b, vis::kLcdLine, 5.0f);
+    float x = a.x;
+    for (int k = 0; k < 3; ++k) {
+        if (k > 0) dl->AddLine(ImVec2(x, a.y + 4.0f), ImVec2(x, b.y - 4.0f), vis::kLcdLine);
+        const ImU32 vc = !playing ? vis::kLcdDim : (k == 2 ? vis::kAccentHi : vis::kLcdText);
+        dl->AddText(mono, cap, ImVec2(x + 8.0f, a.y + 1.0f), vis::kLcdDim, caps[k]);
+        dl->AddText(mono, fs, ImVec2(x + 8.0f, b.y - fs - 2.0f), vc, vals[k]);
+        x += w[k];
+    }
+    return a.x;
 }
 
 } // namespace t8::desktop

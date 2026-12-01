@@ -150,7 +150,9 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         const ImVec2 here = ImGui::GetCursorScreenPos();
         const float pitchLeft = p.headerPanel.DrawPitch(app, ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - 8.0f);
         ImGui::SetCursorScreenPos(here);
-        p.headerPanel.DrawDropouts(app, pitchLeft - 24.0f);   // N1: always visible (the header row has no room at 1440 px)
+        const float dropLeft = p.headerPanel.DrawDropouts(app, pitchLeft - 24.0f);   // N1: always visible (the header row has no room at 1440 px)
+        ImGui::SetCursorScreenPos(here);
+        p.headerPanel.DrawLcd(app, dropLeft - 18.0f);   // C5: the transport display (approved mockup)
         ImGui::SetCursorScreenPos(here);
     }
     if (ImGui::BeginTabBar("##MainTabs", ImGuiTabBarFlags_None)) {

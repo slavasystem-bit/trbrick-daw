@@ -197,6 +197,12 @@ void CheckFit(const char* where) {
         if (c.fontPx > 0.0f && c.fontPx + 0.01f < t8::desktop::vis::kMinTextPt) note("text below the minimum size: \"" + v + "\"");
         if (c.textW > c.bb.GetWidth() + 1.0f && c.bb.GetHeight() < 60.0f) note("label does not fit its button: \"" + v + "\"");
     }
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {   // the instrument panel and MASTER FX scroll only on a small window
+        if (!w->WasActive || !w->ScrollbarY) continue;
+        const std::string n = w->Name;
+        if (n.find("/ContextChild") != std::string::npos || n.find("/MasterFxChild") != std::string::npos)
+            note("a scrollbar appeared in " + n.substr(n.rfind('/') + 1, n.find('_', n.rfind('/')) - n.rfind('/') - 1) + " (something no longer fits)");
+    }
     if (t8::desktop::vis::g_cutLabels > 0) {
         note(std::string("cell label cut even at the minimum size: \"") + t8::desktop::vis::g_lastCutLabel + "\"");
         t8::desktop::vis::g_cutLabels = 0;

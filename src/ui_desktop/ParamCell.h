@@ -77,18 +77,14 @@ inline ParamCellResult ParamCell(const char* id, const char* caption, const char
     ParamCellCenteredText(dl, p0, capMax, caption,
                           selected ? vis::kAccentHi : (dim ? IM_COL32(95, 99, 112, 255) : vis::kTextDim));
 
-    ImU32 bg = active ? IM_COL32(40, 36, 28, 255) : (hovered ? vis::kCell : vis::kCell);
-    dl->AddRectFilled(boxMin, boxMax, bg, 4.0f);
-    if (!discrete) {
-        float n = std::clamp(norm, 0.0f, 1.0f);
-        float h = (boxMax.y - boxMin.y) * n;
-        dl->AddRectFilled(ImVec2(boxMin.x, boxMax.y - h), boxMax,
-                          dim ? IM_COL32(120, 90, 50, 255) : (active ? vis::kAccentHi : vis::kAccent), 4.0f);
+    if (discrete) {   // a choice (ON / OFF, SINE / SAW ...): a small button-like box, as before
+        ImU32 bg = active ? IM_COL32(40, 36, 28, 255) : vis::kCell;
+        dl->AddRectFilled(boxMin, boxMax, bg, 4.0f);
+        dl->AddRect(boxMin, boxMax, selected ? vis::kAccent : vis::kLineHi, 4.0f, 0, selected ? 2.0f : 1.0f);
+        if (selected) dl->AddRect(ImVec2(boxMin.x - 2, boxMin.y - 2), ImVec2(boxMax.x + 2, boxMax.y + 2), vis::kAccentDim, 5.0f, 0, 2.0f);
+    } else {          // C5 (approved mockup): a value is a rotary knob with an amber arc, not a filled tile (a tile read as a lit button)
+        vis::DrawKnob(dl, boxMin, boxMax, std::clamp(norm, 0.0f, 1.0f), selected, hovered, active, dim);
     }
-    dl->AddRect(boxMin, boxMax, selected ? vis::kAccent : vis::kLineHi, 4.0f, 0,
-                selected ? 2.0f : 1.0f);
-    if (selected) dl->AddRect(ImVec2(boxMin.x - 2, boxMin.y - 2), ImVec2(boxMax.x + 2, boxMax.y + 2),
-                              IM_COL32(242, 163, 61, 70), 5.0f, 0, 2.0f);
 
     if (discrete) {
         ParamCellCenteredText(dl, boxMin, boxMax, valueText, dim ? IM_COL32(120, 124, 138, 255) : vis::kText);
