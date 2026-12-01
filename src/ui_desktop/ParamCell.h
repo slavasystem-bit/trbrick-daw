@@ -109,6 +109,7 @@ inline ParamCellResult ParamCell(const char* id, const char* caption, const char
         *accumPx = 0.0f;
     }
     if (hovered || active) {
+        if (valueText && *valueText) HintValue(caption, valueText);   // C5: big readout at the left of the info line
         HintGestures(discrete ? "Click: next   Right-click: back   Drag: scrub   Up / Down: change   Left / Right: next cell"
                               : "Drag up / down: change   Shift: finer   Option+click: default   Up / Down: change (Shift: finer)   Left / Right: next cell");
     }

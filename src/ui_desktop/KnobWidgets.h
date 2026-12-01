@@ -37,6 +37,7 @@ void KnobColumn(const char* label, const char* valueText, KnobFn&& drawKnob) {
     ImGui::BeginGroup();
     ImGui::TextDisabled("%s", label);
     drawKnob();
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) HintValue(label, valueText);   // C5: big readout in the info line
     ImGui::TextUnformatted(valueText);
     ImGui::EndGroup();
 }
