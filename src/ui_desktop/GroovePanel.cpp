@@ -169,8 +169,7 @@ void GroovePanel::Draw(AppState& app, const LiveLayout& layout) {
         const ImVec2 ts = ImGui::CalcTextSize(b);
         dl->AddText(ImVec2(xm - ts.x * 0.5f, tB + 2.0f), (c % 4 == 0) ? IM_COL32(190, 194, 208, 230) : IM_COL32(110, 114, 130, 200), b);
     }
-    ImGui::SetCursorPos(ImVec2(x0, pTop + pH + 20.0f));
-    ImGui::TextDisabled("Drag in the top box = velocity, in the bottom box = timing. Right-click a step = flat. One bar of 16ths.");
+    WindowHint("Groove: drag in the top box = velocity, in the bottom box = timing. Right-click a step = flat. One bar of 16ths.");   // C5: info line
     ImGui::PopID();
 }
 
