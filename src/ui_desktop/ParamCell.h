@@ -24,6 +24,7 @@
 #include "InfoLine.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace t8::desktop {
@@ -36,9 +37,9 @@ struct ParamCellResult {
     bool hovered = false;     // C3: the mouse is on the cell (the caller sends Up / Down to it while it stays there)
 };
 
-// UI-7: a caption or value wider than its cell ("KEY LOCK", "SWEEP TIME", "FORWARD") is drawn smaller to fit instead of being cut
+// UI-7: a caption or value wider than its cell ("KEY LOCK", "FORWARD") is drawn smaller to fit instead of being cut
 // ("KEY LOCI", "FORWARI"); it never goes below kParamCellMinFont points, and only past that is it clipped.
-inline constexpr float kParamCellMinFont = 10.0f;
+inline constexpr float kParamCellMinFont = vis::kMinTextPt;   // C5: the one minimum text size
 inline void ParamCellCenteredText(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* text, ImU32 col) {
     float size = ImGui::GetFontSize();
     ImVec2 ts = ImGui::CalcTextSize(text);
@@ -46,6 +47,7 @@ inline void ParamCellCenteredText(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const ch
     if (ts.x > room && ts.x > 0.0f) {
         const float fit = std::max(kParamCellMinFont, size * room / ts.x);
         if (fit < size) { ts.x *= fit / size; ts.y *= fit / size; size = fit; }
+        if (ts.x > room + 1.0f) { ++vis::g_cutLabels; std::snprintf(vis::g_lastCutLabel, sizeof vis::g_lastCutLabel, "%s", text); }   // C5: cut even at the minimum size: give it a shorter name
     }
     float x = p0.x + ((p1.x - p0.x) - ts.x) * 0.5f;
     if (x < p0.x) x = p0.x;

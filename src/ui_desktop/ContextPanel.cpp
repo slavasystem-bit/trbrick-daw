@@ -650,7 +650,8 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
         FloatCell(app, "ksweep", "SWEEP", ks.sweep, 1.0f, 10.0f, 0.1f, buf, [&](float v) { setF(ks.sweep, v); }, off, KickDef().sweep);
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%.0fMS", ks.sweepMs);
-        FloatCell(app, "ksweept", "SWEEP T", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);
+        FloatCell(app, "ksweept", "SW TIME", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);   // C5: short name, 11 pt
+        if (ImGui::IsItemHovered()) Hint("SWEEP TIME: how long the kick's pitch takes to fall from the start to its note.");
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%.0fMS", ks.decayMs);
         FloatCell(app, "kdecay", "LENGTH", ks.decayMs, 80.0f, 1200.0f, 10.0f, buf, [&](float v) { setF(ks.decayMs, v); }, off, KickDef().decayMs);

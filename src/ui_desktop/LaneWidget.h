@@ -71,8 +71,8 @@ inline bool LaneEditor(AppState& app, const char* idStr, StepParams& sp, int tra
     for (int g : {-100, -50, 50, 100}) dl->AddLine(ImVec2(a.x + 4, yOf(static_cast<float>(g))), ImVec2(b.x - 4, yOf(static_cast<float>(g))), IM_COL32(255, 255, 255, 12));
     for (int q = 1; q < 4; ++q) dl->AddLine(ImVec2(a.x + (b.x - a.x) * q / 4.0f, a.y + 4), ImVec2(a.x + (b.x - a.x) * q / 4.0f, b.y - 4), IM_COL32(255, 255, 255, 10));
     dl->AddLine(ImVec2(a.x + 4, mid), ImVec2(b.x - 4, mid), IM_COL32(255, 255, 255, 40));
-    dl->AddText(nullptr, 10.0f, ImVec2(a.x + 6, yOf(100) - 12.0f < a.y ? a.y + 2 : yOf(100) - 12.0f), IM_COL32(220, 224, 236, 90), "+");
-    dl->AddText(nullptr, 10.0f, ImVec2(a.x + 6, b.y - 14.0f), IM_COL32(220, 224, 236, 90), "-");
+    dl->AddText(nullptr, vis::kMinTextPt, ImVec2(a.x + 6, yOf(100) - 12.0f < a.y ? a.y + 2 : yOf(100) - 12.0f), IM_COL32(220, 224, 236, 90), "+");
+    dl->AddText(nullptr, vis::kMinTextPt, ImVec2(a.x + 6, b.y - 14.0f), IM_COL32(220, 224, 236, 90), "-");
     dl->AddRect(a, b, vis::kLine, 5.0f);
 
     const bool isFlat = ln->n < 2;

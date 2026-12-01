@@ -235,12 +235,12 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
     if (ImGui::IsItemHovered()) Hint("Move every note of this track that is outside the header's key / scale\nto the nearest scale note (undoable).");
     ImGui::SameLine(0, 4);
     {   // UI-7: EUCLID n/m and GHOST are the last two on the row; when they would run past the edge (SCALE+USED with a spread on, a
-        // narrow window) they are drawn smaller (not below 10 points) instead of being cut to "EUC"
+        // narrow window) they are drawn smaller (not below vis::kMinTextPt) instead of being cut to "EUC"
         const float pad = ImGui::GetStyle().FramePadding.x * 2.0f;
         const float need = ImGui::CalcTextSize("EUCLID 16/64").x + pad + (scaleUsed_ ? ImGui::CalcTextSize("GHOST").x + pad + 4.0f : 0.0f);
         const float avail = origin.x + innerW - ImGui::GetCursorPosX();
         const float fs = ImGui::GetFontSize();
-        const float fit = need > avail && need > 0.0f ? std::max(10.0f, fs * avail / need) : fs;
+        const float fit = need > avail && need > 0.0f ? std::max(vis::kMinTextPt, fs * avail / need) : fs;
         DrawEuclidTools(app, ti, fit < fs ? fit : 0.0f);
         ImGui::PushFont(nullptr, fit);
         if (scaleUsed_) {
@@ -677,7 +677,7 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::SetCursorPos(ImVec2(origin.x, laneTop + 12.0f));
         if (ToggleButton("VEL", laneKind_ == LaneKind::Velocity, ImVec2(kLabelW - 4.0f, 20), ToggleTab())) laneKind_ = LaneKind::Velocity;
         ImGui::SetCursorPos(ImVec2(origin.x, laneTop + 36.0f));
-        ImGui::PushFont(nullptr, std::max(10.0f, std::min(ImGui::GetFontSize(), 12.0f)));   // UI-7: "NUDGE" fits the label column (was "NUDG")
+        ImGui::PushFont(nullptr, std::max(vis::kMinTextPt, std::min(ImGui::GetFontSize(), 12.0f)));   // UI-7: "NUDGE" fits the label column (was "NUDG")
         if (ToggleButton("NUDGE", laneKind_ == LaneKind::Nudge, ImVec2(kLabelW - 4.0f, 20), ToggleTab())) laneKind_ = LaneKind::Nudge;
         ImGui::PopFont();
         const float totalW = geom.X(kPageSteps - 1) + cellW - geom.x0;

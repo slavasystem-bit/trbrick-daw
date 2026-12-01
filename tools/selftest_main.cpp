@@ -8814,6 +8814,23 @@ int main(int argc, char** argv) {
             check(amberCopies == 0, "C5 colours: the amber accent is vis::kOnV, never typed by hand");
             check(teal == 0, "C5 colours: teal is TogglePlaying() (sounding now) only; a plain on/off uses the default amber toggle");
         }
+        {   // C5 text size (audit UI-12): no text in src/ui_desktop is drawn with a literal size below vis::kMinTextPt (11)
+            const std::regex sized(R"((AddText\((?:nullptr|ImGui::GetFont\(\)),\s*|PushFont\(nullptr,\s*)([0-9]+(?:\.[0-9]+)?)f)");
+            const std::regex scaled(R"(PushFont\(nullptr,\s*[A-Za-z_]+\s*\*\s*0\.[0-9]+f)");
+            int small = 0;
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator("src/ui_desktop", ec)) {
+                std::ifstream in(e.path());
+                int ln = 0;
+                for (std::string line; std::getline(in, line);) {
+                    ++ln;
+                    for (std::sregex_iterator it(line.begin(), line.end(), sized), end; it != end; ++it)
+                        if (std::stof((*it)[2].str()) < 11.0f) { ++small; std::cout << "  small text: " << e.path().filename().string() << ":" << ln << "\n"; }
+                    if (std::regex_search(line, scaled)) { ++small; std::cout << "  shrunk font: " << e.path().filename().string() << ":" << ln << "\n"; }
+                }
+            }
+            check(small == 0, "C5 text: no literal text size below vis::kMinTextPt and no font shrunk by a factor in src/ui_desktop (give the label a shorter name)");
+        }
         {   // LIVE-5 (Mac, after #53: BROWSERS held the sound 39 ms): the SAMPLES list is built before the scene lock, never inside it
             const std::string bp = slurp("src/ui_desktop/BottomPanel.cpp"), sb = slurp("src/ui_desktop/SampleBrowser.cpp");
             const size_t db = bp.find("void BottomPanel::DrawBrowsers"), prep = bp.find("sampleBrowser_.Prepare(app);", db), lk = bp.find("SceneLock lock(", db);
@@ -8848,7 +8865,7 @@ int main(int argc, char** argv) {
         check(ctx.find("\"PAT\"") == std::string::npos, "c1 ui-6: a track on the scene swing shows SCENE, not PAT");
         check(roll.find("\"ALL NOTES\"") == std::string::npos && roll.find("\"ACTIVE ONLY\"") == std::string::npos && roll.find("\"ROLL\"") == std::string::npos, "c1 ui-7: the roll toolbar is ALL / ACTIVE, no ROLL word");
         check(roll.find("DrawEuclidTools(app, ti, fit") != std::string::npos, "c1 ui-7: EUCLID n/m and GHOST shrink to fit the roll toolbar");
-        check(cell.find("kParamCellMinFont = 10.0f") != std::string::npos && cell.find("ImGui::GetFont(), size") != std::string::npos, "c1 ui-7: a cell label is drawn smaller to fit, not below 10 points");
+        check(cell.find("kParamCellMinFont = vis::kMinTextPt") != std::string::npos && cell.find("ImGui::GetFont(), size") != std::string::npos, "c1 ui-7 / c5: a cell label is drawn smaller to fit, never below vis::kMinTextPt");
     }
     {   // C1 (UI-1, UI-4, UI-9): the shell -- two tabs, three tools that open the same way, keys, header, PITCH without a hidden mode
         auto slurp = [](const std::string& path) { std::ifstream in(path); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); };
