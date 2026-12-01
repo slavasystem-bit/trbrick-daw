@@ -359,8 +359,11 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         if (ImGui::IsItemHovered()) Hint("A slow, warm beat at 72 BPM to start from. Change anything.");
         ImGui::SameLine(0, 8);
         ImGui::TextDisabled("or click the squares to place hits  -  Space plays");
-    } else {
-        ImGui::TextDisabled("click / drag = paint  -  drag a lit step = move (%s copies)  -  drag a note's right edge = length  -  right-click = options", interaction::OptionName());
+    } else {   // C5: the gestures are in the info line while the mouse is over the grid (no permanent sentence under it)
+        const float sy = ImGui::GetScrollY();
+        AreaHint(ImVec2(win.x + origin.x, win.y + rowsTop - sy), ImVec2(win.x + ImGui::GetWindowWidth(), win.y + rowsTop - sy + kNumTracks * rowH),
+                 "Steps: click / drag = paint  -  drag a lit step = move (%s copies)  -  drag a note's right edge = length  -  right-click = options", interaction::OptionName());
+        ImGui::Dummy(ImVec2(1.0f, ImGui::GetTextLineHeight()));   // the line keeps its height (nothing below moves)
     }
 
     // ---- drag-to-move resolution -----------------------------------------

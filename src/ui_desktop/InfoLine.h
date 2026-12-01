@@ -45,6 +45,23 @@ inline void HintGestures(const char* gestures) {
     s.gestures = gestures;
     s.gestFrame = ImGui::GetFrameCount();
 }
+// C5 (audit UI-13): a panel's "how to use it" sentence lives in the info line, not on the screen. It speaks while the mouse is
+// over [a, b] and no control has said anything this frame (a control's own Hint wins, whether it is drawn before or after).
+inline void AreaHint(ImVec2 a, ImVec2 b, const char* fmt, ...) {
+    if (!ImGui::IsMouseHoveringRect(a, b, false) || ImGui::IsAnyItemHovered()) return;
+    info_detail::State& s = info_detail::St();
+    if (s.textFrame == ImGui::GetFrameCount()) return;
+    char buf[768];
+    va_list ap; va_start(ap, fmt); std::vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
+    s.text = info_detail::Flatten(buf);
+    s.textFrame = ImGui::GetFrameCount();
+}
+// The same for the whole current window (child windows included).
+inline void WindowHint(const char* text) {
+    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) return;
+    const ImVec2 p = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize();
+    AreaHint(p, ImVec2(p.x + sz.x, p.y + sz.y), "%s", text);
+}
 // A short value bubble that follows the mouse while a drag is going (the one thing a tooltip is still good for).
 inline void ValueTip(const char* fmt, ...) {
     va_list ap; va_start(ap, fmt); ImGui::SetTooltipV(fmt, ap); va_end(ap);

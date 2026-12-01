@@ -113,8 +113,8 @@ inline ParamCellResult ParamCell(const char* id, const char* caption, const char
         *accumPx = 0.0f;
     }
     if (hovered || active) {
-        HintGestures(discrete ? "Click: next   Right-click: back   Drag: scrub   Up / Down: change"
-                              : "Drag up / down: change   Shift: finer   Option+click: default   Up / Down: change (Shift: finer)");
+        HintGestures(discrete ? "Click: next   Right-click: back   Drag: scrub   Up / Down: change   Left / Right: next cell"
+                              : "Drag up / down: change   Shift: finer   Option+click: default   Up / Down: change (Shift: finer)   Left / Right: next cell");
     }
     if (discrete && !skip) {
         // A click that never turned into a drag cycles forward; a right

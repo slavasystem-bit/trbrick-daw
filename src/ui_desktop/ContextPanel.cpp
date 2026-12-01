@@ -278,12 +278,7 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
     }
     if (ImGui::IsItemHovered()) Hint("Copy every sound parameter of this instrument (and its steps and effects) as text,\nto paste into a question.");
 
-    const char* hint = "LEFT / RIGHT  select      UP / DOWN  change (the cell under the mouse)      SHIFT  finer";
-    float hw = ImGui::CalcTextSize(hint).x;
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 16.0f, ImGui::GetWindowContentRegionMax().x - hw));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", hint);
+    // C5: "LEFT / RIGHT select, UP / DOWN change, SHIFT finer" is said by every cell in the info line (ParamCell), not printed here
 }
 
 // ===========================================================================
@@ -1135,8 +1130,7 @@ void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
     DrawSamplerFilterCurve(sp, ImVec2(150.0f, cellSize_.y > 10.0f ? cellSize_.y : 44.0f), TrackColor(kSamplerTrackIndex));
     if (ImGui::IsItemHovered()) Hint("The sound after the filter: low frequencies on the left, high on the right.");
     BlockEnd(false);
-    ImGui::NewLine();
-    ImGui::TextDisabled("CUTOFF / RESO shape the tone. ENV AMT + F.DECAY open the filter on every hit. KEYTRK: higher notes brighter. AUTO draws CUTOFF / RESO.");
+    WindowHint("FILTER: CUTOFF / RESO shape the tone. ENV AMT + F.DECAY open the filter on every hit. KEYTRK: higher notes brighter. AUTO draws CUTOFF / RESO.");   // C5: info line
 }
 
 void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
@@ -1197,8 +1191,7 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The shape of the wave: SINE, TRI(angle), SAW, SQUARE.");
         BlockEnd(false);
     }
-    ImGui::NewLine();
-    ImGui::TextDisabled(loop ? "LOOP: the sample plays by itself: ATTACK fades it in, DECAY / SUSTAIN / RELEASE are not used. The LFO moves its CUTOFF and VOLUME." : "The step's length is how long a hit holds (SUSTAIN), then RELEASE. RELEASE at END = the whole sample, whatever the step's length.");
+    WindowHint(loop ? "LOOP: the sample plays by itself: ATTACK fades it in, DECAY / SUSTAIN / RELEASE are not used. The LFO moves its CUTOFF and VOLUME." : "The step's length is how long a hit holds (SUSTAIN), then RELEASE. RELEASE at END = the whole sample, whatever the step's length.");
 }
 
 // ===========================================================================
@@ -1360,9 +1353,10 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
         group("OSC 2", osc2, true);
         group("UNISON / LAYERS", thick, !voice.empty());
         group("VOICE", voice, false);   // C3 part 3: GLIDE + the patch's own VOLUME (was the OUTPUT block)
-        ImGui::NewLine();
-        ImGui::TextDisabled("UNISON: detuned copies of the voice (up to %d, chords %d per note). SUB / NOISE / DRIVE work on every engine.",
-                            kMaxUnisonVoices, ChordVoice::kMaxChordUnison);
+        char uni[160];   // C5: the explanation is in the info line while the mouse is over the panel
+        std::snprintf(uni, sizeof uni, "UNISON: detuned copies of the voice (up to %d, chords %d per note). SUB / NOISE / DRIVE work on every engine.",
+                      kMaxUnisonVoices, ChordVoice::kMaxChordUnison);
+        WindowHint(uni);
     } else if (synthTab_ == 1) {
         if (filt.empty()) {
             ImGui::Dummy(ImVec2(1, 8));
@@ -1371,8 +1365,7 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
             fit(static_cast<int>(filt.size()), 1, 0.0f);
             cellSize_.x = std::max(cellSize_.x, 62.0f);
             group("FILTER", filt, false);
-            ImGui::NewLine();
-            ImGui::TextDisabled("CUTOFF / RESO shape the tone, ENV AMT + F.DECAY make it open and close on every note, FILTER 24 dB is steeper, ACID is the 303-style filter where accented steps open it further, KEYTRK makes high notes brighter.");
+            WindowHint("CUTOFF / RESO shape the tone, ENV AMT + F.DECAY make it open and close on every note, FILTER 24 dB is steeper, ACID is the 303-style filter where accented steps open it further, KEYTRK makes high notes brighter.");
         }
     } else if (synthTab_ == 2) {
         fit(static_cast<int>(env.size() + lfo.size()), 2, 96.0f + 80.0f);

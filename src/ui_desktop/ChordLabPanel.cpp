@@ -364,7 +364,7 @@ DraftStripView ChordLabPanel::DraftView(AppState& app) const {
     v.hearingA = abBefore_;
     v.changes = steps;
     v.undoSteps = steps;
-    v.keepScene = SceneShown(app);
+    std::snprintf(v.keepWhere, sizeof v.keepWhere, "SCENE %02d", SceneShown(app) + 1);
     v.beforeIs = "the scene's own chords";
     v.draftIs = "the chord draft";
     v.keepDoes = "Write the chord draft into this scene's own chord track, in the key it was built in (the chord slot keeps its copy).";

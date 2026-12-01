@@ -8,6 +8,7 @@
 #include "InfoLine.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 
 namespace t8::desktop {
@@ -166,6 +167,11 @@ void FxPanel::Draw(AppState& app) {
                 if (i > 0) ImGui::SameLine(0, 4);
                 char id[24]; std::snprintf(id, sizeof(id), "%s##%s%d", names[i], idp, i);
                 if (ToggleButton(id, cur == i, ImVec2(56, 0), ToggleTab())) { touch(); apply(i); }
+                if (ImGui::IsItemHovered() && std::strcmp(idp, "mp") == 0 && i < 4) {   // C5: what each master preset does (was a line on screen)
+                    static const char* const kWhat[4] = {"CLEAN: polish, the mix stays as it is, a little glue and a safe ceiling.", "WARM: tape, softer highs, round low end.",
+                                                         "LOUD: dense, more compression, louder.", "LO-FI: crunch, a darker, gritty master."};
+                    Hint("%s", kWhat[i]);
+                }
             }
         };
 
@@ -181,9 +187,7 @@ void FxPanel::Draw(AppState& app) {
         ImGui::TextDisabled("PRESET");
         ImGui::SameLine(0, 6);
         presetRow("mp", kMasterPresetNames, kNumMasterPresets, m.chainOn ? m.chainPreset : -1, [&](int i) { ApplyMasterPreset(m, i); });
-        ImGui::SameLine(0, 10);
-        ImGui::TextDisabled("CLEAN polish / WARM tape / LOUD dense / LO-FI crunch");
-        ImGui::Spacing();
+        ImGui::Spacing();   // C5: what each preset does is said by its button in the info line
 
         // ---- compressor ----
         ImGui::BeginGroup();

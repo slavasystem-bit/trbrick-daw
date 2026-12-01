@@ -6757,7 +6757,7 @@ int main(int argc, char** argv) {
                 std::ifstream din("src/ui_desktop/DraftStrip.h");
                 const std::string ds((std::istreambuf_iterator<char>(din)), std::istreambuf_iterator<char>());
                 const std::string sh = shellSrc();
-                check(ds.find("\"A BEFORE\"") != std::string::npos && ds.find("\"B DRAFT\"") != std::string::npos && ds.find("KEEP IN SCENE %02d") != std::string::npos &&
+                check(ds.find("\"A BEFORE\"") != std::string::npos && ds.find("\"B DRAFT\"") != std::string::npos && ds.find("KEEP IN %s###keep") != std::string::npos &&
                       ds.find("\"UNDO ALL\"") != std::string::npos && ds.find("NO DRAFT YET") != std::string::npos &&
                       sh.find("DrawDraftStrip(p.mixLabPanel.DraftView(app))") != std::string::npos && sh.find("DrawDraftStrip(p.chordLabPanel.DraftView(app))") != std::string::npos &&
                       lab.find("Segmented(\"##ab\"") == std::string::npos,

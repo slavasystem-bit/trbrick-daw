@@ -24,7 +24,7 @@ struct DraftStripView {
     bool hearingA = false;      // A BEFORE is being heard now
     int changes = 0;            // the number shown in the chip (changes in the draft)
     int undoSteps = 0;          // what UNDO ALL would take back (0 = nothing)
-    int keepScene = 0;          // the scene KEEP writes into (0-based)
+    char keepWhere[16] = "SCENE 01";   // where KEEP writes: "SCENE 01", or "BRICK 3" when MIX LAB analyses a brick on TRACK
     const char* beforeIs = "";  // what A plays, for the info line ("the scene's own chords")
     const char* draftIs = "";   // what B plays ("the draft")
     const char* keepDoes = "";  // what KEEP does, one sentence
@@ -66,7 +66,7 @@ inline DraftAct DrawDraftStrip(const DraftStripView& v) {
     // the chip: what the draft is now
     char chip[48];
     if (v.hasDraft) std::snprintf(chip, sizeof chip, "DRAFT \xC2\xB7 %d CHANGE%s", v.changes, v.changes == 1 ? "" : "S");
-    else if (v.undoSteps > 0) std::snprintf(chip, sizeof chip, "KEPT IN SCENE %02d", v.keepScene + 1);
+    else if (v.undoSteps > 0) std::snprintf(chip, sizeof chip, "KEPT IN %s", v.keepWhere);
     else std::snprintf(chip, sizeof chip, "NO DRAFT YET");
     {
         const ImVec2 a(p.x, p.y + 1.0f), b(p.x + kChipW, p.y + h - 1.0f);
@@ -99,7 +99,7 @@ inline DraftAct DrawDraftStrip(const DraftStripView& v) {
 
     // KEEP
     ImGui::SameLine(0, kGap);
-    char keep[48]; std::snprintf(keep, sizeof keep, "KEEP IN SCENE %02d###keep", v.keepScene + 1);
+    char keep[48]; std::snprintf(keep, sizeof keep, "KEEP IN %s###keep", v.keepWhere);
     ImGui::BeginDisabled(!v.canKeep);
     if (Outlined(keep, ImVec2(W(kKeepW, "KEEP IN SCENE 16"), 0), vis::kOn)) act = DraftAct::Keep;
     ImGui::EndDisabled();
@@ -112,7 +112,7 @@ inline DraftAct DrawDraftStrip(const DraftStripView& v) {
     if (Outlined("UNDO ALL", ImVec2(W(kUndoW, "UNDO ALL"), 0), vis::kDanger)) act = DraftAct::UndoAll;
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        Hint("Take back every change made in this LAB since it was opened (%d step%s), a kept draft included.", v.undoSteps, v.undoSteps == 1 ? "" : "s");
+        Hint("Take back every change made in this LAB since it was opened, in this scene (%d step%s), a kept draft included. Copies into other scenes (APPLY TO ALL) stay; Cmd+Z takes those back.", v.undoSteps, v.undoSteps == 1 ? "" : "s");
 
     ImGui::PopID();
     return act;

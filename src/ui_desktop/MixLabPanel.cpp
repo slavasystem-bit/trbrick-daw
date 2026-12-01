@@ -169,7 +169,7 @@ void MixLabPanel::KeepFixes(AppState& app) {
     if (!lab_.showB) { lab_.showB = true; ApplySnaps(app, true); }
     lab_.TriedFixes().clear(); lab_.showB = false;
     base_ = cur_; baseRep_ = curRep_;
-    app.SetStatus("MIX LAB: CHANGES KEPT IN SCENE " + std::to_string(std::clamp(lab_.Scene(), 0, kNumPatterns - 1) + 1) + " (UNDO ALL STILL TAKES THEM BACK)");
+    app.SetStatus(std::string("MIX LAB: CHANGES KEPT IN ") + DraftView(app).keepWhere + " (UNDO ALL STILL TAKES THEM BACK)");
 }
 
 DraftStripView MixLabPanel::DraftView(AppState& app) const {
@@ -181,7 +181,9 @@ DraftStripView MixLabPanel::DraftView(AppState& app) const {
     v.changes = static_cast<int>(tr.size());
     v.undoSteps = opened_ ? app.UndoStepsSince(labMark_) : 0;
     if (v.hasDraft && v.undoSteps == 0) v.undoSteps = 1;   // the tried fixes are one step of another scene's undo (counted when it is shown)
-    v.keepScene = std::clamp(lab_.Scene(), 0, kNumPatterns - 1);
+    const int sc = std::clamp(lab_.Scene(), 0, kNumPatterns - 1);
+    const int brick = sc >= kNumLiveScenes ? app.BrickOfSlot(sc) : -1;   // on TRACK MIX LAB analyses a brick (as its header says)
+    if (brick >= 0) std::snprintf(v.keepWhere, sizeof v.keepWhere, "BRICK %d", brick + 1); else std::snprintf(v.keepWhere, sizeof v.keepWhere, "SCENE %02d", sc + 1);
     v.beforeIs = "the mix as it was before the tried changes";
     v.draftIs = "the mix with the tried changes";
     v.keepDoes = "Stay with the tried changes: ordinary LEVEL / PAN / EQ settings of those instruments in this scene.";
@@ -635,8 +637,10 @@ void MixLabPanel::DrawAB(AppState& app, float w, float h) {
         const float dl2 = curRep_.valid ? cur_.mixRmsDb - base_.mixRmsDb : 0.0f;
         std::snprintf(b, sizeof b, "Overlaps: %d -> %d.  Loudness of the mix: %+.1f dB.  Nothing is kept until you press KEEP IN SCENE.", static_cast<int>(baseRep_.spots.size()), static_cast<int>(curRep_.spots.size()), static_cast<double>(dl2));
         line = lab_.Busy() ? "Listening again ..." : b;
-    } else line = "Change an instrument below (fader, EQ) or press TRY IT on a card. A BEFORE / B DRAFT at the top switches before / after; APPLY TO ALL copies it everywhere.";
-    WrapText(dl, ImVec2(wp.x + 10, wp.y + 60), w - 20.0f, vis::kTextDim, line, 15.0f, 3);
+    } else {   // C5: nothing changed yet: the how-to is in the info line while the mouse is over this box
+        AreaHint(wp, ImVec2(wp.x + w, wp.y + h), "Change an instrument below (fader, EQ) or press TRY IT on a card. A BEFORE / B DRAFT at the top switches before / after; APPLY TO ALL copies it everywhere.");
+    }
+    if (!line.empty()) WrapText(dl, ImVec2(wp.x + 10, wp.y + 60), w - 20.0f, vis::kTextDim, line, 15.0f, 3);
 }
 
 
