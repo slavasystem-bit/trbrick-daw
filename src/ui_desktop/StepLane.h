@@ -169,7 +169,7 @@ inline bool DrawStepLane(AppState& app, int ti, LaneKind kind, LaneState& st, co
             if (kind == LaneKind::Velocity) std::snprintf(b, sizeof(b), "%d", static_cast<int>(std::lround(v)));
             else std::snprintf(b, sizeof(b), "%+d", static_cast<int>(v));
             ImVec2 ts = ImGui::CalcTextSize(b);
-            const float fs = 10.0f, sc = fs / ImGui::GetFontSize();
+            const float fs = vis::kMinTextPt, sc = fs / ImGui::GetFontSize();
             dl->AddText(ImGui::GetFont(), fs, ImVec2((x0 + x1) * 0.5f - ts.x * sc * 0.5f, std::max(T + 1.0f, y - 13.0f)),
                         dflt ? IM_COL32(150, 154, 170, 220) : IM_COL32(235, 238, 245, 255), b);
         }

@@ -77,7 +77,7 @@ inline void DrawStepBadges(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int ratchet, in
         if (w >= 20.0f) {
             char b[6]; std::snprintf(b, sizeof(b), "x%d", ratchet);
             ImVec2 ts = ImGui::CalcTextSize(b);
-            const float fs = 10.0f; float sc = fs / ImGui::GetFontSize();
+            const float fs = vis::kMinTextPt; float sc = fs / ImGui::GetFontSize();
             dl->AddText(ImGui::GetFont(), fs, ImVec2(p1.x - ts.x * sc - 2.0f, p0.y + 1.0f), dark, b);
         }
     }
@@ -85,7 +85,7 @@ inline void DrawStepBadges(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int ratchet, in
         char b[6]; std::snprintf(b, sizeof(b), "%d", probability);
         // light text when the lit part (bottom-up) does not reach the label
         ImU32 col = probability <= 60 ? vis::kText : dark;
-        dl->AddText(ImGui::GetFont(), 10.0f, ImVec2(p0.x + 3.0f, p0.y + 1.0f), col, b);
+        dl->AddText(ImGui::GetFont(), vis::kMinTextPt, ImVec2(p0.x + 3.0f, p0.y + 1.0f), col, b);
     }
 }
 

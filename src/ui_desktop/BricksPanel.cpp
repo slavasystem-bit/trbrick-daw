@@ -271,8 +271,8 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                     else if (id == kLaneParam0) {   // v44.38: the chosen parameter: the instrument and a short name of the knob
                         const ImU32 pc = TrackColor(std::clamp(parTrack_, 0, kNumTracks - 1));
                         DrawInstrumentGlyph(dl, std::clamp(parTrack_, 0, kNumTracks - 1), ImVec2(c.x, c.y - 5.0f), std::min(sz, 11.0f), hov ? vis::kText : pc);
-                        const char* sn = AutoParamShort(parParam_); const float tw = ImGui::CalcTextSize(sn).x * (8.5f / ImGui::GetFontSize());
-                        dl->AddText(nullptr, 8.5f, ImVec2(c.x - tw * 0.5f, c.y + 3.0f), hov ? vis::kText : pc, sn);
+                        const char* sn = AutoParamShort(parParam_); const float tw = ImGui::CalcTextSize(sn).x * (vis::kMinTextPt / ImGui::GetFontSize());
+                        dl->AddText(nullptr, vis::kMinTextPt, ImVec2(c.x - tw * 0.5f, c.y + 3.0f), hov ? vis::kText : pc, sn);
                     }
                     else DrawInstrumentGlyph(dl, id, c, sz, hov ? vis::kText : TrackColor(id));
                     if (hov && id == kLaneParam0) Hint("%s %s: the parameter row you chose on the PARAM page, over each brick (drag the dots). Click an empty cell to start one on that brick.", kTrk[std::clamp(parTrack_, 0, kNumTracks - 1)], AutoParamName(parParam_));
@@ -478,12 +478,12 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                         dl->AddRectFilled(ImVec2(xa, fy), ImVec2(xb, fy + rh), WithAlpha(kFillCol, static_cast<int>((own ? (hb ? 255 : 215) : (hb ? 200 : 120)) * LevelFrac(cs.levels.fillDb))), 3.0f);
                         if (!own) dl->AddRect(ImVec2(xa, fy), ImVec2(xb, fy + rh), WithAlpha(kFillCol, 230), 3.0f);
                         if (hb) dl->AddRectFilled(ImVec2(xa, fy), ImVec2(xa + 3.0f, fy + rh), IM_COL32(255, 255, 255, 230), 2.0f);
-                        if (xb - xa > 42.0f) { dl->PushClipRect(ImVec2(xa, fy), ImVec2(xb, fy + rh), true); dl->AddText(nullptr, 10.0f, ImVec2(xa + 5, fy + 1.5f), IM_COL32(30, 22, 10, 255), kKindShort[static_cast<int>(fr.kind)]); dl->PopClipRect(); }
+                        if (xb - xa > 42.0f) { dl->PushClipRect(ImVec2(xa, fy), ImVec2(xb, fy + rh), true); dl->AddText(nullptr, vis::kMinTextPt, ImVec2(xa + 5, fy + 1.5f), IM_COL32(30, 22, 10, 255), kKindShort[static_cast<int>(fr.kind)]); dl->PopClipRect(); }
                     }
                     if (fr.when == FillWhen::Off && hov) {   // ghost: what a click adds
                         const double l = std::min(0.5, brickBars); const float xa = bx1 - static_cast<float>(l) * ppb;
                         dl->AddRect(ImVec2(xa, fy), ImVec2(bx1 - 1.0f, fy + rh), WithAlpha(kFillCol, 200), 3.0f);
-                        dl->AddText(nullptr, 10.0f, ImVec2(std::max(bx0 + 4.0f, xa - 60.0f), fy + 1.5f), WithAlpha(kFillCol, 230), "+ fill");
+                        dl->AddText(nullptr, vis::kMinTextPt, ImVec2(std::max(bx0 + 4.0f, xa - 60.0f), fy + 1.5f), WithAlpha(kFillCol, 230), "+ fill");
                     }
                     if (ImGui::IsItemActivated()) {
                         selectBrick(i);
@@ -569,15 +569,15 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                         dl->AddLine(ImVec2(bx0, ty - 2), ImVec2(bx0, ty + rh + 2), IM_COL32(255, 255, 255, 235), 2.0f);   // the landing: the first beat of the brick
                         if (hb) dl->AddRectFilled(ImVec2(xa, ty), ImVec2(xa + 3.0f, ty + rh), IM_COL32(255, 255, 255, 230), 2.0f);
                         const std::string nm = rp.NameAt(cs.riser).empty() ? std::string("?") : rp.NameAt(cs.riser);
-                        if (bx0 - xa > 54.0f) { dl->PushClipRect(ImVec2(xa, ty), ImVec2(bx0, ty + rh), true); dl->AddText(nullptr, 10.0f, ImVec2(xa + 5, ty + 1.5f), IM_COL32(236, 232, 255, 255), nm.c_str()); dl->PopClipRect(); }
+                        if (bx0 - xa > 54.0f) { dl->PushClipRect(ImVec2(xa, ty), ImVec2(bx0, ty + rh), true); dl->AddText(nullptr, vis::kMinTextPt, ImVec2(xa + 5, ty + 1.5f), IM_COL32(236, 232, 255, 255), nm.c_str()); dl->PopClipRect(); }
                     } else if (!hov) {   // v44.51: always show a quiet "+" so the row is findable without hovering
                         const float gw = std::min(ppb * 2.0f, zoneW);
                         dl->AddRect(ImVec2(bx0 - gw, ty + 1), ImVec2(bx0, ty + rh - 1), WithAlpha(kTransCol, 70), 3.0f);
-                        if (gw > 40.0f) dl->AddText(nullptr, 10.0f, ImVec2(bx0 - gw + 4, ty + 1.5f), WithAlpha(kTransCol, 110), "+ transition");
-                        else dl->AddText(nullptr, 10.0f, ImVec2(bx0 - gw + 3, ty + 1.5f), WithAlpha(kTransCol, 110), "+");
+                        if (gw > 40.0f) dl->AddText(nullptr, vis::kMinTextPt, ImVec2(bx0 - gw + 4, ty + 1.5f), WithAlpha(kTransCol, 110), "+ transition");
+                        else dl->AddText(nullptr, vis::kMinTextPt, ImVec2(bx0 - gw + 3, ty + 1.5f), WithAlpha(kTransCol, 110), "+");
                     } else {
                         dl->AddRect(ImVec2(bx0 - std::min(ppb * 2.0f, zoneW), ty), ImVec2(bx0, ty + rh), WithAlpha(kTransCol, 200), 3.0f);
-                        dl->AddText(nullptr, 10.0f, ImVec2(bx0 - std::min(ppb * 2.0f, zoneW) + 4, ty + 1.5f), WithAlpha(kTransCol, 240), "+ transition");
+                        dl->AddText(nullptr, vis::kMinTextPt, ImVec2(bx0 - std::min(ppb * 2.0f, zoneW) + 4, ty + 1.5f), WithAlpha(kTransCol, 240), "+ transition");
                     }
                     if (ImGui::IsItemActivated()) {
                         selectBrick(i);
@@ -779,7 +779,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                         const float gx0 = geo[static_cast<size_t>(i)].x0, gx1 = geo[static_cast<size_t>(i)].x1;
                         dl->AddLine(ImVec2(gx0, top + 1), ImVec2(gx0, top + rh - 1), IM_COL32(255, 255, 255, 22));
                         const bool inC = winHovered && drag_ == Drag::None && mouse.x >= gx0 + 1.0f && mouse.x < gx1 - 1.0f && mouse.y >= top && mouse.y < top + rh;
-                        dl->AddText(nullptr, 10.0f, ImVec2((gx0 + gx1) * 0.5f - 3.0f, top + rh * 0.5f - 5.0f), WithAlpha(TrackColor(parTrack_), inC ? 200 : 60), "+");
+                        dl->AddText(nullptr, vis::kMinTextPt, ImVec2((gx0 + gx1) * 0.5f - 3.0f, top + rh * 0.5f - 5.0f), WithAlpha(TrackColor(parTrack_), inC ? 200 : 60), "+");
                         if (inC) {
                             Hint("Brick %d has no %s %s row yet. Click to start one, then drag the dots.", i + 1, kTrk[std::clamp(parTrack_, 0, kNumTracks - 1)], AutoParamName(parParam_));
                             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive()) { selectBrick(i); app.AddBrickParamRow(i, parTrack_, parParam_); }
@@ -860,7 +860,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
             for (int i = 0; i < n; ++i) {
                 const float x0 = geo[static_cast<size_t>(i)].x0, x1 = geo[static_cast<size_t>(i)].x1;
                 const char* pn = DynPresetName(proj.songChain[static_cast<size_t>(i)].automation);
-                if (pn && x1 - x0 > 60.0f && rh >= 22.0f) dl->AddText(nullptr, 10.0f, ImVec2(x0 + 6.0f, yTop + yDyn + 2.0f), IM_COL32(220, 224, 236, 170), pn);
+                if (pn && x1 - x0 > 60.0f && rh >= 22.0f) dl->AddText(nullptr, vis::kMinTextPt, ImVec2(x0 + 6.0f, yTop + yDyn + 2.0f), IM_COL32(220, 224, 236, 170), pn);
             }
         }
 
@@ -1113,12 +1113,12 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
     const float fh = ImGui::GetFrameHeight();
     constexpr float kRow = 18.0f;                       // the row of controls under the small captions
     auto at = [&](float x, float y) { ImGui::SetCursorPos(ImVec2(x0 + x, y0 + y)); };
-    auto cap = [&](float x, const char* t, ImU32 c) { dl->AddText(ImGui::GetFont(), 10.0f, ImVec2(org.x + x, org.y + 1.0f), c, t); };
+    auto cap = [&](float x, const char* t, ImU32 c) { dl->AddText(ImGui::GetFont(), vis::kMinTextPt, ImVec2(org.x + x, org.y + 1.0f), c, t); };
     auto sep = [&](float x) { dl->AddLine(ImVec2(org.x + x, org.y), ImVec2(org.x + x, org.y + 88.0f), vis::kLine); };
     auto capUnder = [&](const char* t) {   // a tiny caption centred under the item just drawn
         const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(), ts = ImGui::CalcTextSize(t);
-        const float sc = 9.5f / ImGui::GetFontSize();
-        dl->AddText(ImGui::GetFont(), 9.5f, ImVec2((a.x + b.x) * 0.5f - ts.x * sc * 0.5f, b.y + 1.0f), vis::kTextDim, t);
+        const float sc = vis::kMinTextPt / ImGui::GetFontSize();
+        dl->AddText(ImGui::GetFont(), vis::kMinTextPt, ImVec2((a.x + b.x) * 0.5f - ts.x * sc * 0.5f, b.y + 1.0f), vis::kTextDim, t);
     };
 
     // ---- 1. the brick: title, length, its five actions (pictures), role -------------------------------------------------------------
@@ -1275,7 +1275,7 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
                 if (ImGui::IsItemHovered()) Hint("%s solo on brick %d: only this instrument plays. Press again to bring the others back. The same switch as S in the sequencer.", TrackNameShort(t), i + 1);
                 ImGui::PopID();
             }
-            DrawGroups(app, i, ImVec2(a.x + barsW + 8.0f, a.y), 56.0f, 18.0f, 3.0f, 10.0f);
+            DrawGroups(app, i, ImVec2(a.x + barsW + 8.0f, a.y), 56.0f, 18.0f, 3.0f, vis::kMinTextPt);
         }
         at(xWho + barsW + 8.0f + 2 * 56.0f + 3.0f + 6.0f, kRow + 7.0f);
         if (GlyphTile("##whopre", Glyph::Presets, nullptr, false, colors::kPlay, true, 28.0f, 30.0f)) ImGui::OpenPopup("##whomenu");

@@ -23,6 +23,7 @@
 #include "core/Persistence.h"
 #include "core/SampleLibrary.h"
 #include "ui_desktop/Shell.h"
+#include "ui_desktop/Visual.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,16 +43,21 @@ int g_frame = 0;
 
 // ---- ImGui test-engine hooks: every control drawn in the current frame, with its rectangle and label ----
 namespace {
-struct SeenControl { ImGuiID id = 0; ImRect bb; std::string label; };
+struct SeenControl { ImGuiID id = 0; ImRect bb; std::string label; float textW = 0.0f; float fontPx = 0.0f; ImGuiItemStatusFlags flags = 0; ImGuiID window = 0; };
 std::vector<SeenControl> g_seen;        // this frame
 std::vector<SeenControl> g_lastFrame;   // the frame before (what is on screen now)
 }
 void ImGuiTestEngineHook_ItemAdd(ImGuiContext*, ImGuiID id, const ImRect& bb, const ImGuiLastItemData*) {
-    if (id != 0) g_seen.push_back({id, bb, std::string()});
+    if (id != 0) { SeenControl c{id, bb, std::string()}; if (ImGuiWindow* w = ImGui::GetCurrentWindowRead()) c.window = w->ID; g_seen.push_back(c); }
 }
-void ImGuiTestEngineHook_ItemInfo(ImGuiContext*, ImGuiID id, const char* label, ImGuiItemStatusFlags) {
+void ImGuiTestEngineHook_ItemInfo(ImGuiContext*, ImGuiID id, const char* label, ImGuiItemStatusFlags flags) {
     if (!label) return;
-    for (auto it = g_seen.rbegin(); it != g_seen.rend(); ++it) if (it->id == id) { it->label = label; return; }
+    for (auto it = g_seen.rbegin(); it != g_seen.rend(); ++it) if (it->id == id) {
+        it->label = label; it->flags = flags;
+        it->textW = ImGui::CalcTextSize(label, nullptr, true).x;   // the visible part (before ##), in the font this control is drawn with
+        it->fontPx = ImGui::GetFontSize();
+        return;
+    }
 }
 void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...) {}
 const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return nullptr; }
@@ -100,6 +106,7 @@ struct Runner {
         app.quitRequested = false;   // Cmd+Q / File > Quit only stop the program's loop; here the test goes on
 
         g_seen.clear();
+        t8::desktop::vis::g_cutLabels = 0;   // the C5 fit check looks at the frame drawn now only
         ImGui::GetCurrentContext()->TestEngineHookItems = true;
         ImGui::NewFrame();
         DrawShellFrame(app, panels, fonts);
@@ -169,6 +176,41 @@ struct Runner {
     }
 };
 
+// C5 (person's rule: everything fits, nothing overlaps): on the frame drawn now, every button-like control must show its whole
+// label at no less than vis::kMinTextPt, and no two labelled controls of the same window may cover each other.
+struct FitReport { std::vector<std::string> seen; int problems = 0; };
+FitReport g_fit;
+void CheckFit(const char* where) {
+    auto note = [&](const std::string& msg) {
+        if (std::find(g_fit.seen.begin(), g_fit.seen.end(), msg) != g_fit.seen.end()) return;
+        g_fit.seen.push_back(msg); ++g_fit.problems;
+        std::fprintf(stderr, "UITEST FAIL: %s  (%s)\n", msg.c_str(), where);
+    };
+    auto visible = [](const SeenControl& c) { const size_t h = c.label.find("##"); return c.label.substr(0, h); };
+    std::vector<const SeenControl*> labelled;
+    for (const SeenControl& c : g_lastFrame) {
+        const std::string v = visible(c);
+        if (v.empty() || v.find_first_not_of(' ') == std::string::npos || c.bb.GetWidth() < 1.0f || c.bb.GetHeight() < 1.0f) continue;
+        // checkboxes, sliders, drags, inputs and tree nodes draw their label beside the frame: only plain buttons are measured
+        if (c.flags & (ImGuiItemStatusFlags_Checkable | ImGuiItemStatusFlags_Openable | ImGuiItemStatusFlags_Inputable)) continue;
+        labelled.push_back(&c);
+        if (c.fontPx > 0.0f && c.fontPx + 0.01f < t8::desktop::vis::kMinTextPt) note("text below the minimum size: \"" + v + "\"");
+        if (c.textW > c.bb.GetWidth() + 1.0f && c.bb.GetHeight() < 60.0f) note("label does not fit its button: \"" + v + "\"");
+    }
+    if (t8::desktop::vis::g_cutLabels > 0) {
+        note(std::string("cell label cut even at the minimum size: \"") + t8::desktop::vis::g_lastCutLabel + "\"");
+        t8::desktop::vis::g_cutLabels = 0;
+    }
+    for (size_t i = 0; i < labelled.size(); ++i)
+        for (size_t j = i + 1; j < labelled.size(); ++j) {
+            const SeenControl& a = *labelled[i]; const SeenControl& b = *labelled[j];
+            if (a.window != b.window) continue;
+            const float ox = std::min(a.bb.Max.x, b.bb.Max.x) - std::max(a.bb.Min.x, b.bb.Min.x);
+            const float oy = std::min(a.bb.Max.y, b.bb.Max.y) - std::max(a.bb.Min.y, b.bb.Min.y);
+            if (ox > 2.0f && oy > 2.0f) note("controls overlap: \"" + visible(a) + "\" and \"" + visible(b) + "\"");
+        }
+}
+
 void Tour(Runner& r) {
     AppState& app = r.app;
     const ImVec2 sizes[] = {{1440.0f, 900.0f}, {800.0f, 520.0f}, {2560.0f, 1440.0f}};
@@ -192,8 +234,9 @@ void Tour(Runner& r) {
                         g_phase = ph;
                         app.seqCursorTrack = tr;
                         r.Frames(2);
+                        if (sz.x >= 1440.0f) CheckFit(ph);   // 1440x900 is also what a 1280x800 window lays out (AUTO zoom)
                         if (t == AppState::Tool::None && tab == 1)
-                            for (int mode = 0; mode < 3; ++mode) { app.trackEditMode = mode; r.Frames(2); }
+                            for (int mode = 0; mode < 3; ++mode) { app.trackEditMode = mode; r.Frames(2); if (sz.x >= 1440.0f) CheckFit(ph); }
                         app.trackEditMode = 0;
                     }
                 }
@@ -423,7 +466,8 @@ int main(int argc, char** argv) {
     const bool reached = r.swept >= 100 && (seeds == 0 || (r.clicksOnItems * 5 > r.clicks && r.pressed.size() >= 50));
     if (!reached) std::printf("UITEST FAIL: the clicks did not reach the controls (is the screen drawn?)\n");
     if (app.orphanPopupsClosed > 0) std::printf("UITEST FAIL: %d popup(s) opened under one id and drawn under another (see 'closed a popup that was never drawn' above)\n", app.orphanPopupsClosed);
-    const bool ok = r.lockMisses == 0 && r.badAudio == 0 && r.spaceFails == 0 && app.orphanPopupsClosed == 0 && reached;
+    const bool ok = g_fit.problems == 0 && r.lockMisses == 0 && r.badAudio == 0 && r.spaceFails == 0 && app.orphanPopupsClosed == 0 && reached;
+    std::printf("fit: %d problem(s) (labels cut, text below %.0f pt, overlapping controls)\n", g_fit.problems, t8::desktop::vis::kMinTextPt);
     std::printf("%s\n", ok ? "UI TEST PASSED" : "UI TEST FAILED");
     return ok ? 0 : 1;
 }

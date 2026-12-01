@@ -54,6 +54,12 @@ constexpr ImU32 kLineHi    = IM_COL32(70, 74, 90, 255);    // stronger outlines,
 constexpr ImU32 kGrid      = IM_COL32(255, 255, 255, 14);  // faint graph grid
 
 // -- metrics --------------------------------------------------------------
+// C5 (audit UI-12): no text is drawn smaller than this (in layout points; AUTO zoom shrinks the whole window evenly on a small
+// screen). A label that does not fit gets a shorter name (the full name is in the info line), it is never shrunk below this.
+constexpr float kMinTextPt = 11.0f;
+// Custom-drawn labels that still did not fit at kMinTextPt and had to be cut: t8_uitest fails when this is not 0 (C5 fit check).
+inline int g_cutLabels = 0;
+inline char g_lastCutLabel[64] = "";
 constexpr float kRound     = 5.0f;   // buttons, cells
 constexpr float kRoundWell = 4.0f;   // graph wells
 

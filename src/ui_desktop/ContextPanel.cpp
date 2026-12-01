@@ -639,7 +639,8 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
         if (ms != 0) { app.PushUndo(); ks.mode = ((ks.mode + (ms > 0 ? 1 : -1)) % 3 + 3) % 3; push(); app.SetStatus(std::string("KICK SOURCE ") + kModes[ks.mode]); }
         const bool off = ks.mode == 0;
         ImGui::SameLine(0, 6);
-        int kl = DiscreteCell("klock", "KEY LOCK", ks.keyLock ? "ON" : "OFF", off);
+        int kl = DiscreteCell("klock", "K.LOCK", ks.keyLock ? "ON" : "OFF", off);   // C5: short name, 11 pt
+        if (ImGui::IsItemHovered()) Hint("KEY LOCK: ON = the kick's PITCH follows the project key (its root note), OFF = PITCH is set by hand.");
         if (kl != 0 && !off) { app.PushUndo(); ks.keyLock = !ks.keyLock; push(); }
         ImGui::SameLine(0, 6);
         if (ks.keyLock) std::snprintf(buf, sizeof(buf), "%s %.0fHZ", kKeyNames[std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1)], KickKeyFrequency(app.project.randomizerKeyRoot));
@@ -650,7 +651,8 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
         FloatCell(app, "ksweep", "SWEEP", ks.sweep, 1.0f, 10.0f, 0.1f, buf, [&](float v) { setF(ks.sweep, v); }, off, KickDef().sweep);
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%.0fMS", ks.sweepMs);
-        FloatCell(app, "ksweept", "SWEEP T", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);
+        FloatCell(app, "ksweept", "SW TIME", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);   // C5: short name, 11 pt
+        if (ImGui::IsItemHovered()) Hint("SWEEP TIME: how long the kick's pitch takes to fall from the start to its note.");
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%.0fMS", ks.decayMs);
         FloatCell(app, "kdecay", "LENGTH", ks.decayMs, 80.0f, 1200.0f, 10.0f, buf, [&](float v) { setF(ks.decayMs, v); }, off, KickDef().decayMs);
@@ -922,9 +924,9 @@ void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std
     FloatCell(app, "sgain", "GAIN", static_cast<float>(ed.gainDb), -24.0f, 12.0f, 1.0f, buf, [&](float v) { ed.gainDb = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
     if (ImGui::IsItemHovered()) Hint("Makes this sample quieter or louder before the track's VOLUME (a quiet recording, a hot one).");
     ImGui::SameLine(0, 6);
-    int rv = DiscreteCell("srev", "DIRECT.", ed.reverse ? "REVERSE" : "FORWARD");
+    int rv = DiscreteCell("srev", "DIRECT.", ed.reverse ? "REV" : "FWD");   // C5: short values, 11 pt
     if (rv != 0) { app.PushUndo(); ed.reverse = !ed.reverse; onChange(); }
-    if (ImGui::IsItemHovered()) Hint("REVERSE plays the sample backwards.");
+    if (ImGui::IsItemHovered()) Hint("DIRECTION: FWD = the sample plays forward, REV = backwards.");
     BlockEnd(lastSeparator);
 }
 

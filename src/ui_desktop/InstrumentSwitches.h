@@ -86,7 +86,7 @@ inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, floa
         {"HATS", static_cast<uint16_t>((1u << 3) | (1u << 4)), "HATS: closed + open hat off or on together."},
         {"DROP", 0, "DROP: everything off except kick and bass. Press again to bring the others back as they were."},
         {"MUTE ALL", kMuteAllTracks, "MUTE ALL: every instrument off. Press again to bring them all back."},
-        {"DROP+CHORD", 0, "DROP+CHORD: everything off except kick, bass and chords. Press again to bring the others back as they were.\n(Every mute and solo off in one press: the M and S buttons, or press MUTE ALL twice.)"},
+        {"DROP+CHD", 0, "DROP+CHD (drop + chords): everything off except kick, bass and chords. Press again to bring the others back as they were.\n(Every mute and solo off in one press: the M and S buttons, or press MUTE ALL twice.)"},
     };
     ImGui::PushFont(nullptr, fontSize);   // the longest word, ALL DRUMS, has to fit in the button
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, 2.0f));
@@ -97,11 +97,7 @@ inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, floa
         const G& g = kGroups[i];
         bool hit = false;
         if (i == 3) hit = ToggleButton(g.label, app.SwDropOn(brick), ImVec2(bw, bh));
-        else if (i == 5) {   // the longest label: a little smaller so it fits the same button
-            ImGui::PushFont(nullptr, fontSize * 0.82f);
-            hit = ToggleButton(g.label, app.SwKeepOn(brick, app.kKeepKickBassChord), ImVec2(bw, bh));
-            ImGui::PopFont();
-        }
+        else if (i == 5) hit = ToggleButton(g.label, app.SwKeepOn(brick, app.kKeepKickBassChord), ImVec2(bw, bh));   // C5: a short name, same size
         else hit = ToggleButton(g.label, app.SwGroupMuted(brick, g.bits), ImVec2(bw, bh), ToggleRed());
         using QS = AppState::QueuedSwitch;
         const QS::Kind qk = i == 3 ? QS::Drop : (i == 5 ? QS::Keep : QS::Group);
@@ -136,7 +132,7 @@ inline std::string LiveGroupLabel(const Project::LiveGroup& g) { return g.name.f
 
 // The performer's own mute buttons of LIVE: one column of Project::kNumLiveGroups next to the six group buttons. A set button mutes /
 // brings back its instruments in one press (through LiveSwitch, so NEXT BAR waits for the bar line like the other groups); right-click
-// changes it. The first free slot is "+ MY GROUP", which opens the same little editor. Returns the size it takes.
+// changes it. The first free slot is "+ GROUP", which opens the same little editor. Returns the size it takes.
 inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, float gap, float fontSize = 11.0f) {
     static int editing = -1;   // the slot the editor is open for
     using QS = AppState::QueuedSwitch;
@@ -162,7 +158,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
         } else if (!shownAdd) {
             shownAdd = true;
             ImGui::PushStyleColor(ImGuiCol_Text, vis::kTextDim);
-            if (ImGui::Button("+ MY GROUP##lgAdd", ImVec2(bw, bh))) { editing = i; ImGui::OpenPopup(popupId); }
+            if (ImGui::Button("+ GROUP##lgAdd", ImVec2(bw, bh))) { editing = i; ImGui::OpenPopup(popupId); }
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) Hint("MY GROUP: your own mute button. Pick the instruments it mutes (or take the ones muted now); one press then mutes them all.");
         }
