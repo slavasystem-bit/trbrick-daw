@@ -210,7 +210,8 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
                 dl->AddRectFilled(ImVec2(a.x + 1, sy0), ImVec2(a.x + 5, sy1), IM_COL32(32, 34, 43, 255), 1.5f);
                 const float pk = std::clamp(app.engine.GetMixer().tracks[row].peak.load(std::memory_order_relaxed), 0.0f, 1.0f);
                 const float lvl = (pk > 0.01f && !rowMuted) ? std::clamp(std::sqrt(pk), 0.08f, 1.0f) : 0.0f;
-                dl->AddRectFilled(ImVec2(a.x + 1, sy1 - (sy1 - sy0) * lvl), ImVec2(a.x + 5, sy1), rowMuted ? ColorAlpha(TrackColor(row), 60) : TrackColor(row), 1.5f);
+                const bool clip = pk >= 0.99f && !rowMuted;   // C5: the stripe turns red when this instrument clips
+                dl->AddRectFilled(ImVec2(a.x + 1, sy1 - (sy1 - sy0) * lvl), ImVec2(a.x + 5, sy1), clip ? vis::kDanger : rowMuted ? ColorAlpha(TrackColor(row), 60) : TrackColor(row), 1.5f);
                 if (lvl > 0.0f) dl->AddRectFilled(ImVec2(a.x - 1, sy1 - (sy1 - sy0) * lvl - 1.0f), ImVec2(a.x + 7, sy1), ColorAlpha(TrackColor(row), 40), 2.5f);
                 else dl->AddRectFilled(ImVec2(a.x + 1, sy1 - 2.0f), ImVec2(a.x + 5, sy1), ColorAlpha(TrackColor(row), rowMuted ? 40 : 110), 1.0f);   // a sliver, so every row keeps its colour
             }
@@ -297,9 +298,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             } else {
                 dl->AddRectFilled(p0, p1, inRange ? StepColor(row, s, shadedGroup) : vis::kInset, 4.0f);
             }
-            if (playing && inRange && playStep == col) {
-                dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 230), 4.0f, 0, 2.0f);
-            }
+            if (playing && inRange && playStep == col) vis::DrawPlayhead(dl, p0, p1, s.active);   // C5: the playing step is easy to see from afar
             if (moveActive_ && hovered && inRange && !(row == moveSrcTrack_ && col == moveSrcStep_)) {
                 dl->AddRect(p0, p1, vis::kTeal, 4.0f, 0, 2.0f);
             }

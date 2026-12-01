@@ -265,11 +265,11 @@ void ChainPanel::Draw(AppState& app) {
             // playing marker (small triangle, teal) -- distinct from the amber "being edited" outline
             ImVec2 a = ImGui::GetItemRectMin();
             ImGui::GetWindowDrawList()->AddTriangleFilled(ImVec2(a.x + 4, a.y + 4), ImVec2(a.x + 4, a.y + 12), ImVec2(a.x + 11, a.y + 8), kTeal);
+            const ImVec2 b = ImGui::GetItemRectMax();
+            ImGui::GetWindowDrawList()->AddRect(ImVec2(a.x - 2, a.y - 2), ImVec2(b.x + 2, b.y + 2), vis::kPlaying, 5.0f, 0, 2.0f);   // C5: the playing scene has a teal frame
             const double sp = app.sequencer.SceneProgress();   // v44.40: how far through its loop the playing scene is
-            if (sp >= 0.0) {
-                const ImVec2 b = ImGui::GetItemRectMax();
-                ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 2, b.y - 5.0f), ImVec2(a.x + 2 + (b.x - a.x - 4) * static_cast<float>(sp), b.y - 2.0f), IM_COL32(95, 211, 138, 255), 1.5f);
-            }
+            if (sp >= 0.0)
+                ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 2, b.y - 5.0f), ImVec2(a.x + 2 + (b.x - a.x - 4) * static_cast<float>(sp), b.y - 2.0f), vis::kPlaying, 1.5f);
         }
         if (const int lg = app.SceneGroupOf(i); lg > 0) {   // v44.58: linked scenes: one coloured bar along the top, running through the gap to the next member
             static const ImU32 kLinkCol[6] = {IM_COL32(95, 211, 138, 255), IM_COL32(120, 170, 255, 255), IM_COL32(255, 150, 190, 255), IM_COL32(240, 205, 90, 255), IM_COL32(190, 140, 255, 255), IM_COL32(110, 220, 220, 255)};

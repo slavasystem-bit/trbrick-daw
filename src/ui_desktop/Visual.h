@@ -117,6 +117,12 @@ inline void DrawMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, float peak, bool verti
     dl->AddRect(a, b, kLine, 2.0f);
 }
 
+// C5: the playing step, the same in every grid: a light wash over the cell and a white frame (brighter on a lit step).
+inline void DrawPlayhead(ImDrawList* dl, ImVec2 a, ImVec2 b, bool lit, float round = 4.0f) {
+    dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, lit ? 90 : 34), round);
+    dl->AddRect(a, b, IM_COL32(255, 255, 255, 240), round, 0, 2.0f);
+}
+
 // C5: an instrument panel reads as one device: a slightly lighter band behind its title row, with a line under it.
 inline void DrawDeviceBand(ImDrawList* dl, float x0, float x1, float y0, float y1) {
     dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(255, 255, 255, 14), IM_COL32(255, 255, 255, 14), IM_COL32(255, 255, 255, 4), IM_COL32(255, 255, 255, 4));
