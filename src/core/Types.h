@@ -179,8 +179,12 @@ struct SampleEdit {
     int8_t fineCents = 0;     // -100..100
     int8_t gainDb = 0;        // -24..12
     bool reverse = false;
-    bool IsDefault() const { return start == 0.0f && length == 1.0f && attackMs == 0.0f && fineCents == 0 && gainDb == 0 && !reverse; }
-    bool operator==(const SampleEdit& o) const { return start == o.start && length == o.length && attackMs == o.attackMs && fineCents == o.fineCents && gainDb == o.gainDb && reverse == o.reverse; }
+    // Sample KEY on a drum track (format 21): the track plays copies of its kit samples shifted by this many semitones that keep their
+    // length, put into the scene's kit bank by AppState::SyncSceneKits (made off the audio thread). Saved as drumKey=, not in sedit=.
+    // The SAMPLER and the SAMPLE engines keep their KEY in their own patch; there this field is not used.
+    int8_t keySemi = 0;       // -12..12
+    bool IsDefault() const { return start == 0.0f && length == 1.0f && attackMs == 0.0f && fineCents == 0 && gainDb == 0 && !reverse; }   // the sedit= fields (not KEY)
+    bool operator==(const SampleEdit& o) const { return start == o.start && length == o.length && attackMs == o.attackMs && fineCents == o.fineCents && gainDb == o.gainDb && reverse == o.reverse && keySemi == o.keySemi; }
     bool operator!=(const SampleEdit& o) const { return !(*this == o); }
 };
 
@@ -507,6 +511,8 @@ struct SynthSample {
     uint8_t slices = 8;                 // 4 / 8 / 16 / 32, 0 = HITS
     uint8_t markCount = 0;
     uint8_t reverse = 0;
+    int8_t keySemi = 0;                 // Sample KEY (format 21): -12..12 semitones that keep the length (AppState::SampleForKey makes the copy)
+    uint8_t pad_[3] = {};               // explicit, so that the struct has no padding bytes of unknown value
     // Writes the name (cut to what fits, the rest of the array cleared so that memcmp of two patches stays meaningful).
     void SetFile(const std::string& f) {
         std::memset(file, 0, sizeof(file));
@@ -636,7 +642,7 @@ struct SamplerPatch {
     float lfoRate = 2.0f;        // 0.05..20 Hz
     float lfoDepth = 0.3f;       // 0..1
     uint8_t lfoShape = 0;        // 0 SINE, 1 TRIANGLE, 2 SAW, 3 SQUARE
-    // Sample KEY (format 18): the SAMPLER track plays a copy of the sample shifted by this many semitones that keeps its length (and so
+    // Sample KEY (format 18; the SAMPLE engines of the synths too since format 21): the SAMPLER track plays a copy of the sample shifted by this many semitones that keeps its length (and so
     // its tempo), prepared off the audio thread (core/PitchShift.h, AppState::SampleForKey). Notes, ROOT and FINE still pitch it like a record.
     int8_t keySemi = 0;          // -12..12
     bool EnvLfoIsDefault() const { return envDecay == 0.3f && sustain == 1.0f && release == kSamplerReleaseEnd && lfoTarget == 0 && lfoRate == 2.0f && lfoDepth == 0.3f && lfoShape == 0; }
@@ -657,11 +663,13 @@ struct SamplerPatch {
 inline void FillSamplerPatch(SamplerPatch& p, const SynthSample& s) {   // everything but the file name (no allocation: for the audio thread)
     p.root = s.root; p.start = s.start; p.attackMs = 0.0f; p.decay = s.decay; p.poly = false; p.reverse = s.reverse != 0;
     p.tuneCents = s.tuneCents; p.gainDb = s.gainDb; p.mode = s.mode; p.slices = s.slices; p.markCount = s.markCount; p.marks = s.marks; p.fitBars = s.fitBars;
+    p.keySemi = s.keySemi;
 }
 inline SamplerPatch ToSamplerPatch(const SynthSample& s) { SamplerPatch p; FillSamplerPatch(p, s); p.file = s.File(); return p; }
 inline void FromSamplerPatch(SynthSample& s, const SamplerPatch& p) {
     s.SetFile(p.file); s.root = p.root; s.start = p.start; s.decay = p.decay; s.reverse = p.reverse ? 1 : 0;
     s.tuneCents = p.tuneCents; s.gainDb = p.gainDb; s.mode = p.mode; s.slices = p.slices; s.markCount = p.markCount; s.marks = p.marks; s.fitBars = p.fitBars;
+    s.keySemi = static_cast<int8_t>(std::clamp<int>(p.keySemi, -12, 12));
 }
 
 // C2 (CHORD LAB v2, the PLAY layer): HOW the chords of a scene sound. The chord steps hold only WHAT sounds (the notes and how long);

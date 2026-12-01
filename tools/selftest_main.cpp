@@ -5719,6 +5719,78 @@ int main(int argc, char** argv) {
         check(slurp("src/ui_desktop/DocumentDialogs.cpp").find("ImGuiKey_DownArrow") != std::string::npos, "u7: the Open list can be driven with the arrow keys");
     }
 
+    // ---- format 21: the sample KEY of a drum track (shifted copies in the scene's bank) and of the SAMPLE engine of a synth ----
+    {
+        AppState da; da.engine.Init(kSampleRate); da.sequencer.Init(&da.engine, &da.project);
+        Project& pj = da.project; pj.kitFolder = "kits/909";
+        da.SyncSceneKits(true); da.sequencer.ApplySceneSound(0);
+        const auto b909 = da.KitBank("kits/909");
+        check(b909 && da.engine.GetKit()->CurrentBank() == b909 && !b909->variants[1].empty(), "drum KEY: without KEY the scene plays the kit itself");
+        pj.patterns[0].tracks[1].edit.keySemi = 5;
+        da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);   // no shifter thread: made at once
+        const auto k5 = da.engine.GetKit()->CurrentBank();
+        bool sameShape = k5 && k5 != b909 && k5->variants[1].size() == b909->variants[1].size() && k5->names[1] == b909->names[1];
+        bool differs = sameShape;
+        for (size_t v = 0; sameShape && v < b909->variants[1].size(); ++v) {
+            const auto& a = k5->variants[1][v]; const auto& b = b909->variants[1][v];
+            sameShape = a && b && a->frames() == b->frames() && a->channels == b->channels && a->sampleRate == b->sampleRate;
+            if (sameShape && a->data == b->data) differs = false;
+        }
+        check(sameShape && differs, "drum KEY: the snare plays shifted copies of every variant, each as long as the original");
+        check(k5 && k5->variants[0] == b909->variants[0] && k5->variants[3] == b909->variants[3], "drum KEY: the other drums keep the kit's own samples");
+        pj.patterns[0].tracks[0].edit.keySemi = 3; pj.patterns[0].kick.mode = 1;   // the built-in kick alone: nothing to shift
+        da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);
+        check(da.engine.GetKit()->CurrentBank()->variants[0] == b909->variants[0] && da.drumShift_.size() == 1, "drum KEY: SOURCE SYNTH makes no copy of the kick");
+        pj.patterns[0].tracks[0].edit.keySemi = 0; pj.patterns[0].kick.mode = 0;
+        da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);
+        const auto k5b = da.engine.GetKit()->CurrentBank();
+        da.shifter.Start();
+        pj.patterns[0].tracks[1].edit.keySemi = 2;
+        da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);
+        check(da.DrumShiftPendingFor(0, 1) && da.engine.GetKit()->CurrentBank() == k5b, "drum KEY: a new KEY is made in the background, the old sound keeps playing");
+        pj.patterns[0].tracks[1].edit.keySemi = 7;
+        da.SyncSceneKits();
+        for (int i = 0; i < 4000 && (da.shifter.Busy() > 0 || da.drumShiftDone_); ++i) { da.shifter.Poll(); da.SyncSceneKits(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        da.sequencer.ApplySceneSound(0);
+        const auto k7 = da.engine.GetKit()->CurrentBank();
+        check(k7 && k7 != k5b && k7->variants[1] != k5b->variants[1] && k7->variants[1] != b909->variants[1] && da.drumShift_.size() == 1 && !da.DrumShiftPendingFor(0, 1),
+              "drum KEY: only the last value turned to is kept (2 dropped, 5 retired)");
+        pj.patterns[0].tracks[1].edit.keySemi = 0;
+        da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);
+        check(da.engine.GetKit()->CurrentBank()->variants[1] == b909->variants[1] && da.drumShift_.empty(), "drum KEY: back to 0, the kit's own samples play");
+        // the SAMPLE engine of a synth: its KEY makes a copy like the sampler's
+        const std::string sdir = "selftest_keyall_tmp";
+        std::filesystem::remove_all(sdir); std::filesystem::create_directories(sdir + "/samples");
+        {
+            std::vector<float> tone(kSampleRate / 2 * 2);
+            for (size_t i = 0; i < tone.size() / 2; ++i) tone[i * 2] = tone[i * 2 + 1] = 0.4f * std::sin(6.2831853f * 220.0f * static_cast<float>(i) / kSampleRate);
+            WriteWavPCM16(sdir + "/samples/t.wav", tone, 2, kSampleRate);
+        }
+        da.projectPath = sdir + "/p.t8proj";
+        SynthPatch& spx = pj.patterns[0].synthPatches[0];
+        spx.engineType = SynthEngineType::Sample; spx.sample.SetFile("t.wav");
+        da.SyncSceneSamples(true); da.loader.FinishAllForTest(); da.SyncSceneSamples();
+        const SamplePtr tfile = da.SampleFor("t.wav");
+        check(tfile && da.engine.SynthSampleCurrent(0) == tfile, "synth KEY: without KEY the SAMPLE engine plays the file");
+        spx.sample.keySemi = -4;
+        for (int i = 0; i < 4000 && (da.shifter.Busy() > 0 || da.samplesDirty_ || da.engine.SynthSampleCurrent(0) == tfile); ++i) { da.shifter.Poll(); da.SyncSceneSamples(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        const SamplePtr ts = da.engine.SynthSampleCurrent(0);
+        check(ts && ts != tfile && SameSampleSource(ts, tfile) && ts->data != tfile->data && da.ShiftPending("t.wav", -4) == false, "synth KEY: the SAMPLE engine plays a shifted copy of the same length");
+        check(ToSamplerPatch(spx.sample).keySemi == -4, "synth KEY: the editor sees the synth's KEY");
+        spx.sample.keySemi = 0; da.SyncSceneSamples();
+        check(da.engine.SynthSampleCurrent(0) == tfile, "synth KEY: back to 0, the file itself plays");
+        da.CancelShifts(); da.shifter.Stop();
+        // save / load: drumKey= and ky in sample=
+        pj.patterns[0].tracks[2].edit.keySemi = -6; spx.sample.keySemi = 9;
+        const std::string txt = ProjectToString(pj);
+        check(txt.find("drumKey=-6") != std::string::npos && txt.find("ky:9") != std::string::npos, "KEY: a drum's and a synth's KEY are written to the file");
+        check(SaveProject(pj, sdir + "/p.t8proj", false), "KEY: the project is saved");
+        Project back;
+        check(LoadProject(back, sdir + "/p.t8proj") && back.patterns[0].tracks[2].edit.keySemi == -6 && back.patterns[0].synthPatches[0].sample.keySemi == 9 && back.patterns[0].tracks[1].edit.keySemi == 0,
+              "KEY: they come back when the project is opened");
+        std::filesystem::remove_all(sdir);
+    }
+
     // ---- v44.26: one drum can play from a kit of its own ----
     {
         AppState da; da.engine.Init(kSampleRate); da.sequencer.Init(&da.engine, &da.project);

@@ -4,6 +4,7 @@
 // Method: WSOLA time-stretch by f = 2^(semitones / 12) (frames of ~40 ms laid with 50 % Hann overlap, each placed within +-10 ms of
 // its nominal spot where its waveform best continues the previous frame), then a band-limited resample by f back to the old length.
 // Light and good on loops, vocals, pads and bass within a few semitones; large shifts smear drum hits a little (honest limit).
+// Drum one-shots (the KEY of a drum track): the start of the sample counts as a hit, so the attack keeps its shape.
 #include "Resample.h"
 #include <algorithm>
 #include <atomic>
@@ -69,6 +70,10 @@ inline std::vector<float> PitchShiftKeepLength(const std::vector<float>& src, in
             const double before = 0.5 * (m[static_cast<size_t>(bl - 1)] + m[static_cast<size_t>(std::max(0, bl - 2))]);
             return m[static_cast<size_t>(bl)] > 6.3 * before + 1e-5 * kBlock;
         };
+        // A sample that starts with sound (a drum hit, a loop cut on its first beat) starts with a hit: laid untouched by its own frame,
+        // so its first ~20 ms keep their exact shape. Without this the attack of a one-shot came only from overlapping frames and lost
+        // its first part (a clap pitched down lost its first burst and sounded ~35 ms late). A real hit found within Hs takes its place.
+        if (Energy(mono.data(), pad, std::min(kBlock, n)) > 1e-5 * kBlock) hits.push_back(pad);
         for (int bl = 1; bl < blocks; ++bl) {
             if (!jump(e, bl) && !jump(d, bl)) continue;
             const int b0 = pad + bl * kBlock;
@@ -80,6 +85,7 @@ inline std::vector<float> PitchShiftKeepLength(const std::vector<float>& src, in
             for (int j = -kBlock / 2; j < kBlock; ++j) if (dv(b0 + j) > 0.2f * peak) { o = b0 + j; break; }
             o = std::max(pad, o - 32);   // a hair before, so the very start of the attack is in the hit's frame
             if (hits.empty() || o - hits.back() >= Hs) hits.push_back(o);
+            else if (hits.size() == 1 && hits[0] == pad && o > pad) hits[0] = o;   // a hit just after the start: that one is the attack
         }
     }
     const int stretched = static_cast<int>(std::ceil(n * f));
