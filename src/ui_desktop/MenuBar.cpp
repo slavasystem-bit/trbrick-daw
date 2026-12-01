@@ -15,7 +15,6 @@
 namespace t8::desktop {
 
 namespace {
-const ImVec4 kAmber(0.95f, 0.64f, 0.24f, 1.0f);
 
 
 // MenuItem with a shortcut text ("Cmd+S"), a hint for the info line and an enabled flag. Returns true when chosen.
@@ -214,7 +213,7 @@ void MenuBar::DrawAudioDialog(AppState& app) {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.38f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("AudioDialog", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
         const char* kDefaultName = "System default (follows the Mac)";
-        ImGui::TextColored(kAmber, "Audio");
+        ImGui::TextColored(vis::kTextV, "Audio");
         ImGui::TextDisabled("Remembered between launches. Changing anything restarts the sound for a moment (a running recording gets a short gap).");
         ImGui::Spacing();
 
@@ -258,7 +257,7 @@ void MenuBar::DrawAudioDialog(AppState& app) {
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(vis::kRed), "Now: no output device found. The program tries again every few seconds.");
         } else {
             if (app.audioOnFallback)
-                ImGui::TextColored(kAmber, "\"%s\" is not plugged in or could not be opened: playing on the system output.", app.audioOutputChoice.c_str());
+                ImGui::TextColored(vis::kTextV, "\"%s\" is not plugged in or could not be opened: playing on the system output.", app.audioOutputChoice.c_str());
             const int frames = mx.audioBufferFrames.load(std::memory_order_relaxed) > 0 ? mx.audioBufferFrames.load(std::memory_order_relaxed) : app.audioOpenedFrames;
             const unsigned drops = mx.audioXruns.load(std::memory_order_relaxed);
             char dropText[48];
@@ -284,7 +283,7 @@ void MenuBar::DrawVersionsDialog(AppState& app) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.38f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("VersionsDialog", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
-        ImGui::TextColored(kAmber, "Versions of \"%s\"", userdirs::ProjectDisplayName(app.projectPath).c_str());
+        ImGui::TextColored(vis::kTextV, "Versions of \"%s\"", userdirs::ProjectDisplayName(app.projectPath).c_str());
         ImGui::TextDisabled("Dated copies the program makes when a project is opened and before the first save of a session.");
         ImGui::BeginChild("##verlist", ImVec2(460, 170), ImGuiChildFlags_Borders);
         if (backups_.empty()) ImGui::TextDisabled("(no versions yet - they are made automatically)");
@@ -294,7 +293,7 @@ void MenuBar::DrawVersionsDialog(AppState& app) {
         }
         ImGui::EndChild();
         if (!restoreArmed_.empty()) {
-            ImGui::TextColored(kAmber, "Replace the open project with the version of %s?", BackupLabel(restoreArmed_).c_str());
+            ImGui::TextColored(vis::kTextV, "Replace the open project with the version of %s?", BackupLabel(restoreArmed_).c_str());
             ImGui::TextDisabled("The project file becomes this version. Changes you have not saved are lost.");
             if (ImGui::Button("RESTORE", ImVec2(120, 0))) {
                 app.RestoreBackupFile(restoreArmed_);   // takes the scene lock only for the short swaps (LIVE-4)
@@ -318,7 +317,7 @@ void MenuBar::DrawBeatsDialog(AppState& app) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.38f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("BeatsDialog", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
-        ImGui::TextColored(kAmber, "My Beats");
+        ImGui::TextColored(vis::kTextV, "My Beats");
         ImGui::TextDisabled("Save the drums of the edited scene, reuse them anywhere. Same name = update that beat.");
         ImGui::SetNextItemWidth(250);
         const bool beatEnter = ImGui::InputTextWithHint("##newbeat", "beat name", newBeat_, sizeof(newBeat_), ImGuiInputTextFlags_EnterReturnsTrue);

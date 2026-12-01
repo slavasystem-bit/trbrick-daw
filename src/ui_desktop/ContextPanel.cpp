@@ -35,7 +35,6 @@ namespace t8::desktop {
 
 namespace {
 
-constexpr ImVec4 kAmberV(0.95f, 0.64f, 0.24f, 1.0f);
 
 // ---- patch-param presentation ------------------------------------------
 
@@ -224,7 +223,7 @@ void ContextPanel::PatchCell(AppState& app, int ti, int paramIndex) {
 
 void ContextPanel::BlockBegin(const char* title) {
     ImGui::BeginGroup();
-    ImGui::TextColored(kAmberV, "%s", title);
+    ImGui::TextColored(vis::kHeadingV, "%s", title);
 }
 
 void ContextPanel::BlockEnd(bool separator) {
@@ -1473,7 +1472,7 @@ void ContextPanel::DrawChords(AppState& app, int ti) {
         // Written chords never change by themselves when the key / scale changes.
         const Pattern& cpat = app.CurrentPattern();
         if (app.SceneChordsOutOfKey(cpat)) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.64f, 0.24f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, vis::kOnV);
             ImGui::TextUnformatted("chords here were written in");
             ImGui::SameLine(0, 4);
             ImGui::Text("%s %s", kKeyNames[std::clamp<int>(app.ChordsSrcKey(cpat), 0, kNumKeys - 1)], kScaleNames[std::clamp<int>(app.ChordsSrcScale(cpat), 0, kNumScales - 1)]);

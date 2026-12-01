@@ -198,7 +198,7 @@ void MixLabPanel::Draw(AppState& app, float width, float /*height*/) {
         if (ToggleButton("FREQUENCIES", view_ == 0, ImVec2(106, 0), ToggleTab())) view_ = 0;
         if (ImGui::IsItemHovered()) Hint("FREQUENCIES: where instruments fight for the same frequencies, and what to turn to make room.");
         ImGui::SameLine(0, 4);
-        if (ToggleButton("SIDECHAIN", view_ == 1, ImVec2(96, 0), ToggleTeal())) view_ = 1;
+        if (ToggleButton("SIDECHAIN", view_ == 1, ImVec2(96, 0), ToggleTab())) view_ = 1;
         if (ImGui::IsItemHovered()) Hint("SIDECHAIN: one hit turns other instruments down for a moment (up to 4 pumps, any source, any instruments).");
     };
     if (view_ == 1) {
@@ -240,7 +240,7 @@ void MixLabPanel::Draw(AppState& app, float width, float /*height*/) {
     for (int i = 0; i < 3; ++i) { if (i) ImGui::SameLine(0, 4); if (ToggleButton(kFilt[i], filter_ == i, ImVec2(i == 2 ? 74 : 54, 0), ToggleTab())) filter_ = i; }
     if (ImGui::IsItemHovered()) Hint("Which instruments are drawn on the map.");
     ImGui::SameLine(0, 10);
-    if (ToggleButton(masking_ ? "OVERLAPS ON" : "OVERLAPS OFF", masking_, ImVec2(112, 0), ToggleTeal())) masking_ = !masking_;
+    if (ToggleButton(masking_ ? "OVERLAPS ON" : "OVERLAPS OFF", masking_, ImVec2(112, 0))) masking_ = !masking_;
     if (ImGui::IsItemHovered()) Hint("Red zones on the map = the places where two or more instruments are about equally loud.");
     ImGui::Dummy(ImVec2(0, 2));
 
@@ -459,10 +459,10 @@ void MixLabPanel::DrawCards(AppState& app, float w, float h) {
         if (ImGui::IsItemHovered()) Hint("Hear only the instruments that collide here (a temporary solo - it is put back when you press again or leave the tab).");
         ImGui::SameLine(0, 6);
         if (tried) {
-            if (ToggleButton("TRIED", true, ImVec2(120, 24), ToggleTeal())) {}
+            if (ToggleButton("TRIED", true, ImVec2(120, 24))) {}
             if (ImGui::IsItemHovered()) Hint("This fix is on. Use A / B below to compare, KEEP FIXES to stay, UNDO ALL to take everything back.");
         } else {
-            if (ToggleButton("TRY IT (A / B)", false, ImVec2(120, 24), ToggleTeal()) && s.fix.kind != MixFix::Kind::None) { lab_.selectedSpot = static_cast<int>(i); TryFix(app, static_cast<int>(i)); }
+            if (ToggleButton("TRY IT (A / B)", false, ImVec2(120, 24)) && s.fix.kind != MixFix::Kind::None) { lab_.selectedSpot = static_cast<int>(i); TryFix(app, static_cast<int>(i)); }
             if (ImGui::IsItemHovered()) Hint("Make this one change now and listen: %s. Nothing is lost - A / B and UNDO ALL put it back.", s.fix.text.c_str());
         }
         ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ch + 8.0f));
@@ -583,7 +583,7 @@ void MixLabPanel::DrawAB(AppState& app, float w, float h) {
     ImGui::SameLine(0, 6);
     if (ToggleButton("B  with fixes", any && lab_.showB, ImVec2(bw, 24), ToggleTab())) SetAB(app, true);
     ImGui::SameLine(0, 6);
-    if (ToggleButton("KEEP FIXES", false, ImVec2(bw, 24), ToggleTeal()) && any) {
+    if (ToggleButton("KEEP FIXES", false, ImVec2(bw, 24)) && any) {
         if (!lab_.showB) { lab_.showB = true; ApplySnaps(app, true); }
         lab_.TriedFixes().clear(); lab_.showB = false;
         base_ = cur_; baseRep_ = curRep_;
@@ -594,7 +594,7 @@ void MixLabPanel::DrawAB(AppState& app, float w, float h) {
     if (ToggleButton("UNDO ALL", false, ImVec2(bw, 24), ToggleRed()) && any) UndoAll(app);
     if (ImGui::IsItemHovered()) Hint("Put every instrument back to how it was before you pressed TRY IT.");
     ImGui::SetCursorScreenPos(ImVec2(wp.x + 10, wp.y + 58));
-    if (ToggleButton("APPLY TO ALL", false, ImVec2(w * 0.40f, 24), ToggleTeal())) ApplyAll(app, -1);
+    if (ToggleButton("APPLY TO ALL", false, ImVec2(w * 0.40f, 24))) ApplyAll(app, -1);
     if (ImGui::IsItemHovered()) Hint("Keep what you changed here and copy those instruments' LEVEL, PAN and EQ into every other scene and brick, so the whole track gets the same fix. Sends, FX and notes are not touched. Each scene gets its own Undo step.");
     ImGui::SameLine(0, 6);
     if (ToggleButton(applyChainOnly_ ? "ONLY THE TRACK" : "ALL SCENES + BRICKS", applyChainOnly_, ImVec2(w - 20.0f - w * 0.40f - 6.0f, 24), ToggleTab())) applyChainOnly_ = !applyChainOnly_;
@@ -639,7 +639,7 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
     if (ToggleButton("FLAT", false, ImVec2(64, 22))) EditStrip(app, chan_, [](Track& t) { t.eqHpfHz = 20.0f; t.eqLowDb = 0.0f; t.eqMidDb = 0.0f; t.eqHighDb = 0.0f; });
     if (ImGui::IsItemHovered()) Hint("Take the EQ of this instrument back to flat (it stays an A / B change until you keep it).");
     ImGui::SameLine(0, 6);
-    if (ToggleButton("TO ALL SCENES", false, ImVec2(112, 22), ToggleTeal())) ApplyAll(app, chan_);
+    if (ToggleButton("TO ALL SCENES", false, ImVec2(112, 22))) ApplyAll(app, chan_);
     if (ImGui::IsItemHovered()) Hint("Copy this instrument's LEVEL, PAN and EQ into every other scene and brick (see the scope switch under A / B). Each scene gets its own Undo step.");
 
     // EQ: the shared picture (EqWidget.h, the same as the CHANNEL tab of the instrument block), here big and over the instrument's

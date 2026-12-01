@@ -101,7 +101,7 @@ void ListBrowser::Draw(int curId, const Fn& onClick, const Fn& onPick, const Fn&
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // ---- top bar ----
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "%s", cfg_.title.c_str());
+    ImGui::TextColored(vis::kHeadingV, "%s", cfg_.title.c_str());
     ImGui::SameLine(0, 18);
     if (focusSearch_) { ImGui::SetKeyboardFocusHere(); focusSearch_ = false; }
     ImGui::SetNextItemWidth(250.0f);

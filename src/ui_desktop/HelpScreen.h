@@ -16,7 +16,7 @@ inline void DrawHelpScreen(AppState& app) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) app.helpOpen = false;
         struct Row { const char* gesture; const char* meaning; };
         auto table = [&](const char* title, const Row* rows, int n) {
-            ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "%s", title);
+            ImGui::TextColored(vis::kHeadingV, "%s", title);
             if (ImGui::BeginTable(title, 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
                 ImGui::TableSetupColumn("g", ImGuiTableColumnFlags_WidthFixed, 190.0f);
                 ImGui::TableSetupColumn("m", ImGuiTableColumnFlags_WidthStretch);

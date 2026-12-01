@@ -211,7 +211,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
         if (ImGui::InputTextWithHint("##lgName", autoName.empty() ? "pick instruments" : autoName.c_str(), buf, sizeof(buf), ImGuiInputTextFlags_CharsUppercase)) name = buf;
         if (ImGui::IsItemHovered()) Hint("The word on the button. Empty = made from its instruments (%s).", autoName.empty() ? "none yet" : autoName.c_str());
         if (bits != cur.bits || name != cur.name) app.SetLiveGroup(editing, bits, name);
-        if (ToggleButton("DONE##lg", true, ImVec2(70, 0), ToggleTeal())) ImGui::CloseCurrentPopup();
+        if (ToggleButton("DONE##lg", true, ImVec2(70, 0))) ImGui::CloseCurrentPopup();
         ImGui::SameLine(0, 6);
         if (ImGui::Button("DELETE##lg", ImVec2(70, 0))) { app.SetLiveGroup(editing, 0, std::string()); app.SetStatus("MY GROUP BUTTON DELETED"); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();

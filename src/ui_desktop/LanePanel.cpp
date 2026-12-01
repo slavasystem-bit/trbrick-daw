@@ -36,7 +36,7 @@ void LanePanel::Draw(AppState& app, const LiveLayout& layout) {
     if (ImGui::IsItemHovered()) Hint("Close the lanes and bring the mixer back");
     ImGui::SameLine(0, 8);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "LANES");
+    ImGui::TextColored(vis::kHeadingV, "LANES");
     ImGui::SameLine(0, 6);
     {   // v44.37: the instrument's pictogram before its name
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -113,7 +113,7 @@ void LanePanel::DrawSwingTab(AppState& app, int ti, float top, float height, flo
     // ---- pattern swing ----
     ImGui::SetCursorPos(ImVec2(x0, top));
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SCENE SWING");
+    ImGui::TextColored(vis::kHeadingV, "SCENE SWING");
     ImGui::SameLine(0, 10);
     {
         float pct = static_cast<float>(std::lround(pat.swing * 100.0f));
@@ -156,7 +156,7 @@ void LanePanel::DrawSwingTab(AppState& app, int ti, float top, float height, flo
 
     if (pat.stepsPerBeat == 3 || pat.stepsPerBeat == 6) {
         ImGui::SetCursorPosX(x0);
-        ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "Swing is not used on the triplet grids (they have their own shuffle).");
+        ImGui::TextColored(vis::kTextV, "Swing is not used on the triplet grids (they have their own shuffle).");
     }
 
     // ---- preview: where the hits of this track land on the 16-step page ----

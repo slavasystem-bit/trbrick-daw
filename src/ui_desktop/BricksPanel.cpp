@@ -90,7 +90,6 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
     Project& proj = app.project;
     ImGuiIO& io = ImGui::GetIO();
     ImGui::PushID("BricksPanel");
-    const ImVec4 amber(0.95f, 0.64f, 0.24f, 1.0f);
     const bool songOn = app.sequencer.IsSongModeActive();
     const bool playing = app.sequencer.IsPlaying();
     const int playingPos = songOn && playing ? app.sequencer.SongChainPos() : -1;
@@ -118,7 +117,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
     startBar[static_cast<size_t>(n)] = totalBars;
 
     // ---- top bar: the player and the brick actions -------------------------------------------------------------------------
-    ImGui::TextColored(amber, "TRACK");
+    ImGui::TextColored(vis::kHeadingV, "TRACK");
     ImGui::SameLine(0, 10);
     if (n > 0) ImGui::TextDisabled("%d brick%s  %.4g bar%s  %d:%02d", n, n == 1 ? "" : "s", totalBars, totalBars == 1.0 ? "" : "s", static_cast<int>(totalSec) / 60, static_cast<int>(totalSec) % 60);
     else ImGui::TextDisabled("no bricks yet");
@@ -126,12 +125,12 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
     ImGui::SameLine(0, 16);
     // v44.28: the one player (PLAY is in the header, Space): LOOP keeps the selected brick / bricks going round, |< goes to the first brick (Home)
     ImGui::BeginDisabled(n == 0);
-    if (ToggleButton("LOOP", app.loopOn, ImVec2(52, 0), ToggleTeal())) app.SetLoop(!app.loopOn);
+    if (ToggleButton("LOOP", app.loopOn, ImVec2(52, 0))) app.SetLoop(!app.loopOn);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("LOOP on: PLAY (Space) keeps the selected brick (or the selected bricks) going round; with ALL on, the whole track goes round.\nLOOP off: PLAY runs the bricks in order from the selected one and stops at the end of the track.\nClick another brick while it plays: you edit it, the music does not jump. Double-click a brick to play from it.");
     ImGui::SameLine(0, 4);
     ImGui::BeginDisabled(n < 2 || !app.loopOn);
-    if (ToggleButton("ALL", app.loopAll && app.loopOn, ImVec2(40, 0), ToggleTeal())) app.SetLoopAll(!app.loopAll);
+    if (ToggleButton("ALL", app.loopAll && app.loopOn, ImVec2(40, 0))) app.SetLoopAll(!app.loopAll);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("ALL: with LOOP on, the WHOLE track goes round, with the transitions between the bricks, however you select or edit bricks.\nClick a brick to edit it: the music does not jump and the loop stays the whole track. Double-click a brick to start playing from it.");
     ImGui::SameLine(0, 4);
@@ -1087,12 +1086,11 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
     (void)chain;
     SceneLock lock(app.sequencer.PatternMutex(), "BRICK INSPECTOR");
     Project& proj = app.project;
-    const ImVec4 amber(0.95f, 0.64f, 0.24f, 1.0f);
     ImGui::PushID("Inspector");
     const int n = std::clamp(proj.songChainLength, 0, kMaxChainSteps);
     const int i = app.BrickForTransport();
     if (n == 0 || i < 0 || i >= n) {
-        ImGui::TextColored(amber, "BRICK");
+        ImGui::TextColored(vis::kHeadingV, "BRICK");
         ImGui::SameLine(0, 10);
         ImGui::TextDisabled(n == 0 ? "No bricks yet. Make a loop on LIVE and press THROW ONTO THE TRACK, or add a scene with + on the strip - the settings of the brick appear here." : "Click a brick above to see and change what it does.");
         ImGui::PopID();
@@ -1127,7 +1125,7 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
     constexpr float kActW = 26.0f, kActGap = 3.0f;
     const float xPlay = 5 * kActW + 4 * kActGap + 22.0f;   // the columns start after the left column
     at(0, 0);
-    ImGui::TextColored(amber, "BRICK %d", i + 1);
+    ImGui::TextColored(vis::kHeadingV, "BRICK %d", i + 1);
     ImGui::SameLine(0, 8);
     ImGui::TextDisabled("%.4g bar%s  %.1f s", ChainStepBars(pat, cs), ChainStepBars(pat, cs) == 1.0 ? "" : "s", ChainStepSeconds(pat, cs));
     at(0, 22);

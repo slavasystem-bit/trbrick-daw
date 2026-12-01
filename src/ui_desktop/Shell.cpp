@@ -160,14 +160,14 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         const float headerH = 42.0f, liveChainH = 104.0f, liveCtxH = 214.0f, liveBottomH = 132.0f, trackInspH = BricksPanel::InspectorHeight();
         const ImGuiWindowFlags fixedFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         // LIVE (the program opens here): jam. Scene pads + chord bank, the editor, the instrument block, RANDOM / KIT + LIVE.
-        // "where am I": LIVE is amber, TRACK is teal (tab, line under it and the label of the editor)
+        // "where am I": the selected tab is amber (C5: on both tabs; teal means "playing" only, the play dot and PLAYING label)
         auto tabHue = [](const ImVec4& bg, const ImVec4& line) {
             ImGui::PushStyleColor(ImGuiCol_TabSelected, bg); ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, bg); ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, line);
         };
         // v44.51: the CHORD LAB child, shared by LIVE and TRACK (`rest` = the height it gets)
         auto drawChordLabChild = [&](float rest) {
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 6));
-                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.72f, 0.65f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Border, vis::kChordV);   // C5: chords are violet
                 ImGui::BeginChild("ChordLabChild", ImVec2(0, std::max(250.0f, rest)), ImGuiChildFlags_Borders, fixedFlags);
                 ImGui::PopStyleColor();
                 p.chordLabPanel.SetSoundBody([&](AppState& a) {   // the SOUND view: the instrument block of the chord track, drawn as everywhere else
@@ -189,7 +189,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         // C1 (UI-1): MIX LAB, CHORD LAB and MASTER FX open the same way: in the room under the header of LIVE or TRACK, with one
         // strip on top (name, what it does, key, x). The tab under them stays selected; Esc, the same key or x closes.
         auto toolColor = [](AppState::Tool t) {
-            return t == AppState::Tool::MixLab ? ImVec4(0.70f, 0.55f, 0.95f, 1.0f) : t == AppState::Tool::ChordLab ? ImVec4(0.30f, 0.72f, 0.65f, 1.0f) : ImVec4(0.95f, 0.64f, 0.24f, 1.0f);
+            return t == AppState::Tool::MixLab ? vis::kOnV : t == AppState::Tool::ChordLab ? vis::kChordV : vis::kOnV;   // C5: chords are violet everywhere
         };
         auto drawTool = [&](float rest) {
             const AppState::Tool t = app.tool;
@@ -238,10 +238,10 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
             if (ps == AppState::PlaySource::None || (tab == 2) != (ps == AppState::PlaySource::Live)) return;
             const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
             const float pulse = 0.65f + 0.35f * std::sin(static_cast<float>(ImGui::GetTime()) * 5.0f);
-            const ImU32 col = tab == 2 ? IM_COL32(246, 163, 61, static_cast<int>(255 * pulse)) : IM_COL32(94, 224, 201, static_cast<int>(255 * pulse));
+            const ImU32 col = (vis::kPlaying & ~IM_COL32_A_MASK) | (static_cast<ImU32>(255 * pulse) << IM_COL32_A_SHIFT);   // C5: playing = teal on both tabs
             ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(b.x - 12.0f, (a.y + b.y) * 0.5f), 3.6f, col);
         };
-        tabHue(ImVec4(0.23f, 0.17f, 0.08f, 1.0f), ImVec4(0.95f, 0.64f, 0.24f, 1.0f));
+        tabHue(ImVec4(0.23f, 0.17f, 0.08f, 1.0f), vis::kOnV);
         const bool liveOpen = ImGui::BeginTabItem("LIVE   ###tabLive", nullptr, liveFlags);
         tabPlayDot(2);
         ImGui::PopStyleColor(3);
@@ -272,7 +272,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
             ImGui::EndTabItem();
         }
         // TRACK: build the finished track from the bricks: header, the strip, the inspector, the scene editor. No RANDOM / KIT, no LIVE block.
-        tabHue(ImVec4(0.07f, 0.20f, 0.19f, 1.0f), ImVec4(0.37f, 0.88f, 0.79f, 1.0f));
+        tabHue(ImVec4(0.23f, 0.17f, 0.08f, 1.0f), vis::kOnV);   // C5: a selected tab is amber on every tab (teal = playing only)
         const bool trackOpen = ImGui::BeginTabItem("TRACK   ###tabTrack", nullptr, trackFlags);
         tabPlayDot(1);
         ImGui::PopStyleColor(3);
@@ -311,7 +311,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
             if (emptyTrack) {   // v44.45: no bricks, nothing to edit here: the LIVE scene is edited on LIVE only
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
                 ImGui::BeginChild("EmptyTrackChild", ImVec2(0, std::max(120.0f, availY - headerH - stripH - 2 * sp)), ImGuiChildFlags_Borders, fixedFlags);
-                ImGui::TextColored(ImVec4(0.37f, 0.88f, 0.79f, 1.0f), "THE TRACK IS EMPTY");
+                vis::Heading("THE TRACK IS EMPTY");
                 ImGui::Dummy(ImVec2(1, 4));
                 ImGui::TextDisabled("A track is made of bricks. Make a loop on LIVE and throw it onto the track, or add a scene with + on the strip.");
                 ImGui::Dummy(ImVec2(1, 10));
@@ -409,7 +409,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
                 else std::snprintf(lb, sizeof(lb), "PLAYING: TRACK %d/%d", app.sequencer.SongChainPos() + 1, std::max(1, app.project.songChainLength));
                 const bool elsewhere = app.PlayingElsewhere();
                 if (elsewhere) std::snprintf(lb + std::strlen(lb), sizeof(lb) - std::strlen(lb), "  -  CLICK: PLAY %s", live ? "TRACK" : "LIVE");
-                ImGui::PushStyleColor(ImGuiCol_Text, live ? ImVec4(0.96f, 0.64f, 0.24f, 1.0f) : ImVec4(0.37f, 0.88f, 0.79f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, vis::kPlayingV);   // C5: "playing" is teal, whichever tab plays
                 if (ImGui::TabItemButton((std::string(lb) + "###tabNow").c_str(), ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip) && elsewhere) {
                     // what the shown tab holds starts; the beat does not jump
                     app.PlayHere();

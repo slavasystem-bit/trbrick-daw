@@ -141,7 +141,7 @@ void DrawMasterStrip(AppState& app, const LiveLayout& layout, float y) {
     dl->AddLine(ImVec2(win.x + x0, win.y + y - 3.0f), ImVec2(win.x + x0 + innerW, win.y + y - 3.0f),
                 vis::kLine, 1.0f);
     ImGui::SetCursorPos(ImVec2(x0, y + (lineH - ImGui::GetTextLineHeight()) * 0.5f));
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "MASTER");
+    ImGui::TextColored(vis::kHeadingV, "MASTER");
 
     const float kLabelW = 70.0f, kValW = 40.0f, kMeterW = 90.0f, kGap = 8.0f;
     float volW = innerW - kLabelW - kValW - kMeterW - kGap * 3 - 150.0f;

@@ -182,7 +182,7 @@ void PresetBrowser::Draw(AppState& app, int curIdx, const ApplyFn& apply) {
     std::string title = chord ? "CHORD SOUND PRESETS" : ("SYNTH " + std::to_string(SynthSlotForTrack(ti_) + 1) + " PRESETS");
 
     // ---- top bar: title, search, tag chips ----
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "%s", title.c_str());
+    ImGui::TextColored(vis::kHeadingV, "%s", title.c_str());
     ImGui::SameLine(0, 18);
     if (focusSearch_) { ImGui::SetKeyboardFocusHere(); focusSearch_ = false; }
     ImGui::SetNextItemWidth(250.0f);

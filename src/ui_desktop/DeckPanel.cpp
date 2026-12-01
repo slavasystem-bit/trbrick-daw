@@ -67,7 +67,7 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
         ImGui::SetCursorPosY(ty);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-        ToggleColors tc; tc.on = ImVec4(0.37f, 0.88f, 0.79f, 1.0f); tc.textOn = ImVec4(0.06f, 0.09f, 0.09f, 1.0f);
+        const ToggleColors tc = ToggleTab();   // C5: TEMPO JUMP / RAMP / KEEP is a choice, the same look as every other choice
         const bool keep = pat.launchTempo == Pattern::kLaunchTempoKeep;
         ImGui::BeginDisabled(same);
         if (ToggleButton("JUMP", pat.launchTempo == Pattern::kLaunchTempoJump, ImVec2(46, bh), tc)) app.SetLaunchTempo(scene, Pattern::kLaunchTempoJump);
@@ -113,7 +113,7 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
         const float gw = 84.0f;
         ImGui::SameLine(o.x + w - gw - 2.0f);
         ImGui::SetCursorPosY(ty);
-        ToggleColors gc; gc.on = ImVec4(0.95f, 0.64f, 0.24f, 1.0f); gc.textOn = ImVec4(0.10f, 0.07f, 0.03f, 1.0f);
+        ToggleColors gc; gc.on = vis::kOnV; gc.textOn = vis::kTextOnV;
         if (ToggleButton(lbl, queued, ImVec2(gw, bh), gc)) app.DeckGo();
         if (ImGui::IsItemHovered()) {
             if (queued) Hint("GO: scene %02d starts in %.1f beats. Click GO again to cancel.", app.deckNext + 1, app.sequencer.BeatsUntilLaunch());

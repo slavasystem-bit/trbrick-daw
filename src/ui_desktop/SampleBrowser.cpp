@@ -456,7 +456,7 @@ void SampleBrowser::Draw(AppState& app) {
     const std::string who = Who(app);
 
     // ---- top bar: title, search, LIST / GRID, close ----
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SAMPLE FOR: %s", who.c_str());
+    ImGui::TextColored(vis::kHeadingV, "SAMPLE FOR: %s", who.c_str());
     if (!TransLike(target_) && !FillLike(target_)) { ImGui::SameLine(0, 6); ImGui::TextDisabled("(scene %d)", scene_ + 1); }
     ImGui::SameLine(0, 18);
     if (focusSearch_) { ImGui::SetKeyboardFocusHere(); focusSearch_ = false; }
@@ -607,7 +607,7 @@ void SampleBrowser::Draw(AppState& app) {
         return res;
     };
     auto setSrc = [&](Source s) { if (src_ != s) { src_ = s; lastSrc_[static_cast<int>(target_)] = s; folder_.clear(); sel_ = 0; dirty_ = true; scrollToSel_ = true; } };
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SOURCE");
+    ImGui::TextColored(vis::kHeadingV, "SOURCE");
     if (row("src0", SourceName(Source::Project, target_), src_ == Source::Project, -1, 0, false, false)) setSrc(Source::Project);
     if (ImGui::IsItemHovered()) Hint(target_ == AppState::LibTarget::Drum ? "The samples of this drum in its kit (kick.wav, kick_2.wav ...)."
                                      : TransLike(target_) ? "The transitions of this project (samples/transitions beside it)."
@@ -629,7 +629,7 @@ void SampleBrowser::Draw(AppState& app) {
         if (ImGui::IsItemHovered()) Hint("Choose a .wav or .aif anywhere on the Mac. It is copied into this project.");
     }
     ImGui::Dummy(ImVec2(1, 6));
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "LIBRARY FOLDERS");
+    ImGui::TextColored(vis::kHeadingV, "LIBRARY FOLDERS");
     {   // the folder tree of the library, with the number of files below each folder
         // the counts are made in Prepare (outside the scene lock; review of #58: 4-5 ms for a big library on every open)
         const std::map<std::string, int>& counts = folderCounts_;
@@ -649,7 +649,7 @@ void SampleBrowser::Draw(AppState& app) {
         }
     }
     ImGui::Dummy(ImVec2(1, 6));
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "MY COLLECTIONS");
+    ImGui::TextColored(vis::kHeadingV, "MY COLLECTIONS");
     if (row("col0", "FAVORITES", src_ == Source::Favorites, static_cast<int>(favs_.size()), 0, false, false)) setSrc(Source::Favorites);
     if (ImGui::IsItemHovered()) Hint("Files you starred (click the star in a row).");
     if (row("col1", "RECENT", src_ == Source::Recent, static_cast<int>(recent_.size()), 0, false, false)) setSrc(Source::Recent);
@@ -865,7 +865,7 @@ void SampleBrowser::Draw(AppState& app) {
     ImGui::BeginChild("##sbDetail", ImVec2(0, bodyH), true, ImGuiWindowFlags_NoScrollbar);
     const Item* cur = sel_ >= 0 && sel_ < n ? &items_[static_cast<size_t>(vis_[static_cast<size_t>(sel_)])] : nullptr;
     const float dw = ImGui::GetContentRegionAvail().x;
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SELECTED");
+    ImGui::TextColored(vis::kHeadingV, "SELECTED");
     if (cur) {
         DrawWave(app, *cur, dw, 64.0f);
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + dw);
@@ -904,7 +904,7 @@ void SampleBrowser::Draw(AppState& app) {
     if (trashStage_ == 2 && !ImGui::IsPopupOpen("##sbTrashAsk")) ImGui::OpenPopup("##sbTrashAsk");
     if (ImGui::BeginPopupModal("##sbTrashAsk", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove)) {
         const int nT = static_cast<int>(trashList_.size());
-        ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "Move %d unused cop%s to the Trash?", nT, nT == 1 ? "y" : "ies");
+        ImGui::TextColored(vis::kTextV, "Move %d unused cop%s to the Trash?", nT, nT == 1 ? "y" : "ies");
         ImGui::TextDisabled("Nothing in this project, its Undo, its saved versions or the other projects in its folder uses %s.", nT == 1 ? "it" : "them");
         ImGui::TextDisabled("You can take %s back out of the Trash.", nT == 1 ? "it" : "them");
         ImGui::Spacing();
@@ -978,7 +978,7 @@ void SampleBrowser::Draw(AppState& app) {
         const bool mine = own && o != own->end();
         SampleTagOverride now = mine ? o->second : SampleTagOverride{g.first, g.second};
         bool changed = false;
-        ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "GENRE / TAGS");
+        ImGui::TextColored(vis::kHeadingV, "GENRE / TAGS");
         ImGui::SameLine(0, 10);
         ImGui::TextUnformatted(tagsName_.c_str());
         ImGui::TextDisabled("%s", mine ? "Your own choice (kept in Library/sample_tags.txt; the file is not changed)." : "Guessed from the folder and file names. A click makes it your own.");

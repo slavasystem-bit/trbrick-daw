@@ -8794,6 +8794,26 @@ int main(int argc, char** argv) {
                               "src/ui_desktop/ContextPanel.cpp", "src/ui_desktop/BricksPanel.cpp", "src/ui_desktop/MixerSync.h"})
             if (slurp(f).find("std::lock_guard<SceneMutex>") != std::string::npos) { unnamed = true; std::cout << "  unnamed scene lock in " << f << "\n"; }
         check(!unnamed, "lock-5 names: the screen's scene locks all have a name (the XRUN hint never says OTHER for them)");
+        {   // C5 colour roles (audit UI-11): colours come from the named roles in Visual.h, the count of hand-typed colours may only go down
+            const std::regex literal(R"(ImVec4\(\s*[0-9.]+f?\s*,|IM_COL32\(\s*[0-9])");
+            const std::regex amber(R"(ImVec4\(\s*0?\.9[56]f?\s*,\s*0?\.6[0-9]*f?\s*,\s*0?\.2[0-9]*f?)");
+            int lines = 0, amberCopies = 0, teal = 0;
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator("src/ui_desktop", ec)) {
+                const std::string name = e.path().filename().string();
+                if (name == "Visual.h" || name == "TrackStyle.h" || name == "DesktopTheme.cpp") continue;   // the palette itself
+                std::ifstream in(e.path());
+                for (std::string line; std::getline(in, line);) {
+                    if (std::regex_search(line, literal)) ++lines;
+                    if (std::regex_search(line, amber)) ++amberCopies;
+                    if (line.find("ToggleTeal") != std::string::npos) ++teal;
+                }
+            }
+            if (lines > 258) std::cout << "  hand-typed colour lines in src/ui_desktop: " << lines << " (limit 258)\n";
+            check(lines <= 258, "C5 colours: no new hand-typed colours in src/ui_desktop (use vis::kOn / kPlaying / kChord / kDanger / kHeading); lower the limit when you remove some");
+            check(amberCopies == 0, "C5 colours: the amber accent is vis::kOnV, never typed by hand");
+            check(teal == 0, "C5 colours: teal is TogglePlaying() (sounding now) only; a plain on/off uses the default amber toggle");
+        }
         {   // LIVE-5 (Mac, after #53: BROWSERS held the sound 39 ms): the SAMPLES list is built before the scene lock, never inside it
             const std::string bp = slurp("src/ui_desktop/BottomPanel.cpp"), sb = slurp("src/ui_desktop/SampleBrowser.cpp");
             const size_t db = bp.find("void BottomPanel::DrawBrowsers"), prep = bp.find("sampleBrowser_.Prepare(app);", db), lk = bp.find("SceneLock lock(", db);
