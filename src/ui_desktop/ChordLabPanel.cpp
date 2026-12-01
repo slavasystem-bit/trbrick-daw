@@ -355,6 +355,38 @@ void ChordLabPanel::UndoAll(AppState& app) {
 }
 
 
+// C4: what the shared draft strip shows for CHORD LAB. The draft is the chord slot (B); A is the scene's own chords.
+DraftStripView ChordLabPanel::DraftView(AppState& app) const {
+    DraftStripView v;
+    const int steps = opened_ ? app.UndoStepsSince(labMark_) : 0;
+    v.hasDraft = opened_ && (jam_ >= 0 || abBefore_);
+    v.canKeep = v.hasDraft && !app.ChordSceneEmpty(abBefore_ ? abSlot_ : jam_);
+    v.hearingA = abBefore_;
+    v.changes = steps;
+    v.undoSteps = steps;
+    v.keepScene = SceneShown(app);
+    v.beforeIs = "the scene's own chords";
+    v.draftIs = "the chord draft";
+    v.keepDoes = "Write the chord draft into this scene's own chord track, in the key it was built in (the chord slot keeps its copy).";
+    return v;
+}
+
+void ChordLabPanel::DraftDo(AppState& app, DraftAct act) {
+    if (!opened_) return;
+    switch (act) {
+        case DraftAct::HearA: ListenAB(app, true); break;
+        case DraftAct::HearB: ListenAB(app, false); break;
+        case DraftAct::Keep:
+            if (jam_ < 0 && !abBefore_) break;
+            if (abBefore_) ListenAB(app, false);
+            if (app.ChordSceneEmpty(jam_)) break;
+            app.CommitChordSlotToScene(jam_, SceneShown(app));
+            break;
+        case DraftAct::UndoAll: UndoAll(app); break;
+        case DraftAct::None: break;
+    }
+}
+
 // ---- drawing ------------------------------------------------------------------------------------------------------------------------
 namespace {
 
@@ -406,7 +438,7 @@ ChordLabPanel::Slot ChordLabPanel::AdviceSlot(const AppState& app, const Track& 
     return s;
 }
 
-// Name of the draft, the key, A / B, KEEP, UNDO ALL and THROW (or BRICK n PLAYS THIS JAM on TRACK).
+// Name of the draft, the key and THROW (or BRICK n PLAYS THIS JAM on TRACK).
 void ChordLabPanel::DrawHeader(AppState& app, ImDrawList* dl, ImVec2 o, float W, int scene) {
     const int key = app.project.randomizerKeyRoot, scale = app.project.randomizerScale;
     char hb[96];
@@ -430,36 +462,11 @@ void ChordLabPanel::DrawHeader(AppState& app, ImDrawList* dl, ImVec2 o, float W,
         if (ImGui::IsItemHovered()) Hint("Back to the palette, the loop, what fits, PLAY and the short SOUND column.");
         x += 150.0f + 14.0f;
     }
-    if (jam_ < 0 && !abBefore_ && !soundView_) Text(dl, ImVec2(x + 4, o.y + 7), vis::kTextDim, "nothing is changed yet: your first change starts a draft", 12.0f);
-
+    // C4: A / B, KEEP and UNDO ALL moved to the shared draft strip in the title strip (DraftView / DraftDo); THROW stays here.
     const bool has = (jam_ >= 0 || abBefore_) && !app.ChordSceneEmpty(abBefore_ ? abSlot_ : jam_);
     const bool onTrack = app.activeTab == 1 && app.project.songChainLength > 0;
     const float throwW = onTrack ? 190.0f : 176.0f;
-    float rx = o.x + W - throwW - 2.0f - 92.0f - 8.0f - 150.0f - 8.0f - 170.0f;
-    ImGui::SetCursorScreenPos(ImVec2(rx, o.y));
-    {   // A / B
-        ImGui::BeginDisabled(jam_ < 0 && !abBefore_);
-        int ab = abBefore_ ? 0 : 1;
-        static const char* const kAB[2] = {"A BEFORE", "B DRAFT"};
-        if (Segmented("##ab", &ab, kAB, 2, 82.0f)) ListenAB(app, ab == 0);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(jam_ < 0 && !abBefore_ ? "A / B compares the draft with the scene's own chords. There is no draft yet." : "A BEFORE: hear the scene's own chords.  B DRAFT: hear the draft. Nothing is written; a change goes into the draft (B).");
-    }
-    ImGui::SameLine(0, 8);
-    ImGui::BeginDisabled(!has);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.40f, 0.34f, 1.0f));
-    char keep[40]; std::snprintf(keep, sizeof keep, "KEEP IN SCENE %02d", scene + 1);
-    if (ImGui::Button(keep, ImVec2(150, 0))) { if (abBefore_) ListenAB(app, false); app.CommitChordSlotToScene(jam_, scene); }
-    ImGui::PopStyleColor();
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(has ? "Write the draft into this scene's own chord track, in the key it was built in. One undo step; the chord slot keeps its copy." : "Nothing to keep yet: change the loop and a draft starts.");
-    ImGui::SameLine(0, 8);
-    const int labSteps = app.UndoStepsSince(labMark_);
-    ImGui::BeginDisabled(labSteps == 0);
-    if (ImGui::Button("UNDO ALL", ImVec2(92, 0))) UndoAll(app);
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Take back every change made in CHORD LAB since it was opened (%d step%s), the draft included.", labSteps, labSteps == 1 ? "" : "s");
-    ImGui::SameLine(0, 8);
+    ImGui::SetCursorScreenPos(ImVec2(o.x + W - throwW - 2.0f, o.y));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.50f, 0.12f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, vis::kTextOnV);
     if (onTrack) {   // v44.51: on TRACK the jam is over the open brick: put it on the brick instead of throwing a scene
