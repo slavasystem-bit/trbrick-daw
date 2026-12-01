@@ -37,7 +37,7 @@ struct ParamCellResult {
     bool hovered = false;     // C3: the mouse is on the cell (the caller sends Up / Down to it while it stays there)
 };
 
-// UI-7: a caption or value wider than its cell ("KEY LOCK", "FORWARD") is drawn smaller to fit instead of being cut
+// UI-7: a caption or value wider than its cell is drawn smaller to fit instead of being cut
 // ("KEY LOCI", "FORWARI"); it never goes below kParamCellMinFont points, and only past that is it clipped.
 inline constexpr float kParamCellMinFont = vis::kMinTextPt;   // C5: the one minimum text size
 inline void ParamCellCenteredText(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* text, ImU32 col) {
