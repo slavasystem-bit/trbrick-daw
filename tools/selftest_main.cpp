@@ -5762,6 +5762,15 @@ int main(int argc, char** argv) {
         pj.patterns[0].tracks[1].edit.keySemi = 0;
         da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);
         check(da.engine.GetKit()->CurrentBank()->variants[1] == b909->variants[1] && da.drumShift_.empty(), "drum KEY: back to 0, the kit's own samples play");
+        {   // review of #81: KEY turned through several values leaves several retired copies of the same sources; each source waits once
+            da.drumShifter.Stop();   // made at once from here on
+            for (int k : {3, 4, 3, 5, 0}) { pj.patterns[0].tracks[1].edit.keySemi = static_cast<int8_t>(k); da.SyncSceneKits(); }
+            for (auto& r : da.drumShiftRetired_) r.when -= std::chrono::seconds(10);
+            da.sequencer.ApplySceneSound(0); da.kitsDirty_ = true; da.SyncSceneKits(); da.SyncSceneKits();
+            bool unique = true;
+            for (size_t x = 0; x < da.drumSrcRetired_.size(); ++x) for (size_t y = x + 1; y < da.drumSrcRetired_.size(); ++y) if (da.drumSrcRetired_[x] == da.drumSrcRetired_[y]) unique = false;
+            check(unique && !da.drumSrcRetired_.empty() && da.drumSrcRetired_.size() <= b909->variants[1].size(), "drum KEY: the sources of retired copies wait once each, so they can be freed");
+        }
         // the SAMPLE engine of a synth: its KEY makes a copy like the sampler's
         const std::string sdir = "selftest_keyall_tmp";
         std::filesystem::remove_all(sdir); std::filesystem::create_directories(sdir + "/samples");

@@ -7,5 +7,6 @@
   other scenes get their new banks at once. A forced sync (a project just opened) never keeps an old bank.
 - The drum copies are made on a thread of their own (`AppState::drumShifter`), so a long sample copy never holds a drum KEY up.
 - Copies of values turned past are cancelled at the next hand-over (there is no waiting sync any more).
-- A retired drum copy's sources that a voice may still hold are let go only when nothing else holds them.
-- Selftest: another scene gets its new kit while a copy is still being made.
+- A retired drum copy's sources that a voice may still hold are let go only when nothing else holds them (each one waits once:
+  review of #81 found a source put in the list twice never reached use_count 1).
+- Selftest: another scene gets its new kit while a copy is still being made; the sources of retired copies wait once each.

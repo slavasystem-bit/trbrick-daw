@@ -3422,7 +3422,8 @@ struct AppState {
             drumShiftRetired_.erase(std::remove_if(drumShiftRetired_.begin(), drumShiftRetired_.end(), [&](const RetiredDrumShift& r) {
                 if (std::chrono::duration<double>(now - r.when).count() <= kShiftRetireSec) return false;
                 for (const auto& b : r.shift.out) if (b && b.use_count() != 1) return false;
-                for (const auto& b : r.shift.src) if (b && b.use_count() > 1) drumSrcRetired_.push_back(b);   // a voice may hold it: not dropped here
+                for (const auto& b : r.shift.src)   // a voice may hold it: not dropped here (once only: a second copy in the list would keep use_count above 1 forever)
+                    if (b && b.use_count() > 1 && std::find(drumSrcRetired_.begin(), drumSrcRetired_.end(), b) == drumSrcRetired_.end()) drumSrcRetired_.push_back(b);
                 return true; }), drumShiftRetired_.end());
         }
         if (!drumSrcRetired_.empty())
