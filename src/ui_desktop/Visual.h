@@ -89,7 +89,7 @@ inline void DrawKnob(ImDrawList* dl, ImVec2 a, ImVec2 b, float norm, bool select
     constexpr float kA0 = 2.356194f, kSweep = 4.712389f;            // 135 degrees (lower left) .. +270 degrees (lower right)
     const float arcR = r - 2.0f, th = std::max(2.0f, r * 0.16f);
     dl->PathArcTo(c, arcR, kA0, kA0 + kSweep, 32);
-    dl->PathStroke(kInset, 0, th + 1.0f);
+    dl->PathStroke(kLine, 0, th + 1.0f);   // the unlit track shows the whole range
     if (norm > 0.002f) {
         dl->PathArcTo(c, arcR, kA0, kA0 + kSweep * norm, 32);
         dl->PathStroke(dim ? IM_COL32(120, 90, 50, 255) : (active ? kAccentHi : kAccent), 0, th);

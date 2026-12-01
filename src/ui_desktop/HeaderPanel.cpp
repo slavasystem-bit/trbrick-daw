@@ -420,8 +420,10 @@ float HeaderPanel::DrawLcd(AppState& app, float rightX) {
     auto tw = [&](const char* t, float size) { return mono->CalcTextSizeA(size, FLT_MAX, 0.0f, t).x; };
     const char* caps[3] = {"BAR", "BPM", "SCENE"};
     const char* vals[3] = {pos, bpm, scene};
+    // fixed widths from the widest text each box can show (digits are not all the same width in this font): no sliding
+    const char* widest[3] = {"000.0.0", "000.0", "00 > 00"};
     float w[3], total = 0.0f;
-    for (int k = 0; k < 3; ++k) { w[k] = std::max(tw(vals[k], fs), tw(caps[k], cap)) + 16.0f; total += w[k]; }
+    for (int k = 0; k < 3; ++k) { w[k] = std::max(tw(widest[k], fs), tw(caps[k], cap)) + 16.0f; total += w[k]; }
     const float h = ImGui::GetFrameHeight() + 2.0f;
     const float y = ImGui::GetCursorScreenPos().y - 1.0f;
     const ImVec2 a(rightX - total, y), b(rightX, y + h);

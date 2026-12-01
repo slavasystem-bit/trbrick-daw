@@ -150,9 +150,12 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         const ImVec2 here = ImGui::GetCursorScreenPos();
         const float pitchLeft = p.headerPanel.DrawPitch(app, ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - 8.0f);
         ImGui::SetCursorScreenPos(here);
-        const float dropLeft = p.headerPanel.DrawDropouts(app, pitchLeft - 24.0f);   // N1: always visible (the header row has no room at 1440 px)
+        p.headerPanel.DrawDropouts(app, pitchLeft - 24.0f);   // N1: always visible (the header row has no room at 1440 px)
         ImGui::SetCursorScreenPos(here);
-        p.headerPanel.DrawLcd(app, dropLeft - 18.0f);   // C5: the transport display (approved mockup)
+        // C5: the transport display (approved mockup). Anchored to the widest DSP / XRUN text, not the current one, so it
+        // never slides sideways while the numbers change.
+        const float dropRoom = ImGui::CalcTextSize("DSP 100%   XRUN 999 (999 ms)").x;
+        p.headerPanel.DrawLcd(app, pitchLeft - 24.0f - dropRoom - 18.0f);
         ImGui::SetCursorScreenPos(here);
     }
     if (ImGui::BeginTabBar("##MainTabs", ImGuiTabBarFlags_None)) {
