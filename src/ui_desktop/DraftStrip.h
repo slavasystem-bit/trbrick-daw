@@ -24,7 +24,7 @@ struct DraftStripView {
     bool hearingA = false;      // A BEFORE is being heard now
     int changes = 0;            // the number shown in the chip (changes in the draft)
     int undoSteps = 0;          // what UNDO ALL would take back (0 = nothing)
-    char keepWhere[16] = "SCENE 01";   // where KEEP writes: "SCENE 01", or "BRICK 3" when MIX LAB analyses a brick on TRACK
+    char keepWhere[24] = "SCENE 01";   // where KEEP writes: "SCENE 01", or "BRICK 3" when MIX LAB analyses a brick on TRACK
     const char* beforeIs = "";  // what A plays, for the info line ("the scene's own chords")
     const char* draftIs = "";   // what B plays ("the draft")
     const char* keepDoes = "";  // what KEEP does, one sentence
