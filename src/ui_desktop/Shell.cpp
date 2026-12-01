@@ -205,9 +205,20 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
             ImGui::PopStyleColor();
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(toolColor(t), "%s", name);
-            ImGui::SameLine(0, 12);
-            ImGui::TextDisabled("%s", what);
             const float xw = 26.0f, right = ImGui::GetWindowContentRegionMax().x;
+            // C4: both LABs show the same draft strip here, right-aligned before "Esc closes"; what the tool does is shown only when it fits
+            const bool lab = t == AppState::Tool::MixLab || t == AppState::Tool::ChordLab;
+            const float stripX = right - xw - 120.0f - 14.0f - (lab ? DraftStripWidth() : 0.0f);
+            ImGui::SameLine(0, 12);
+            if (ImGui::GetCursorPosX() + ImGui::CalcTextSize(what).x + 12.0f <= stripX) ImGui::TextDisabled("%s", what);
+            else ImGui::Dummy(ImVec2(0, 0));
+            if (lab) {
+                ImGui::SameLine(stripX);
+                const DraftAct act = t == AppState::Tool::MixLab ? DrawDraftStrip(p.mixLabPanel.DraftView(app)) : DrawDraftStrip(p.chordLabPanel.DraftView(app));
+                if (act != DraftAct::None) {
+                    if (t == AppState::Tool::MixLab) p.mixLabPanel.DraftDo(app, act); else p.chordLabPanel.DraftDo(app, act);
+                }
+            }
             ImGui::SameLine(right - xw - 120.0f);
             ImGui::TextDisabled("%s or Esc closes", key);
             ImGui::SameLine(right - xw);
