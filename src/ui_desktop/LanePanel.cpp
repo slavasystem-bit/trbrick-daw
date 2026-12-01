@@ -190,8 +190,11 @@ void LanePanel::DrawSwingTab(AppState& app, int ti, float top, float height, flo
         }
         dl->AddCircleFilled(ImVec2(hx, cy), r, ColorAlpha(col, 235), 16);
     }
-    ImGui::SetCursorPos(ImVec2(x0, pTop + pH + 6.0f));
-    ImGui::TextDisabled("Filled = where the hit sounds (swing %d%% + nudge); ring = the straight grid. Size = velocity.", static_cast<int>(std::lround(sw * 100.0f)));
+    {   // C5: the legend is in the info line while the mouse is over the picture
+        const ImVec2 wp = ImGui::GetWindowPos();
+        AreaHint(ImVec2(wp.x + x0, wp.y + pTop), ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + pTop + pH),
+                 "Filled = where the hit sounds (swing %d%% + nudge); ring = the straight grid. Size = velocity.", static_cast<int>(std::lround(sw * 100.0f)));
+    }
 }
 
 } // namespace t8::desktop

@@ -124,9 +124,10 @@ void SoundPanel::DrawScopeRow(AppState& app) {
 }
 
 void SoundPanel::DrawMixNote(AppState& app) {
-    (void)app;
+    (void)app;   // C5: the explanation is in the info line while the mouse is over the mixer, not printed above it
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Level, pan, sends, EQ and FX of every instrument. They are set for the whole track; an instrument with THIS BRICK ONLY in SOUND keeps its own.");
+    ImGui::TextDisabled("MIX - THE WHOLE TRACK");
+    if (ImGui::IsItemHovered()) Hint("Level, pan, sends, EQ and FX of every instrument. They are set for the whole track; an instrument with THIS BRICK ONLY in SOUND keeps its own.");
 }
 
 } // namespace t8::desktop

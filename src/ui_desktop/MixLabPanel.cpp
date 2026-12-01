@@ -605,8 +605,10 @@ void MixLabPanel::DrawAB(AppState& app, float w, float h) {
         const float dl2 = curRep_.valid ? cur_.mixRmsDb - base_.mixRmsDb : 0.0f;
         std::snprintf(b, sizeof b, "Overlaps: %d -> %d.  Loudness of the mix: %+.1f dB.  Nothing is saved until you press KEEP FIXES.", static_cast<int>(baseRep_.spots.size()), static_cast<int>(curRep_.spots.size()), static_cast<double>(dl2));
         line = lab_.Busy() ? "Listening again ..." : b;
-    } else line = "Change an instrument below (fader, EQ) or press TRY IT on a card. A / B switches before / after; APPLY TO ALL copies it everywhere.";
-    WrapText(dl, ImVec2(wp.x + 10, wp.y + 90), w - 20.0f, vis::kTextDim, line, 15.0f, 3);
+    } else {   // C5: nothing changed yet: the how-to is in the info line while the mouse is over this box
+        AreaHint(wp, ImVec2(wp.x + w, wp.y + 140.0f), "Change an instrument below (fader, EQ) or press TRY IT on a card. A / B switches before / after; APPLY TO ALL copies it everywhere.");
+    }
+    if (!line.empty()) WrapText(dl, ImVec2(wp.x + 10, wp.y + 90), w - 20.0f, vis::kTextDim, line, 15.0f, 3);
 }
 
 
