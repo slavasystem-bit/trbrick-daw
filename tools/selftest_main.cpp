@@ -5744,13 +5744,17 @@ int main(int argc, char** argv) {
         pj.patterns[0].tracks[0].edit.keySemi = 0; pj.patterns[0].kick.mode = 0;
         da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);
         const auto k5b = da.engine.GetKit()->CurrentBank();
-        da.shifter.Start();
+        da.drumShifter.Start();
         pj.patterns[0].tracks[1].edit.keySemi = 2;
         da.SyncSceneKits(); da.sequencer.ApplySceneSound(0);
         check(da.DrumShiftPendingFor(0, 1) && da.engine.GetKit()->CurrentBank() == k5b, "drum KEY: a new KEY is made in the background, the old sound keeps playing");
+        pj.patterns[1].kitFolder = "kits/808";   // review of #79: a copy being made for scene 1 does not hold up the kit of scene 2
+        da.SyncSceneKits(); da.sequencer.ApplySceneSound(1);
+        check(da.DrumShiftPendingFor(0, 1) && da.engine.GetKit()->CurrentBank() == da.KitBank("kits/808"), "drum KEY: another scene gets its new kit while a copy is still being made");
+        pj.patterns[1].kitFolder.clear(); da.sequencer.ApplySceneSound(0);
         pj.patterns[0].tracks[1].edit.keySemi = 7;
         da.SyncSceneKits();
-        for (int i = 0; i < 4000 && (da.shifter.Busy() > 0 || da.drumShiftDone_); ++i) { da.shifter.Poll(); da.SyncSceneKits(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        for (int i = 0; i < 4000 && (da.drumShifter.Busy() > 0 || da.drumShiftDone_); ++i) { da.drumShifter.Poll(); da.SyncSceneKits(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
         da.sequencer.ApplySceneSound(0);
         const auto k7 = da.engine.GetKit()->CurrentBank();
         check(k7 && k7 != k5b && k7->variants[1] != k5b->variants[1] && k7->variants[1] != b909->variants[1] && da.drumShift_.size() == 1 && !da.DrumShiftPendingFor(0, 1),
@@ -5779,7 +5783,7 @@ int main(int argc, char** argv) {
         check(ToSamplerPatch(spx.sample).keySemi == -4, "synth KEY: the editor sees the synth's KEY");
         spx.sample.keySemi = 0; da.SyncSceneSamples();
         check(da.engine.SynthSampleCurrent(0) == tfile, "synth KEY: back to 0, the file itself plays");
-        da.CancelShifts(); da.shifter.Stop();
+        da.CancelShifts(); da.shifter.Stop(); da.drumShifter.Stop();
         // save / load: drumKey= and ky in sample=
         pj.patterns[0].tracks[2].edit.keySemi = -6; spx.sample.keySemi = 9;
         const std::string txt = ProjectToString(pj);
