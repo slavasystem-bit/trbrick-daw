@@ -5768,8 +5768,8 @@ int main(int argc, char** argv) {
             for (auto& r : da.drumShiftRetired_) r.when -= std::chrono::seconds(10);
             da.sequencer.ApplySceneSound(0); da.kitsDirty_ = true; da.SyncSceneKits(); da.SyncSceneKits();
             bool unique = true;
-            for (size_t x = 0; x < da.drumSrcRetired_.size(); ++x) for (size_t y = x + 1; y < da.drumSrcRetired_.size(); ++y) if (da.drumSrcRetired_[x] == da.drumSrcRetired_[y]) unique = false;
-            check(unique && !da.drumSrcRetired_.empty() && da.drumSrcRetired_.size() <= b909->variants[1].size(), "drum KEY: the sources of retired copies wait once each, so they can be freed");
+            for (size_t x = 0; x < da.drumBufRetired_.size(); ++x) for (size_t y = x + 1; y < da.drumBufRetired_.size(); ++y) if (da.drumBufRetired_[x] == da.drumBufRetired_[y]) unique = false;
+            check(unique && !da.drumBufRetired_.empty() && da.drumShiftRetired_.empty(), "drum KEY: the buffers of retired copies (and their sources) wait once each, so they can be freed");
         }
         // the SAMPLE engine of a synth: its KEY makes a copy like the sampler's
         const std::string sdir = "selftest_keyall_tmp";
@@ -5802,6 +5802,24 @@ int main(int argc, char** argv) {
         check(LoadProject(back, sdir + "/p.t8proj") && back.patterns[0].tracks[2].edit.keySemi == -6 && back.patterns[0].synthPatches[0].sample.keySemi == 9 && back.patterns[0].tracks[1].edit.keySemi == 0,
               "KEY: they come back when the project is opened");
         std::filesystem::remove_all(sdir);
+    }
+
+    // ---- review of #79: a kit bank that is let go never leaves a playing voice with the last reference to a sample ----
+    {
+        AppState da; da.engine.Init(kSampleRate); da.sequencer.Init(&da.engine, &da.project);
+        Project& pj = da.project; pj.kitFolder = "kits/909";
+        pj.patterns[0].kitFolder = "kits/808"; da.SyncSceneKits(true);
+        std::shared_ptr<const SampleBuffer> voice = da.KitBank("kits/808")->variants[1][0];   // what a DrumVoice holds while it plays
+        const SampleBuffer* raw = voice.get();
+        for (const char* k : {"kits/606", "kits/707", "kits/cr78", "kits/dub", "kits/electro", "kits/funk", "kits/linn", "kits/lofi", "kits/techno"}) { pj.patterns[0].kitFolder = k; da.SyncSceneKits(); }
+        bool waiting = false;
+        for (const auto& b : da.drumBufRetired_) if (b.get() == raw) waiting = true;
+        check(da.kitCache_.count(da.KitDiskPath("kits/808")) == 0 && waiting && voice.use_count() == 2, "kit banks: a sample a voice still plays waits after its bank is let go (the audio thread never frees it)");
+        voice.reset();
+        da.SyncSceneKits();
+        waiting = false;
+        for (const auto& b : da.drumBufRetired_) if (b.get() == raw) waiting = true;
+        check(!waiting, "kit banks: once the voice lets go, the sample is freed on the UI thread");
     }
 
     // ---- v44.26: one drum can play from a kit of its own ----

@@ -3271,7 +3271,15 @@ struct AppState {
     std::vector<RetiredDrumShift> drumShiftRetired_;
     bool drumShiftDone_ = false;                                                    // a copy was finished: hand the banks over again
     std::array<DrumKit::BankPtr, kNumPatterns> kitHanded_{};                        // the bank each scene was last given (kept while its copies are made)
-    std::vector<std::shared_ptr<const SampleBuffer>> drumSrcRetired_;              // sources of freed copies a voice may still hold: let go at use_count 1
+    // Drum samples a voice may still be playing when the bank or copy that held them is let go (a DrumVoice keeps its own reference).
+    // They wait here, each once, until this list holds the last reference, so the audio thread never frees one (it would, when the
+    // voice is reused). Before, a kit bank dropped from kitRetired_ could leave a playing voice with the last reference.
+    std::vector<std::shared_ptr<const SampleBuffer>> drumBufRetired_;
+    void RetireDrumBuffer(const std::shared_ptr<const SampleBuffer>& b) {
+        if (!b || b.use_count() <= 1) return;   // nothing else holds it: freed here, on the UI thread
+        if (std::find(drumBufRetired_.begin(), drumBufRetired_.end(), b) == drumBufRetired_.end()) drumBufRetired_.push_back(b);
+    }
+    void RetireDrumBank(const DrumKit::Bank& bank) { for (const auto& v : bank.variants) for (const auto& b : v) RetireDrumBuffer(b); }
     // The drum copies are made on a thread of their own: a long SAMPLER / SAMPLE-engine copy on `shifter` never holds a drum KEY up.
     AsyncLoader drumShifter;
     std::array<std::array<int, kNumDrumTracks>, kNumPatterns> kitSyncedKey_{};     // the KEY of each drum, as last handed over
@@ -3417,17 +3425,17 @@ struct AppState {
         for (int i = 0; i < kNumPatterns && !changed; ++i) if (kitSyncedFolder_[static_cast<size_t>(i)] != project.patterns[static_cast<size_t>(i)].kitFolder || trackKitsChanged(i) || kitSyncedInUse_[static_cast<size_t>(i)] != SlotInUse(i)) changed = true;
         for (int i = 0; i < kNumPatterns && !changed; ++i) for (int t = 0; t < kNumDrumTracks; ++t) if (kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)] != DrumKeyWanted(i, t)) { changed = true; break; }   // KEY
         if (drumShiftDone_) changed = true;
-        if (!drumShiftRetired_.empty()) {   // KEY: a retired copy is freed once only this list holds it (no bank, no voice) and a while has passed
+        if (!drumShiftRetired_.empty()) {   // KEY: a retired copy can be turned back to for a while; then its buffers go to drumBufRetired_
+            // (freed there once nothing else holds them: no bank, no voice; the copies and their sources alike)
             const auto now = std::chrono::steady_clock::now();
             drumShiftRetired_.erase(std::remove_if(drumShiftRetired_.begin(), drumShiftRetired_.end(), [&](const RetiredDrumShift& r) {
                 if (std::chrono::duration<double>(now - r.when).count() <= kShiftRetireSec) return false;
-                for (const auto& b : r.shift.out) if (b && b.use_count() != 1) return false;
-                for (const auto& b : r.shift.src)   // a voice may hold it: not dropped here (once only: a second copy in the list would keep use_count above 1 forever)
-                    if (b && b.use_count() > 1 && std::find(drumSrcRetired_.begin(), drumSrcRetired_.end(), b) == drumSrcRetired_.end()) drumSrcRetired_.push_back(b);
+                for (const auto& b : r.shift.out) RetireDrumBuffer(b);
+                for (const auto& b : r.shift.src) RetireDrumBuffer(b);
                 return true; }), drumShiftRetired_.end());
         }
-        if (!drumSrcRetired_.empty())
-            drumSrcRetired_.erase(std::remove_if(drumSrcRetired_.begin(), drumSrcRetired_.end(), [](const std::shared_ptr<const SampleBuffer>& b) { return b.use_count() == 1; }), drumSrcRetired_.end());
+        if (!drumBufRetired_.empty())   // drum samples nothing plays or holds any more are freed (here, on the UI thread)
+            drumBufRetired_.erase(std::remove_if(drumBufRetired_.begin(), drumBufRetired_.end(), [](const std::shared_ptr<const SampleBuffer>& b) { return b.use_count() == 1; }), drumBufRetired_.end());
         if (!changed) return;
         {   // N1: every bank this needs must be in the cache first; while one is still being read, the sequencer keeps what it has
             bool waiting = false;
@@ -3519,7 +3527,12 @@ struct AppState {
         }
         // Keep the last few; an older one goes only when this list holds its last reference (a bank still in the sequencer or in the
         // engine is never let go here, so the audio thread can never drop the last one: with KEY, banks are made more often)
-        for (auto it = kitRetired_.begin(); kitRetired_.size() > 6 && it != kitRetired_.end();) it = it->use_count() == 1 ? kitRetired_.erase(it) : std::next(it);
+        // When a bank goes, the samples in it that a voice may still be playing go to drumBufRetired_ first (they are freed there later).
+        for (auto it = kitRetired_.begin(); kitRetired_.size() > 6 && it != kitRetired_.end();) {
+            if (it->use_count() != 1) { ++it; continue; }
+            RetireDrumBank(**it);
+            it = kitRetired_.erase(it);
+        }
     }
     // After a project is loaded / created / restored: the played scene's patches, kick and kit go to the engine.
     // ---- SAMPLER (v44.50) -------------------------------------------------------------------------------------------------------
