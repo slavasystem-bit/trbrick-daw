@@ -429,8 +429,8 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             if (ImGui::Button(*complexFlag ? "COMPLEX" : "SIMPLE", ImVec2(68, btnH - 2))) *complexFlag = !*complexFlag;
         } else if (std::string(id) == "drums") {
             // melody randomizers: follow the chords (chord tones on strong beats) or just the key
-            if (ToggleButton(app.rndChordAware ? "CHORDS" : "KEY", app.rndChordAware, ImVec2(68, btnH - 2))) app.rndChordAware = !app.rndChordAware;
-            if (ImGui::IsItemHovered()) Hint("Melody randomizers (BASS / SYNTH 2 / SYNTH 3):\nCHORDS = chord tones of the sounding chord on the strong beats (bass: the root)\nKEY = any note of the key / scale");
+            if (ToggleButton("CHORDS", app.rndChordAware, ImVec2(68, btnH - 2))) app.rndChordAware = !app.rndChordAware;
+            if (ImGui::IsItemHovered()) Hint("Melody randomizers (BASS / SYNTH 2 / SYNTH 3):\nCHORDS lit = chord tones of the sounding chord on the strong beats (bass: the root)\nCHORDS off = any note of the key / scale");
         } else {
             ImGui::Dummy(ImVec2(68, btnH - 2));
         }

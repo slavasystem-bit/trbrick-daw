@@ -81,7 +81,7 @@ void FxPanel::Draw(AppState& app) {
     });
     ImGui::SameLine(0, 18);
     float newPre = fx.reverbPreMs;
-    char prBuf[12]; std::snprintf(prBuf, sizeof(prBuf), "%dMS", static_cast<int>(fx.reverbPreMs + 0.5f));
+    char prBuf[12]; std::snprintf(prBuf, sizeof(prBuf), "%d ms", static_cast<int>(fx.reverbPreMs + 0.5f));
     KnobColumn("PRE", prBuf, [&] {
         newPre = KnobAbsolute("rpre", fx.reverbPreMs, 0.0f, 120.0f, "REVERB PRE-DELAY %.0fMS", kKnobSize, kFxDef.reverbPreMs);
     });
@@ -178,7 +178,7 @@ void FxPanel::Draw(AppState& app) {
         // ---- header row: chain on/off + presets ----
         ImGui::TextColored(vis::kHeadingV, "MASTER CHAIN");
         ImGui::SameLine(0, 14);
-        if (ToggleButton(m.chainOn ? "CHAIN ON##mcon" : "CHAIN OFF##mcon", m.chainOn, ImVec2(92, 0))) {
+        if (ToggleButton("CHAIN##mcon", m.chainOn, ImVec2(92, 0))) {
             touch(); m.chainOn = !m.chainOn;
             if (m.chainOn && m.chainPreset < 0 && !m.compOn && m.lowDb == 0 && m.highDb == 0 && m.saturation == 0) ApplyMasterPreset(m, 0);
         }

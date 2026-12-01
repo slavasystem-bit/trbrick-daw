@@ -240,7 +240,7 @@ void MixLabPanel::Draw(AppState& app, float width, float /*height*/) {
     for (int i = 0; i < 3; ++i) { if (i) ImGui::SameLine(0, 4); if (ToggleButton(kFilt[i], filter_ == i, ImVec2(i == 2 ? 74 : 54, 0), ToggleTab())) filter_ = i; }
     if (ImGui::IsItemHovered()) Hint("Which instruments are drawn on the map.");
     ImGui::SameLine(0, 10);
-    if (ToggleButton(masking_ ? "OVERLAPS ON" : "OVERLAPS OFF", masking_, ImVec2(112, 0))) masking_ = !masking_;
+    if (ToggleButton("OVERLAPS", masking_, ImVec2(112, 0))) masking_ = !masking_;
     if (ImGui::IsItemHovered()) Hint("Red zones on the map = the places where two or more instruments are about equally loud.");
     ImGui::Dummy(ImVec2(0, 2));
 
@@ -708,7 +708,7 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
                 v = std::log2(cur); vs.lo = std::log2(kLo[i]); vs.hi = std::log2(kHi[i]); vs.def = std::log2(kDef[i]);
                 vs.step = (vs.hi - vs.lo) / 200.0f; vs.wheel = 1.0f / 12.0f;
                 vs.toTyped = [](float q) { return std::exp2(q); }; vs.fromTyped = [](float hz) { return std::log2(std::max(1.0f, hz)); };
-                if (i == 0 && cur <= 20.5f) std::snprintf(txt, sizeof txt, "OFF"); else if (cur >= 1000.0f) std::snprintf(txt, sizeof txt, "%.1fK", static_cast<double>(cur / 1000.0f)); else std::snprintf(txt, sizeof txt, "%.0fHZ", static_cast<double>(cur));
+                if (i == 0 && cur <= 20.5f) std::snprintf(txt, sizeof txt, "OFF"); else if (cur >= 1000.0f) std::snprintf(txt, sizeof txt, "%.1fK", static_cast<double>(cur / 1000.0f)); else std::snprintf(txt, sizeof txt, "%.0f Hz", static_cast<double>(cur));
             } else if (kB[i].kind == 1) {
                 vs.lo = kLo[i]; vs.hi = kHi[i]; vs.def = 0.0f; vs.step = 0.1f; vs.wheel = 0.5f;
                 std::snprintf(txt, sizeof txt, "%+.1f", static_cast<double>(cur));

@@ -180,7 +180,7 @@ void SidechainPanel::DrawPump(AppState& app, std::array<PumpSettings, kNumPumps>
     ImGui::TextUnformatted(title);
     ImGui::SameLine(inner - 46.0f - 4.0f - 22.0f);
     if (!ps.on) ImGui::PopStyleVar();
-    if (ToggleButton(ps.on ? "ON" : "OFF", ps.on, ImVec2(46, 0))) ps.on = !ps.on;
+    if (ToggleButton("ON", ps.on, ImVec2(46, 0))) ps.on = !ps.on;
     if (ImGui::IsItemHovered()) Hint("%s: switch this pump on or off (the instruments come back up in 10 ms).", title);
     // X: remove the whole pump (a pump that is off still keeps its instruments; this clears it)
     const bool canRemove = PumpInUse(ps) || shown > 1;
