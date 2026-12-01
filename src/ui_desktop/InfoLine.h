@@ -10,6 +10,7 @@
 #include "imgui.h"
 #include "Visual.h"
 #include <algorithm>
+#include <cfloat>
 #include <cstdarg>
 #include <cstdio>
 #include <string>
@@ -21,6 +22,8 @@ struct State {
     int textFrame = -1, gestFrame = -1;
     std::string heldText, heldGest;
     double heldAt = -100.0;
+    std::string caption, value, heldCaption, heldValue;   // C5: the big readout of the knob under the mouse
+    int valueFrame = -1;
 };
 inline State& St() { static State s; return s; }
 inline std::string Flatten(const char* in) {   // line breaks become spaces; the info line wraps by itself
@@ -44,6 +47,14 @@ inline void HintGestures(const char* gestures) {
     info_detail::State& s = info_detail::St();
     s.gestures = gestures;
     s.gestFrame = ImGui::GetFrameCount();
+}
+// C5 (groovebox principle "big values"): the knob or cell under the mouse (or being turned) shows its name and value large at
+// the left of the info line, like the value screen of a hardware instrument. The hint text moves right to make room.
+inline void HintValue(const char* caption, const char* value) {
+    info_detail::State& s = info_detail::St();
+    s.caption = caption ? caption : "";
+    s.value = value ? value : "";
+    s.valueFrame = ImGui::GetFrameCount();
 }
 // C5 (audit UI-13): a panel's "how to use it" sentence lives in the info line, not on the screen. It speaks while the mouse is
 // over [a, b] and no control has said anything this frame (a control's own Hint wins, whether it is drawn before or after).
@@ -77,16 +88,34 @@ inline void DrawInfoLine(ImDrawList* dl, ImVec2 a, ImVec2 b, double now) {
     // a hint set by a window drawn after this call (a browser) is picked up one frame later: accept the last two frames
     std::string text = s.textFrame >= f - 1 ? s.text : std::string();
     std::string gest = s.gestFrame >= f - 1 ? s.gestures : std::string();
-    if (!text.empty() || !gest.empty()) { s.heldText = text; s.heldGest = gest; s.heldAt = now; }
-    else if (now - s.heldAt < 0.25) { text = s.heldText; gest = s.heldGest; }   // no flicker while the mouse crosses a gap
+    std::string cap = s.valueFrame >= f - 1 ? s.caption : std::string();
+    std::string val = s.valueFrame >= f - 1 ? s.value : std::string();
+    if (!text.empty() || !gest.empty() || !val.empty()) {
+        s.heldText = text; s.heldGest = gest; s.heldCaption = cap; s.heldValue = val; s.heldAt = now;
+    } else if (now - s.heldAt < 0.25) {   // no flicker while the mouse crosses a gap
+        text = s.heldText; gest = s.heldGest; cap = s.heldCaption; val = s.heldValue;
+    }
     const bool idle = text.empty() && gest.empty();
     if (idle) text = "Point at anything to see what it does here.   ?  all gestures   Space  play / stop   Cmd+Z  undo   Shift+Cmd+Z  redo";
 
     dl->AddRectFilled(a, b, vis::kInset, 4.0f);
     dl->AddRect(a, b, vis::kLine, 4.0f);
-    const float pad = 10.0f, wrapW = (b.x - a.x) - pad * 2;
+    float pad = 10.0f;
     ImFont* font = ImGui::GetFont();
     const float fs = ImGui::GetFontSize(), lh = ImGui::GetTextLineHeight();
+    if (!val.empty()) {   // big readout: small caption on top, large value under it, a divider, then the hint
+        const float capFs = vis::kMinTextPt, bigFs = std::min(22.0f, (b.y - a.y) - capFs - 6.0f);
+        const ImVec2 capSz = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, cap.c_str());
+        const ImVec2 valSz = font->CalcTextSizeA(bigFs, FLT_MAX, 0.0f, val.c_str());
+        const float boxW = std::max({capSz.x, valSz.x, 64.0f});
+        const float y0 = a.y + ((b.y - a.y) - (capSz.y + valSz.y - 2.0f)) * 0.5f;
+        dl->AddText(font, capFs, ImVec2(a.x + pad, y0), vis::kTextDim, cap.c_str());
+        dl->AddText(font, bigFs, ImVec2(a.x + pad, y0 + capSz.y - 2.0f), vis::kAccentHi, val.c_str());
+        const float dx = a.x + pad + boxW + 10.0f;
+        dl->AddLine(ImVec2(dx, a.y + 6.0f), ImVec2(dx, b.y - 6.0f), vis::kLine);
+        pad = dx - a.x + 10.0f;
+    }
+    const float wrapW = (b.x - a.x) - pad - 10.0f;
     const float maxH = (b.y - a.y) - 6.0f;
     // shorten what does not fit in the room (never spill out of the line)
     while (!text.empty() && ImGui::CalcTextSize(text.c_str(), nullptr, false, wrapW).y > maxH + 0.5f) {
