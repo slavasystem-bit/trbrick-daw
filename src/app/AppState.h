@@ -3270,6 +3270,10 @@ struct AppState {
     struct RetiredDrumShift { std::chrono::steady_clock::time_point when; std::string key; DrumShift shift; };
     std::vector<RetiredDrumShift> drumShiftRetired_;
     bool drumShiftDone_ = false;                                                    // a copy was finished: hand the banks over again
+    std::array<DrumKit::BankPtr, kNumPatterns> kitHanded_{};                        // the bank each scene was last given (kept while its copies are made)
+    std::vector<std::shared_ptr<const SampleBuffer>> drumSrcRetired_;              // sources of freed copies a voice may still hold: let go at use_count 1
+    // The drum copies are made on a thread of their own: a long SAMPLER / SAMPLE-engine copy on `shifter` never holds a drum KEY up.
+    AsyncLoader drumShifter;
     std::array<std::array<int, kNumDrumTracks>, kNumPatterns> kitSyncedKey_{};     // the KEY of each drum, as last handed over
     // The sources are kept alive by the entry, so the address of the first one names them for as long as the entry exists.
     static std::string DrumShiftKey(const DrumVariants& v, int key) {
@@ -3311,7 +3315,7 @@ struct AppState {
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         auto res = std::make_shared<DrumVariants>();
         drumShiftPending_[k] = cancel;
-        shifter.Post([res, src, key, cancel] {
+        drumShifter.Post([res, src, key, cancel] {
             DrumVariants v;
             for (const auto& b : src) {
                 if (!b || b->empty()) { v.push_back(b); continue; }
@@ -3327,7 +3331,7 @@ struct AppState {
             if (res->size() == src.size()) drumShift_[k] = DrumShift{src, *res};   // cancelled: nothing; asked again if it is wanted after all
             drumShiftDone_ = true;
         });
-        it = drumShift_.find(k);   // no shifter thread (tests): made at once
+        it = drumShift_.find(k);   // no drumShifter thread (tests): made at once
         if (it != drumShift_.end() && it->second.src == src) { if (out) *out = it->second.out; return true; }
         return false;
     }
@@ -3418,8 +3422,12 @@ struct AppState {
             drumShiftRetired_.erase(std::remove_if(drumShiftRetired_.begin(), drumShiftRetired_.end(), [&](const RetiredDrumShift& r) {
                 if (std::chrono::duration<double>(now - r.when).count() <= kShiftRetireSec) return false;
                 for (const auto& b : r.shift.out) if (b && b.use_count() != 1) return false;
+                for (const auto& b : r.shift.src)   // a voice may hold it: not dropped here (once only: a second copy in the list would keep use_count above 1 forever)
+                    if (b && b.use_count() > 1 && std::find(drumSrcRetired_.begin(), drumSrcRetired_.end(), b) == drumSrcRetired_.end()) drumSrcRetired_.push_back(b);
                 return true; }), drumShiftRetired_.end());
         }
+        if (!drumSrcRetired_.empty())
+            drumSrcRetired_.erase(std::remove_if(drumSrcRetired_.begin(), drumSrcRetired_.end(), [](const std::shared_ptr<const SampleBuffer>& b) { return b.use_count() == 1; }), drumSrcRetired_.end());
         if (!changed) return;
         {   // N1: every bank this needs must be in the cache first; while one is still being read, the sequencer keeps what it has
             bool waiting = false;
@@ -3432,11 +3440,6 @@ struct AppState {
                 for (int t = 0; t < kNumDrumTracks; ++t) if (!pat.tracks[static_cast<size_t>(t)].kitFolder.empty()) need(pat.tracks[static_cast<size_t>(t)].kitFolder);
             }
             if (waiting) { kitsDirty_ = true; return; }
-            for (int i = 0; i < kNumPatterns; ++i) for (int t = 0; t < kNumDrumTracks; ++t) {   // KEY: and every shifted copy (the old banks play meanwhile)
-                const int key = DrumKeyWanted(i, t);
-                if (key != 0 && !DrumShiftReady(DrumBaseVariants(i, t), key, nullptr)) waiting = true;
-            }
-            if (waiting) return;   // a finished copy sets drumShiftDone_, which brings this back
         }
         drumShiftDone_ = false;
         std::set<std::string> drumShiftWanted;   // KEY: the copies some scene plays now
@@ -3452,18 +3455,28 @@ struct AppState {
             kitSyncedFolder_[static_cast<size_t>(i)] = own;
             kitSyncedInUse_[static_cast<size_t>(i)] = SlotInUse(i);   // v44.33: a brick thrown from a scene with its own kit was never given that kit (its slot was not in the chain yet when the kit was synced)
             if (!SlotInUse(i)) continue;
+            // KEY: the copies this scene needs. They stay wanted while they are made; a scene whose copies are not all ready keeps the bank
+            // it was last given (the old sound plays) and the other scenes get theirs at once. A finished copy sets drumShiftDone_.
+            std::array<int, kNumDrumTracks> eff{};   // the KEY each drum of the bank built now plays (0 for a copy not ready yet)
+            bool ready = true;
+            for (int t = 0; t < kNumDrumTracks; ++t) {
+                const int k = kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)];
+                if (k == 0) continue;
+                const DrumVariants src = DrumBaseVariants(i, t);
+                if (src.empty()) continue;
+                drumShiftWanted.insert(DrumShiftKey(src, k));
+                if (DrumShiftReady(src, k, nullptr)) eff[static_cast<size_t>(t)] = k; else ready = false;
+            }
+            if (!ready && !force && kitHanded_[static_cast<size_t>(i)]) {   // (a forced sync, e.g. a project just opened: no old bank to keep)
+                 banks[static_cast<size_t>(i)] = kitHanded_[static_cast<size_t>(i)]; continue; }
+            anyKey = false;
+            for (int t = 0; t < kNumDrumTracks; ++t) if (eff[static_cast<size_t>(t)] != 0) anyKey = true;
             if (!anyTrackKit && !anyKey) { if (!own.empty()) banks[static_cast<size_t>(i)] = KitBank(own); continue; }
             // v44.26: some drums of the scene have a kit of their own: a bank put together from the kit of the scene and those drums
             // (format 21: and the drums with a KEY play their shifted copies)
             std::string key = own.empty() ? project.kitFolder : own;
             for (int t = 0; t < kNumDrumTracks; ++t) key += "|" + pat.tracks[static_cast<size_t>(t)].kitFolder;
-            for (int t = 0; t < kNumDrumTracks; ++t) if (kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)] != 0) key += "#" + std::to_string(t) + ":" + std::to_string(kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)]);
-            for (int t = 0; t < kNumDrumTracks; ++t) {   // KEY: the copies this scene's bank holds stay wanted, whether it is made again or not
-                const int k = kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)];
-                if (k == 0) continue;
-                const DrumVariants src = DrumBaseVariants(i, t);
-                if (!src.empty()) drumShiftWanted.insert(DrumShiftKey(src, k));
-            }
+            for (int t = 0; t < kNumDrumTracks; ++t) if (eff[static_cast<size_t>(t)] != 0) key += "#" + std::to_string(t) + ":" + std::to_string(eff[static_cast<size_t>(t)]);
             auto it = kitMixed_.find(key);
             if (it == kitMixed_.end() || force || kitsDirty_) {   // a dirty kit may have changed on disk: put it together again
                 DrumKit::BankPtr base = KitBank(own.empty() ? project.kitFolder : own);
@@ -3475,7 +3488,7 @@ struct AppState {
                     if (tb && !tb->variants[static_cast<size_t>(t)].empty()) { nb->variants[static_cast<size_t>(t)] = tb->variants[static_cast<size_t>(t)]; nb->names[static_cast<size_t>(t)] = tb->names[static_cast<size_t>(t)]; }
                 }
                 for (int t = 0; t < kNumDrumTracks; ++t) {   // KEY: the shifted copies in place of the originals (same names, same count)
-                    const int k = kitSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(t)];
+                    const int k = eff[static_cast<size_t>(t)];
                     DrumVariants shifted;
                     if (k != 0 && DrumShiftReady(nb->variants[static_cast<size_t>(t)], k, &shifted)) nb->variants[static_cast<size_t>(t)] = shifted;
                 }
@@ -3490,6 +3503,7 @@ struct AppState {
         kitSyncedDefault_ = project.kitFolder;
         kitSyncedDir_ = DirNameOf(projectPath);
         kitsDirty_ = false;
+        kitHanded_ = banks;
         sequencer.SetSceneBanks(banks, def);
         {   // KEY: copies no scene plays now are retired (freed later, see above); copies still being made for a value that is gone stop
             const auto now = std::chrono::steady_clock::now();
@@ -3599,7 +3613,7 @@ struct AppState {
     }
     bool ShiftPending(const std::string& file, int key) const { return key != 0 && !file.empty() && shiftPending_.count(ShiftKey(file, key)) != 0; }
     // At quit, before shifter.Stop(): a copy being made stops at its next frame instead of holding the quit up.
-    void CancelShifts() { for (auto& kv : shiftPending_) kv.second->store(true); for (auto& kv : drumShiftPending_) kv.second->store(true); }
+    void CancelShifts() { for (auto& kv : shiftPending_) kv.second->store(true); for (auto& kv : drumShiftPending_) kv.second->store(true); }   // before shifter.Stop() and drumShifter.Stop()
     bool SampleMissing(const std::string& file) { return !file.empty() && SampleFor(file) == nullptr && !SamplePending(file); }
     // Hands the samples of every scene in use to the sequencer when a file name (or the folder) changed. Cheap: names are compared.
     void SyncSceneSamples(bool force = false) {
