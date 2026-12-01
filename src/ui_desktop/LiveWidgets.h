@@ -31,7 +31,7 @@ inline bool NamePrompt(const char* popupId, char* buf, size_t bufSize, const cha
 // its colour while it is hovered or pressed -- pushing only ImGuiCol_Button
 // lets the hover/active colours replace it, which reads as "went dark".
 struct ToggleColors {
-    ImVec4 on = ImVec4(0.95f, 0.64f, 0.24f, 1.0f);   // amber
+    ImVec4 on = vis::kOnV;   // amber
     ImVec4 off = ImVec4(0.15f, 0.16f, 0.20f, 1.0f);
     ImVec4 textOn = ImVec4(0.10f, 0.10f, 0.10f, 1.0f);
     ImVec4 textOff = ImVec4(0.91f, 0.91f, 0.93f, 1.0f);
@@ -50,7 +50,9 @@ inline bool ToggleButton(const char* label, bool on, ImVec2 size = ImVec2(0, 0),
     return pressed;
 }
 inline ToggleColors ToggleRed() { ToggleColors c; c.on = ImVec4(0.82f, 0.29f, 0.29f, 1.0f); c.textOn = ImVec4(1, 1, 1, 1); return c; }
-inline ToggleColors ToggleTeal() { ToggleColors c; c.on = ImVec4(0.37f, 0.88f, 0.79f, 1.0f); c.textOn = ImVec4(0.06f, 0.09f, 0.09f, 1.0f); return c; }
+// C5: teal only for "sounding / playing now" (PLAY, a FILL or RISER that is queued or playing). Everything that is merely
+// switched on uses the default amber look; a choice between views uses ToggleTab().
+inline ToggleColors TogglePlaying() { ToggleColors c; c.on = vis::kPlayingV; c.textOn = vis::kTextOnV; return c; }
 inline ToggleColors ToggleTab() {   // dark amber "selected tab" look
     ToggleColors c; c.on = ImVec4(0.36f, 0.25f, 0.09f, 1.0f); c.textOn = ImVec4(1.0f, 0.86f, 0.62f, 1.0f); return c;
 }

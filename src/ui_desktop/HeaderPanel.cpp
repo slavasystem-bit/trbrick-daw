@@ -159,7 +159,7 @@ void HeaderPanel::Draw(AppState& app) {
 
     // ---- PLAY -----------------------------------------------------------
     bool playing = app.sequencer.IsPlaying();
-    if (ToggleButton(playing ? "STOP" : "PLAY", playing, ImVec2(64, 0), ToggleTeal())) app.TransportToggle();
+    if (ToggleButton(playing ? "STOP" : "PLAY", playing, ImVec2(64, 0), TogglePlaying())) app.TransportToggle();
 
     // ---- REC ------------------------------------------------------------
     ImGui::SameLine();
@@ -254,7 +254,7 @@ void HeaderPanel::Draw(AppState& app) {
     if (ImGui::IsItemHovered()) Hint("Key / scale used by the randomizers and the chord generator.\nWritten chords are NOT changed (see CHORDS > ADJUST CHORDS TO SCALE / FOLLOW KEY).");
     if (app.SceneChordsOutOfKey(pat)) {
         ImGui::SameLine(0, 6);
-        ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "!");
+        ImGui::TextColored(vis::kOnV, "!");
         if (ImGui::IsItemHovered())
             Hint("This scene's chords were written in %s %s.\nThey stay as they are -- use CHORDS > ADJUST CHORDS TO SCALE to move them.",
                               kKeyNames[std::clamp<int>(app.ChordsSrcKey(pat), 0, kNumKeys - 1)], kScaleNames[std::clamp<int>(app.ChordsSrcScale(pat), 0, kNumScales - 1)]);
@@ -305,7 +305,7 @@ void HeaderPanel::Draw(AppState& app) {
                                                        staged ? "\n(* a groove is chosen but not baked yet)" : "");
         ImGui::SameLine(0, 4);
         const bool feel = app.FeelIsActive(pat);
-        ImGui::PushStyleColor(ImGuiCol_Text, feel ? ImVec4(0.95f, 0.64f, 0.24f, 1.0f) : ImVec4(0.45f, 0.47f, 0.55f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, feel ? vis::kOnV : ImVec4(0.45f, 0.47f, 0.55f, 1.0f));
         if (ImGui::Button("RESET##feel")) app.ResetFeel();
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) Hint("Straight again: swing 0, every track back on the scene swing, no groove chosen.\nAlways available; Undo brings the feel back. (Grooves already baked into steps stay.)");

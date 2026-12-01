@@ -13,7 +13,6 @@
 namespace t8::desktop {
 
 namespace {
-const ImVec4 kAmber(0.95f, 0.64f, 0.24f, 1.0f);
 
 std::string DocName(const AppState& app) {
     return app.IsUntitled() ? std::string("Untitled") : userdirs::ProjectDisplayName(app.projectPath);
@@ -37,7 +36,7 @@ void DrawDocumentDialogs(AppState& app) {
     if (!app.docRecoverPath.empty() && !ImGui::IsPopupOpen("Recovered")) ImGui::OpenPopup("Recovered");
     CenterNext();
     if (ImGui::BeginPopupModal("Recovered", nullptr, kModal)) {
-        ImGui::TextColored(kAmber, "TR-Brick did not close properly");
+        ImGui::TextColored(vis::kTextV, "TR-Brick did not close properly");
         ImGui::Text("There are unsaved changes of \"%s\" from the last session.", DocName(app).c_str());
         ImGui::TextDisabled("Restore them, or go on with the file as you saved it.");
         ImGui::Spacing();
@@ -53,7 +52,7 @@ void DrawDocumentDialogs(AppState& app) {
     if (!app.docNoticeTitle.empty() && app.docRecoverPath.empty() && !ImGui::IsPopupOpen("LoadNotice") && !ImGui::IsPopupOpen("Recovered")) ImGui::OpenPopup("LoadNotice");
     CenterNext();
     if (ImGui::BeginPopupModal("LoadNotice", nullptr, kModal)) {
-        ImGui::TextColored(kAmber, "%s", app.docNoticeTitle.c_str());
+        ImGui::TextColored(vis::kTextV, "%s", app.docNoticeTitle.c_str());
         ImGui::TextUnformatted(app.docNoticeText.c_str());
         ImGui::Spacing();
         const bool canRestore = !app.docNoticeFailedPath.empty() && app.docNoticeCanRestore;
@@ -80,7 +79,7 @@ void DrawDocumentDialogs(AppState& app) {
         const char* what = app.docPending == AppState::DocAction::Quit ? "before quitting"
                          : app.docPending == AppState::DocAction::New ? "before making a new project"
                          : app.docPending == AppState::DocAction::Revert ? "before going back to the saved version" : "before opening another project";
-        ImGui::TextColored(kAmber, "Save the changes to \"%s\" %s?", DocName(app).c_str(), what);
+        ImGui::TextColored(vis::kTextV, "Save the changes to \"%s\" %s?", DocName(app).c_str(), what);
         ImGui::TextDisabled("If you do not save, the changes are lost.");
         ImGui::Spacing();
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -110,7 +109,7 @@ void DrawDocumentDialogs(AppState& app) {
                           : app.docNameMode == AppState::NameMode::Duplicate ? "Duplicate the project as"
                           : app.IsUntitled() ? "Name the project"
                           : app.docNewerFormat ? "Save a copy (the file is from a newer TR-Brick)" : "Save the project as";
-        ImGui::TextColored(kAmber, "%s", title);
+        ImGui::TextColored(vis::kTextV, "%s", title);
         if (app.docNewerFormat && app.docNameMode == AppState::NameMode::SaveAs)
             ImGui::TextDisabled("Saving over it would drop what only the newer version knows. The file stays as it is.");
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -147,7 +146,7 @@ void DrawDocumentDialogs(AppState& app) {
     }
     CenterNext();
     if (ImGui::BeginPopupModal("Open", nullptr, kModal)) {
-        ImGui::TextColored(kAmber, "Open a project");
+        ImGui::TextColored(vis::kTextV, "Open a project");
         ImGui::TextDisabled("%s", userdirs::Tilde(userdirs::ProjectsDir()).c_str());
         if (!items.empty()) {   // the keyboard works the list too: Up / Down move, Return opens, Esc cancels
             const int n = static_cast<int>(items.size());

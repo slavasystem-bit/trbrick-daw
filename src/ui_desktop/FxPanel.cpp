@@ -24,7 +24,7 @@ void FxPanel::Draw(AppState& app) {
 
     // ---- DELAY --------------------------------------------------------
     ImGui::BeginGroup();
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "DELAY");
+    ImGui::TextColored(vis::kHeadingV, "DELAY");
     // Tempo-synced division, not a free time knob -- same prev/next
     // browse as every other discrete-index control in this UI (Scenes/
     // KIT browser), since kDelayDivisions is a fixed named list, not a
@@ -66,7 +66,7 @@ void FxPanel::Draw(AppState& app) {
 
     // ---- REVERB ---------------------------------------------------------
     ImGui::BeginGroup();
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "REVERB");
+    ImGui::TextColored(vis::kHeadingV, "REVERB");
     float newSize = fx.reverbSize;
     char szBuf[8]; std::snprintf(szBuf, sizeof(szBuf), "%d%%", static_cast<int>(fx.reverbSize * 100));
     KnobColumn("SIZE", szBuf, [&] {
@@ -96,7 +96,7 @@ void FxPanel::Draw(AppState& app) {
 
     // ---- DISTORTION -------------------------------------------------------
     ImGui::BeginGroup();
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "DISTORTION");
+    ImGui::TextColored(vis::kHeadingV, "DISTORTION");
     float newDrive = fx.distortionDrive;
     char drBuf[8]; std::snprintf(drBuf, sizeof(drBuf), "%d%%", static_cast<int>(fx.distortionDrive * 100));
     KnobColumn("DRIVE", drBuf, [&] {
@@ -110,7 +110,7 @@ void FxPanel::Draw(AppState& app) {
 
     // ---- SIDECHAIN: lives in MIX LAB > SIDECHAIN (4 pumps); here only where it went and how it stands ----------------
     {
-        ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SIDECHAIN");
+        ImGui::TextColored(vis::kHeadingV, "SIDECHAIN");
         int on = 0;
         for (const auto& pp : fx.pumps) if (pp.on) ++on;
         ImGui::SameLine(0, 12);
@@ -151,7 +151,6 @@ void FxPanel::Draw(AppState& app) {
     ImGui::Spacing();
     {
         MasterChainSettings& m = fx.master;
-        const ImVec4 amber(0.95f, 0.64f, 0.24f, 1.0f);
         bool mcChanged = false;
         auto touch = [&] { if (!mcChanged) { app.PushSoundUndo(); mcChanged = true; } };
         // a knob that edits one float of the chain; `preset` (if given) goes to -1 = custom
@@ -171,9 +170,9 @@ void FxPanel::Draw(AppState& app) {
         };
 
         // ---- header row: chain on/off + presets ----
-        ImGui::TextColored(amber, "MASTER CHAIN");
+        ImGui::TextColored(vis::kHeadingV, "MASTER CHAIN");
         ImGui::SameLine(0, 14);
-        if (ToggleButton(m.chainOn ? "CHAIN ON##mcon" : "CHAIN OFF##mcon", m.chainOn, ImVec2(92, 0), ToggleTeal())) {
+        if (ToggleButton(m.chainOn ? "CHAIN ON##mcon" : "CHAIN OFF##mcon", m.chainOn, ImVec2(92, 0))) {
             touch(); m.chainOn = !m.chainOn;
             if (m.chainOn && m.chainPreset < 0 && !m.compOn && m.lowDb == 0 && m.highDb == 0 && m.saturation == 0) ApplyMasterPreset(m, 0);
         }
@@ -188,9 +187,9 @@ void FxPanel::Draw(AppState& app) {
 
         // ---- compressor ----
         ImGui::BeginGroup();
-        ImGui::TextColored(amber, "COMPRESSOR");
+        ImGui::TextColored(vis::kHeadingV, "COMPRESSOR");
         ImGui::SameLine(0, 10);
-        if (ToggleButton("ON##compon", m.compOn, ImVec2(44, 0), ToggleTeal())) { touch(); m.compOn = !m.compOn; }
+        if (ToggleButton("ON##compon", m.compOn, ImVec2(44, 0))) { touch(); m.compOn = !m.compOn; }
         ImGui::SameLine(0, 10);
         presetRow("cp", kCompPresetNames, kNumCompPresets, m.compPreset, [&](int i) { ApplyCompPreset(m, i); m.chainPreset = -1; });
         ImGui::SameLine(0, 12);
@@ -224,7 +223,7 @@ void FxPanel::Draw(AppState& app) {
 
         // ---- tone / polish ----
         ImGui::BeginGroup();
-        ImGui::TextColored(amber, "TONE / POLISH");
+        ImGui::TextColored(vis::kHeadingV, "TONE / POLISH");
         if (!m.chainOn) { ImGui::SameLine(0, 10); ImGui::TextDisabled("(chain is off)"); }
         if (!m.chainOn) ImGui::BeginDisabled();
         knob("hpf", "HI-PASS", &MasterChainSettings::hpfHz, 20.0f, 400.0f, "HIGH-PASS %.0f Hz", "%.0f Hz", &m.chainPreset);
@@ -245,9 +244,9 @@ void FxPanel::Draw(AppState& app) {
 
         // ---- output: limiter + mono bass (always active, independent of the chain) ----
         ImGui::BeginGroup();
-        ImGui::TextColored(amber, "OUTPUT");
+        ImGui::TextColored(vis::kHeadingV, "OUTPUT");
         ImGui::SameLine(0, 10);
-        if (ToggleButton("LIMITER##limon", m.limiterOn, ImVec2(76, 0), ToggleTeal())) { touch(); m.limiterOn = !m.limiterOn; }
+        if (ToggleButton("LIMITER##limon", m.limiterOn, ImVec2(76, 0))) { touch(); m.limiterOn = !m.limiterOn; }
         if (ImGui::IsItemHovered()) Hint("Look-ahead true-peak limiter (1.5 ms). Always the last stage,\nso no peak can pass the ceiling, also between the samples.\nOff = only a hard clip at 0 dBFS.");
         ImGui::SameLine(0, 12);
         {   // limiter gain reduction, same style as the compressor meter

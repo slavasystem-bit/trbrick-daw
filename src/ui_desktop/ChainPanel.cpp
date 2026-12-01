@@ -207,7 +207,7 @@ void ChainPanel::Draw(AppState& app) {
 
         ImGui::PushStyleColor(ImGuiCol_Button, selected ? ImVec4(0.15f, 0.19f, 0.27f, 1.0f) : active ? ImVec4(0.23f, 0.17f, 0.08f, 1.0f) : ImVec4(0.12f, 0.13f, 0.16f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, selected ? ImVec4(0.19f, 0.24f, 0.33f, 1.0f) : active ? ImVec4(0.29f, 0.21f, 0.09f, 1.0f) : ImVec4(0.17f, 0.18f, 0.22f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Border, active ? ImVec4(0.95f, 0.64f, 0.24f, 1.0f) : selected ? ImVec4(0.50f, 0.66f, 1.0f, 1.0f) : ImVec4(0.18f, 0.19f, 0.24f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, active ? vis::kOnV : selected ? ImVec4(0.50f, 0.66f, 1.0f, 1.0f) : ImVec4(0.18f, 0.19f, 0.24f, 1.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 2.0f : 1.0f);
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%02d", i + 1);
@@ -367,9 +367,9 @@ void ChainPanel::Draw(AppState& app) {
         ImGui::SetCursorPos(ImVec2(cx, y0));
         ImGui::BeginDisabled(empty);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.50f, 0.12f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.96f, 0.60f, 0.20f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, vis::kOnV);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.76f, 0.42f, 0.08f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.07f, 0.03f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, vis::kTextOnV);
         if (ImGui::Button("THROW ONTO THE TRACK", ImVec2(kCtrlW, kPadH))) {
             if (app.ThrowIntoChain()) { app.selBrick = std::max(0, proj.songChainLength - 1); app.uiTabRequest = 1; }
         }
@@ -397,7 +397,7 @@ void ChainPanel::Draw(AppState& app) {
     }
     {
         ImGui::SetCursorPos(ImVec2(cx, rowY));
-        if (ToggleButton(proj.chordBankOn ? "BANK: ON" : "BANK: OFF", proj.chordBankOn, ImVec2(kCtrlW - 92.0f, 30.0f), ToggleTeal()))
+        if (ToggleButton(proj.chordBankOn ? "BANK: ON" : "BANK: OFF", proj.chordBankOn, ImVec2(kCtrlW - 92.0f, 30.0f)))
             app.SetChordBank(!proj.chordBankOn);
         if (ImGui::IsItemHovered())
             Hint("ON: the chord track plays the chord scenes (1-8) instead of each scene's own chords,\nso you can change the chords without touching the drums / bass - and the other way round.\nOFF: every scene plays its own chords.");
@@ -421,7 +421,7 @@ void ChainPanel::Draw(AppState& app) {
         const float ry = rowY + 36.0f, bh = 20.0f;
         const float textY = ry + std::floor((bh - ImGui::GetTextLineHeight()) * 0.5f);
         ImGui::SetCursorPos(ImVec2(x0 + kLabelW, textY));
-        ToggleColors ec; ec.on = ImVec4(0.37f, 0.88f, 0.79f, 1.0f); ec.textOn = ImVec4(0.06f, 0.09f, 0.09f, 1.0f);
+        const ToggleColors ec = ToggleTab();   // C5: a choice between two views, the same look as every other view switch
         // LIVE decks: VIEW: ONE (one scene + lanes, as before) | DECKS (the scene that plays and the next one side by side)
         ImGui::TextDisabled("VIEW");
         ImGui::SameLine(0, 6);
@@ -472,7 +472,7 @@ void ChainPanel::Draw(AppState& app) {
         char goLbl[24];
         std::snprintf(goLbl, sizeof(goLbl), apart ? "GO %02d###go" : "GO###go", proj.currentPattern + 1);
         ImGui::BeginDisabled(!apart);
-        ToggleColors gc; gc.on = ImVec4(0.95f, 0.64f, 0.24f, 1.0f); gc.textOn = ImVec4(0.10f, 0.07f, 0.03f, 1.0f);
+        ToggleColors gc; gc.on = vis::kOnV; gc.textOn = vis::kTextOnV;
         if (ToggleButton(goLbl, apart, ImVec2(54, bh), gc)) app.GoToEditedScene();
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(apart ? "GO: launch the open scene (quantized by LAUNCH in the header)." : "GO: lights up when the open scene is not the one that plays.");
@@ -645,7 +645,7 @@ void ChainPanel::DrawSceneFillEditor(AppState& app) {
     const int i = sceneFillIndex_;
     if (i < 0 || i >= kNumPatterns) { ImGui::EndPopup(); return; }
     Pattern& pat = proj.patterns[static_cast<size_t>(i)];
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "SCENE %02d  -  FILL", i + 1);
+    ImGui::TextColored(vis::kHeadingV, "SCENE %02d  -  FILL", i + 1);
     ImGui::TextDisabled("A drum fill over the last beats; the steps of the scene are not touched.\nA brick can switch it off or use a rule of its own.");
     FillRule r = pat.fill;
     bool fch = DrawFillRuleEditor(r);

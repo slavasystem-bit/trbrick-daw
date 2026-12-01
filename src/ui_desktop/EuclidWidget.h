@@ -6,6 +6,7 @@
 #include "LiveWidgets.h"
 #include "ValueField.h"
 #include "imgui.h"
+#include "Visual.h"
 #include "InfoLine.h"
 #include <algorithm>
 #include <cstdio>
@@ -31,7 +32,7 @@ inline void DrawEuclidTools(AppState& app, int ti, float buttonFont = 0.0f) {   
         const Track& t = app.StepTrack(pat, ti);
         const int len = std::clamp(t.useOwnLength ? t.length : pat.masterLength, 1, kMaxSteps);
         const bool chord = t.type == TrackType::Chord;
-        ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "EUCLID  -  evenly spread hits");
+        ImGui::TextColored(vis::kHeadingV, "EUCLID  -  evenly spread hits");
         if (t.euclidOn) { hits = t.euclidHits; steps = t.euclidSteps; rotate = t.euclidRotate; }   // v44.55: show the figure this track really has
         steps = std::clamp(steps, 1, kMaxSteps);
         hits = std::clamp(hits, 0, steps);

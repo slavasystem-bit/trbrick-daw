@@ -198,7 +198,7 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::Dummy(ImVec2(18.0f, 1.0f));
         ImGui::SameLine(0, 0);
     }
-    ImGui::TextColored(ImVec4(0.95f, 0.64f, 0.24f, 1.0f), "%.8s", TrackDisplayName(t).c_str());
+    ImGui::TextColored(vis::kTextV, "%.8s", TrackDisplayName(t).c_str());
     // UI-7: the rows-to-show choices are ALL / ACTIVE / SCALE+USED (were ALL-NOTES / ACTIVE-ONLY), so EUCLID n/m and GHOST fit at 1440 px
     ImGui::SameLine(0, 10);
     if (ToggleButton("ALL", !activeOnly_ && !scaleUsed_, ImVec2(0, 0), ToggleTab())) { activeOnly_ = false; scaleUsed_ = false; }
@@ -512,7 +512,7 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
 
         ImGui::SetCursorPos(ImVec2(origin.x, ry + (rh - ImGui::GetTextLineHeight()) * 0.5f));
         const int degClass = ScaleDegreeClass(rowNote, keyRoot, scaleIdx);
-        ImVec4 labelCol = IsC(rowNote) ? ImVec4(0.95f, 0.64f, 0.24f, 1.0f) : ImVec4(0.72f, 0.73f, 0.80f, 1.0f);
+        ImVec4 labelCol = IsC(rowNote) ? vis::kOnV : ImVec4(0.72f, 0.73f, 0.80f, 1.0f);
         if (scaleView_ != 0) {
             if (degClass == 2) labelCol = ImVec4(1.0f, 0.86f, 0.35f, 1.0f);
             else if (degClass == 1) labelCol = ImVec4(0.90f, 0.92f, 0.97f, 1.0f);

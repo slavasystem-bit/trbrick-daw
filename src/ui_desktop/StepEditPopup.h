@@ -134,7 +134,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         if (r > 1) ImGui::SameLine();
         ImGui::PushID(r);
         bool sel = (s.ratchet == r);
-        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.95f, 0.64f, 0.24f, 1.0f));
+        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
         char buf[8];
         std::snprintf(buf, sizeof(buf), "x%d", r);
         if (ImGui::Button(buf, ImVec2(36, 0)) && s.ratchet != r) {
@@ -151,7 +151,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         if (i > 0) ImGui::SameLine();
         ImGui::PushID(i + 100);
         bool sel = (s.probability == step_popup_detail::kProbSteps[i]);
-        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.95f, 0.64f, 0.24f, 1.0f));
+        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
         char buf[8];
         std::snprintf(buf, sizeof(buf), "%d%%", step_popup_detail::kProbSteps[i]);
         if (ImGui::Button(buf, ImVec2(44, 0)) && !sel) {
@@ -173,7 +173,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
                 if (v > 0) ImGui::SameLine();
                 ImGui::PushID(v + 200);
                 bool sel = (StepVariant(t, s) == v);
-                if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.95f, 0.64f, 0.24f, 1.0f));
+                if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
                 char buf[16];
                 std::snprintf(buf, sizeof(buf), "%d", v + 1);
                 if (ImGui::Button(buf, ImVec2(28, 0)) && !sel) {
@@ -201,7 +201,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
             ++shown;
             ImGui::PushID(l + 300);
             bool sel = (len == l);
-            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.95f, 0.64f, 0.24f, 1.0f));
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
             char buf[16];
             std::snprintf(buf, sizeof(buf), "%d", l);
             if (ImGui::Button(buf, ImVec2(l >= 10 ? 34 : 28, 0)) && s.lengthSteps != l) {

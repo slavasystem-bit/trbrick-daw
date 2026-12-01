@@ -461,7 +461,7 @@ void ChordLabPanel::DrawHeader(AppState& app, ImDrawList* dl, ImVec2 o, float W,
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Take back every change made in CHORD LAB since it was opened (%d step%s), the draft included.", labSteps, labSteps == 1 ? "" : "s");
     ImGui::SameLine(0, 8);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.50f, 0.12f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.07f, 0.03f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, vis::kTextOnV);
     if (onTrack) {   // v44.51: on TRACK the jam is over the open brick: put it on the brick instead of throwing a scene
         const int bi = std::clamp(app.selBrick, 0, app.project.songChainLength - 1);
         ImGui::BeginDisabled(!has);

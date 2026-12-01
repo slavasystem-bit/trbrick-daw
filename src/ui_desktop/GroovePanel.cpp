@@ -22,7 +22,6 @@ void GroovePanel::Draw(AppState& app, const LiveLayout& layout) {
     Pattern& pat = app.CurrentPattern();
     const int ti = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
     Track& cur = app.StepTrack(pat, ti);
-    const ImVec4 amber(0.95f, 0.64f, 0.24f, 1.0f);
 
     ImGui::PushID("GroovePanel");
     const ImVec2 origin = ImGui::GetCursorPos();
@@ -42,7 +41,7 @@ void GroovePanel::Draw(AppState& app, const LiveLayout& layout) {
     if (ImGui::IsItemHovered()) Hint("Close the groove window and bring the mixer back");
     ImGui::SameLine(0, 8);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(amber, "GROOVE");
+    ImGui::TextColored(vis::kHeadingV, "GROOVE");
     ImGui::SameLine(0, 8);
     ImGui::TextDisabled("of the whole scene:  1 choose  -  2 amount  -  3 bake");
 

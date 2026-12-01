@@ -22,7 +22,6 @@ namespace t8::desktop {
 
 namespace {
 
-constexpr ImVec4 kAmberV(0.95f, 0.64f, 0.24f, 1.0f);
 
 void VSep() {
     ImGui::SameLine(0, 8);
@@ -247,7 +246,7 @@ void BottomPanel::DrawStyleDetail(AppState& app, int styleId, float width) {
     const GenrePattern* gp = gi >= 0 ? &AllGenrePatterns()[static_cast<size_t>(gi)] : nullptr;
     const int bars = gp ? std::max(1, gp->bars) : 1;
     const int pi = FindProgressionIndex(sd.progression);
-    ImGui::TextColored(kAmberV, "%s", sd.name);
+    ImGui::TextColored(vis::kHeadingV, "%s", sd.name);
     ImGui::SameLine(0, 8);
     ImGui::TextDisabled("WHAT APPLY DOES  -  %d BPM, %d %s (%d steps).  Parts switched off are not touched.", sd.bpm, bars, bars == 1 ? "bar" : "bars", bars * 16);
     struct Row { const char* chip; bool* flag; const char* tip; std::string text; };
@@ -295,7 +294,7 @@ void BottomPanel::ApplyBeat(AppState& app, int idx) {
 
 void BottomPanel::DrawRandomKit(AppState& app) {
     ImGui::BeginGroup();
-    ImGui::TextColored(kAmberV, "RANDOM / KIT");
+    ImGui::TextColored(vis::kHeadingV, "RANDOM / KIT");
     const float btnH = 24.0f;
 
     // ---- column A: style, kit and typical beat (each a name button that opens a big browser) ----
@@ -430,7 +429,7 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             if (ImGui::Button(*complexFlag ? "COMPLEX" : "SIMPLE", ImVec2(68, btnH - 2))) *complexFlag = !*complexFlag;
         } else if (std::string(id) == "drums") {
             // melody randomizers: follow the chords (chord tones on strong beats) or just the key
-            if (ToggleButton(app.rndChordAware ? "CHORDS" : "KEY", app.rndChordAware, ImVec2(68, btnH - 2), ToggleTeal())) app.rndChordAware = !app.rndChordAware;
+            if (ToggleButton(app.rndChordAware ? "CHORDS" : "KEY", app.rndChordAware, ImVec2(68, btnH - 2))) app.rndChordAware = !app.rndChordAware;
             if (ImGui::IsItemHovered()) Hint("Melody randomizers (BASS / SYNTH 2 / SYNTH 3):\nCHORDS = chord tones of the sounding chord on the strong beats (bass: the root)\nKEY = any note of the key / scale");
         } else {
             ImGui::Dummy(ImVec2(68, btnH - 2));
@@ -444,7 +443,7 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             ImGui::SetNextWindowPos(ImVec2(bmin.x, bmin.y - 6.0f), ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
             if (ImGui::BeginPopup("OctPopup")) {
                 static const char* kPartName[3] = {"BASS", "SYNTH 2", "SYNTH 3"};
-                ImGui::TextColored(kAmberV, "%s  -  RANDOM OCTAVES", kPartName[melodicIndex]);
+                ImGui::TextColored(vis::kHeadingV, "%s  -  RANDOM OCTAVES", kPartName[melodicIndex]);
                 const ImVec2 cell(40.0f, 46.0f);
                 for (int o = 0; o <= kMaxRndOctave; ++o) {
                     if (o > 0) ImGui::SameLine(0, 4);
@@ -470,7 +469,7 @@ void BottomPanel::DrawRandomKit(AppState& app) {
                 ImGui::TextDisabled("Used by the next RANDOM press. Saved with the project.");
                 // ---- RHYTHM settings (v44.4): used when the mode button says RHYTHM -------------------------------------
                 ImGui::Separator();
-                ImGui::TextColored(kAmberV, "RHYTHM  -  notes per bar, pitch, length");
+                ImGui::TextColored(vis::kHeadingV, "RHYTHM  -  notes per bar, pitch, length");
                 RhythmRnd& rh = app.project.rndRhythm[static_cast<size_t>(melodicIndex)];
                 int mn = rh.minNotes, mx = rh.maxNotes;
                 ImGui::TextUnformatted("NOTES PER BAR"); ImGui::SameLine(0, 8);
@@ -578,7 +577,7 @@ void BottomPanel::DrawMutePads(AppState& app) {
 void BottomPanel::DrawLive(AppState& app) {
     auto& mixer = app.engine.GetMixer();
     ImGui::BeginGroup();
-    ImGui::TextColored(kAmberV, "LIVE");
+    ImGui::TextColored(vis::kHeadingV, "LIVE");
     if (app.DecksActive()) {   // LIVE decks: the switches below always play deck A
         ImGui::SameLine(0, 10);
         ImGui::AlignTextToFramePadding();
@@ -740,7 +739,7 @@ void BottomPanel::DrawLive(AppState& app) {
         const bool pending = app.LiveFillPending();
         const bool active = app.LiveFillActive();
         const char* lbl = pending ? "QUEUED" : active ? "PLAYING" : "FILL";
-        if (ToggleButton(lbl, pending || active, kGo, ToggleTeal())) {
+        if (ToggleButton(lbl, pending || active, kGo, TogglePlaying())) {
             if (pending) app.CancelLiveFill(); else app.ArmLiveFill();
         }
         if (ImGui::IsItemHovered()) Hint(pending ? "Queued for the next bar - click to cancel"
@@ -790,7 +789,7 @@ void BottomPanel::DrawLive(AppState& app) {
         bool pending = app.sequencer.IsRiserPending();
         bool active = app.engine.Risers().AnyActive();
         const char* lbl = pending ? "QUEUED" : active ? "PLAYING" : "RISER";
-        if (ToggleButton(lbl, pending || active, kGo, ToggleTeal())) {
+        if (ToggleButton(lbl, pending || active, kGo, TogglePlaying())) {
             if (pending) app.CancelPendingRiser(); else app.TriggerRiser();
         }
         if (ImGui::IsItemHovered()) Hint(pending ? "Waiting for its start - click to cancel"
