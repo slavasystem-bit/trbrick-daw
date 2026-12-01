@@ -83,18 +83,18 @@ void AdjustShared(SynthPatch& p, int tailIdx, int dir) {
 std::string FormatShared(const SynthPatch& p, int tailIdx) {
     char buf[32];
     switch (tailIdx) {
-        case 0: std::snprintf(buf, sizeof(buf), "%dMS", static_cast<int>(p.attack * 1000)); return buf;
-        case 1: std::snprintf(buf, sizeof(buf), "%dMS", static_cast<int>(p.decay * 1000)); return buf;
+        case 0: std::snprintf(buf, sizeof(buf), "%d ms", static_cast<int>(p.attack * 1000)); return buf;
+        case 1: std::snprintf(buf, sizeof(buf), "%d ms", static_cast<int>(p.decay * 1000)); return buf;
         case 2: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.sustain * 100)); return buf;
-        case 3: std::snprintf(buf, sizeof(buf), "%dMS", static_cast<int>(p.release * 1000)); return buf;
-        case 4: std::snprintf(buf, sizeof(buf), "%dMS", static_cast<int>(p.glideTime * 1000)); return buf;
+        case 3: std::snprintf(buf, sizeof(buf), "%d ms", static_cast<int>(p.release * 1000)); return buf;
+        case 4: std::snprintf(buf, sizeof(buf), "%d ms", static_cast<int>(p.glideTime * 1000)); return buf;
         case 5: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.volume * 100)); return buf;
         case 6: return LfoTargetName(p.lfoTarget);
-        case 7: std::snprintf(buf, sizeof(buf), "%.1fHZ", p.lfoRateHz); return buf;
+        case 7: std::snprintf(buf, sizeof(buf), "%.1f Hz", p.lfoRateHz); return buf;
         case 8: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.lfoDepth * 100)); return buf;
         case 9: return WaveformName(p.lfoShape);
         case 10: std::snprintf(buf, sizeof(buf), "%dx", p.unisonVoices); return buf;
-        case 11: std::snprintf(buf, sizeof(buf), "%dC", static_cast<int>(p.unisonDetune * 40.0f + 0.5f)); return buf;
+        case 11: std::snprintf(buf, sizeof(buf), "%d ct", static_cast<int>(p.unisonDetune * 40.0f + 0.5f)); return buf;
         case 12: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.unisonSpread * 100)); return buf;
         case 13: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.subLevel * 100)); return buf;
         case 14: return p.subOctave >= 2 ? "-2 OCT" : "-1 OCT";
@@ -130,15 +130,15 @@ std::string FormatSubtractive(const SynthPatch& p, int localIdx) {
     char buf[32];
     switch (localIdx) {
         case 0: return WaveformName(p.waveform);
-        case 1: std::snprintf(buf, sizeof(buf), "%dHZ", static_cast<int>(p.cutoffHz)); return buf;
+        case 1: std::snprintf(buf, sizeof(buf), "%d Hz", static_cast<int>(p.cutoffHz)); return buf;
         case 2: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.resonance * 100)); return buf;
         case 3: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.envAmount * 100)); return buf;
-        case 4: std::snprintf(buf, sizeof(buf), "%dMS", static_cast<int>(p.filterDecay * 1000)); return buf;
+        case 4: std::snprintf(buf, sizeof(buf), "%d ms", static_cast<int>(p.filterDecay * 1000)); return buf;
         case 5: return WaveformName(p.osc2Wave);
-        case 6: std::snprintf(buf, sizeof(buf), "%+dST", p.osc2Semi); return buf;
-        case 7: std::snprintf(buf, sizeof(buf), "%+dC", p.osc2Detune); return buf;
+        case 6: std::snprintf(buf, sizeof(buf), "%+d st", p.osc2Semi); return buf;
+        case 7: std::snprintf(buf, sizeof(buf), "%+d ct", p.osc2Detune); return buf;
         case 8: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.osc2Level * 100)); return buf;
-        case 9: return p.acid ? "ACID" : (p.filter24 ? "24 DB" : "12 DB");
+        case 9: return p.acid ? "ACID" : (p.filter24 ? "24 dB" : "12 dB");
         case 10: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.keytrack * 100)); return buf;
     }
     return "?";
@@ -168,7 +168,7 @@ std::string FormatFm(const SynthPatch& p, int localIdx) {
     bool isRatio = ((localIdx - 1) % 2) == 0;
     if (opIdx < 0 || opIdx >= 4) return "?";
     const FMOperator& op = p.fmOps[opIdx];
-    if (isRatio) { std::snprintf(buf, sizeof(buf), "%.2fX", op.ratio); return buf; }
+    if (isRatio) { std::snprintf(buf, sizeof(buf), "%.2fx", op.ratio); return buf; }
     std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(op.level * 100)); return buf;
 }
 
@@ -192,10 +192,10 @@ std::string FormatWavetable(const SynthPatch& p, int localIdx) {
     switch (localIdx) {
         case 0: return kWavetableBankNames[std::clamp(p.wavetableBank, 0, kNumWavetableBanks - 1)];
         case 1: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.wtPosition * 100)); return buf;
-        case 2: std::snprintf(buf, sizeof(buf), "%dHZ", static_cast<int>(p.cutoffHz)); return buf;
+        case 2: std::snprintf(buf, sizeof(buf), "%d Hz", static_cast<int>(p.cutoffHz)); return buf;
         case 3: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.resonance * 100)); return buf;
         case 4: std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(p.envAmount * 100)); return buf;
-        case 5: std::snprintf(buf, sizeof(buf), "%dMS", static_cast<int>(p.filterDecay * 1000)); return buf;
+        case 5: std::snprintf(buf, sizeof(buf), "%d ms", static_cast<int>(p.filterDecay * 1000)); return buf;
     }
     return "?";
 }

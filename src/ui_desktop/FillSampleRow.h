@@ -1,7 +1,7 @@
 #pragma once
 // Stage C4b: the controls of a SAMPLE fill, shared by the brick's FILL page and the scene's fill window:
 //
-//   SAMPLE [<] [name v] [>] [HEAR]   FIT [STRETCH] [AS IS]   [DRUMS: MUTE | DRUMS: PLAY ON]
+//   SAMPLE [<] [name v] [>] [HEAR]   FIT [STRETCH] [AS IS]   [MUTE DRUMS]
 //
 // The name opens the SAMPLES browser for this fill (a library file is copied into samples/). < > step through the project's own
 // copies. Returns true when the rule was changed here (the caller pushes Undo and stores it); a sample chosen in the browser is stored
@@ -53,8 +53,8 @@ inline bool FillSampleControls(AppState& app, FillRule& r, int where, float rowW
     if (ToggleButton("AS IS##fFit", r.sampleFit == 1, ImVec2(0, 0), ToggleTab())) { r.sampleFit = 1; ch = true; }
     if (ImGui::IsItemHovered()) Hint("AS IS: the sample plays at its own speed; a longer one is cut where the fill ends.");
     ImGui::SameLine(0, 8);
-    if (ToggleButton(r.drumsMute ? "DRUMS: MUTE##fDr" : "DRUMS: PLAY ON##fDr", !r.drumsMute, ImVec2(0, 0), ToggleTab())) { r.drumsMute = !r.drumsMute; ch = true; }
-    if (ImGui::IsItemHovered()) Hint("DRUMS: MUTE = the drums are silent while the sample plays; PLAY ON = they keep playing under it. Click to switch.");
+    if (ToggleButton("MUTE DRUMS##fDr", r.drumsMute, ImVec2(0, 0))) { r.drumsMute = !r.drumsMute; ch = true; }
+    if (ImGui::IsItemHovered()) Hint("MUTE DRUMS lit = the drums are silent while the sample plays; off = they keep playing under it.");
     return ch;
 }
 

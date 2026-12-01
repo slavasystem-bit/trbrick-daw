@@ -337,7 +337,7 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     char buf[32];
     auto setF = [&](float ChannelMix::*field, float v) { SetChannelValue(app, ti, field, v); };
     auto fmtHz = [](char* b, size_t n, float f) {
-        if (f >= 1000.0f) std::snprintf(b, n, "%.1fK", f / 1000.0f); else std::snprintf(b, n, "%.0fHZ", f);
+        if (f >= 1000.0f) std::snprintf(b, n, "%.1fK", f / 1000.0f); else std::snprintf(b, n, "%.0f Hz", f);
     };
 
     const float keepH = cellSize_.y;
@@ -380,7 +380,7 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
                   [&, tf, offAtMin](float v) { float f = std::exp2(v); if (offAtMin && f < 22.0f) f = 20.0f; SetChannelValue(app, ti, tf, f); }, false, def);
     };
     auto gainCell = [&](const char* id, float cur, float ChannelMix::*tf) {
-        std::snprintf(buf, sizeof(buf), "%+.1fDB", cur);
+        std::snprintf(buf, sizeof(buf), "%+.1f dB", cur);
         FloatCell(app, id, "GAIN", cur, -kEqMaxDb, kEqMaxDb, 0.5f, buf,
                   [&, tf](float v) { SetChannelValue(app, ti, tf, std::round(v * 2.0f) / 2.0f); }, false, 0.0f);
     };
@@ -392,7 +392,7 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     BlockBegin("LOW CUT");
     freqCell("hpf", "FREQ", mt.eqHpfHz, 20.0f, 500.0f, &ChannelMix::eqHpfHz, true, TsDef().eqHpfHz);
     ImGui::SameLine(0, 6);
-    int sl = DiscreteCell("hps", "SLOPE", mt.eqHpfSlope >= 0.5f ? "24 DB" : "12 DB", !ep.HpfOn());
+    int sl = DiscreteCell("hps", "SLOPE", mt.eqHpfSlope >= 0.5f ? "24 dB" : "12 dB", !ep.HpfOn());
     if (sl != 0) { app.PushUndo(); setF(&ChannelMix::eqHpfSlope, mt.eqHpfSlope >= 0.5f ? 0.0f : 1.0f); }
     BlockEnd(true);
 
@@ -452,7 +452,7 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     ImGui::SameLine(0, 6);
     pct("cho", "CHORUS", mt.insertChorus, 1.0f, &ChannelMix::insertChorus, TsDef().insertChorus);
     ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%.2fHZ", mt.autopanRate);
+    std::snprintf(buf, sizeof(buf), "%.2f Hz", mt.autopanRate);
     FloatCell(app, "apr", "PAN RATE", mt.autopanRate, 0.05f, 8.0f, 0.1f, buf,
               [&](float v) { SetChannelValue(app, ti, &ChannelMix::autopanRate, v); }, false, TsDef().autopanRate);
     ImGui::SameLine(0, 6);
@@ -613,10 +613,10 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
     }
 
     BlockBegin("VOICE");
-    std::snprintf(buf, sizeof(buf), "%+.1fST", t.drumTune);
+    std::snprintf(buf, sizeof(buf), "%+.1f st", t.drumTune);
     FloatCell(app, "tune", "TUNE", t.drumTune, -24.0f, 24.0f, 0.5f, buf, [&](float v) { t.drumTune = v; }, false, 0.0f);
     ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%.2fX", t.drumDecay);
+    std::snprintf(buf, sizeof(buf), "%.2fx", t.drumDecay);
     FloatCell(app, "decay", "DECAY", t.drumDecay, 0.25f, 2.0f, 0.05f, buf, [&](float v) { t.drumDecay = v; }, false, 1.0f);
     BlockEnd(true);
 
@@ -638,18 +638,18 @@ void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
         if (ImGui::IsItemHovered()) Hint("KEY LOCK: ON = the kick's PITCH follows the project key (its root note), OFF = PITCH is set by hand.");
         if (kl != 0 && !off) { app.PushUndo(); ks.keyLock = !ks.keyLock; push(); }
         ImGui::SameLine(0, 6);
-        if (ks.keyLock) std::snprintf(buf, sizeof(buf), "%s %.0fHZ", kKeyNames[std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1)], KickKeyFrequency(app.project.randomizerKeyRoot));
-        else std::snprintf(buf, sizeof(buf), "%.0fHZ", ks.pitchHz);
+        if (ks.keyLock) std::snprintf(buf, sizeof(buf), "%s %.0f Hz", kKeyNames[std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1)], KickKeyFrequency(app.project.randomizerKeyRoot));
+        else std::snprintf(buf, sizeof(buf), "%.0f Hz", ks.pitchHz);
         FloatCell(app, "kpitch", "PITCH", ks.pitchHz, 30.0f, 100.0f, 1.0f, buf, [&](float v) { setF(ks.pitchHz, v); }, off || ks.keyLock, KickDef().pitchHz);
         ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%.1fX", ks.sweep);
+        std::snprintf(buf, sizeof(buf), "%.1fx", ks.sweep);
         FloatCell(app, "ksweep", "SWEEP", ks.sweep, 1.0f, 10.0f, 0.1f, buf, [&](float v) { setF(ks.sweep, v); }, off, KickDef().sweep);
         ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%.0fMS", ks.sweepMs);
+        std::snprintf(buf, sizeof(buf), "%.0f ms", ks.sweepMs);
         FloatCell(app, "ksweept", "SW TIME", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);   // C5: short name, 11 pt
         if (ImGui::IsItemHovered()) Hint("SWEEP TIME: how long the kick's pitch takes to fall from the start to its note.");
         ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%.0fMS", ks.decayMs);
+        std::snprintf(buf, sizeof(buf), "%.0f ms", ks.decayMs);
         FloatCell(app, "kdecay", "LENGTH", ks.decayMs, 80.0f, 1200.0f, 10.0f, buf, [&](float v) { setF(ks.decayMs, v); }, off, KickDef().decayMs);
         ImGui::SameLine(0, 6);
         std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ks.click * 100 + 0.5f));
@@ -868,7 +868,7 @@ void ContextPanel::DrawWaveCard(AppState& app, const char* id, const float* data
     dl->AddLine(ImVec2(sx, p0.y + 3.0f), ImVec2(sx, p1.y - 3.0f), IM_COL32(255, 255, 255, 200), hotStart ? 3.0f : 1.5f);
     dl->AddLine(ImVec2(ex, p0.y + 3.0f), ImVec2(ex, p1.y - 3.0f), ColorAlpha(tc, 255), hotEnd ? 3.0f : 1.5f);
     const double secs = static_cast<double>(frames) / std::max(1, sampleRate);
-    char info[48]; std::snprintf(info, sizeof(info), "%.2f S  %s%s", secs, ch == 2 ? "STEREO" : "MONO", ed.reverse ? "  REV" : "");
+    char info[48]; std::snprintf(info, sizeof(info), "%.2f s  %s%s", secs, ch == 2 ? "STEREO" : "MONO", ed.reverse ? "  REV" : "");
     dl->AddText(ImVec2(p1.x - ImGui::CalcTextSize(info).x - 8.0f, p0.y + 3.0f), vis::kTextDim, info);
     if (hov && waveDrag_ == 0) {
         if (gest && gest->marks) Hint("HITS slices: click = add a mark, drag a mark = move it, double-click a mark = delete it, right-click = menu.\nDrag the white line = START, the coloured line = the end. Each mark starts a slice; slice 1 is played by ROOT, slice 2 by ROOT + 1 ...");
@@ -892,7 +892,7 @@ void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std
     if (ImGui::IsItemHovered()) Hint("How much of the sample, counted from START, plays before it fades out. 100% = to the end.");
     if (!hideAttack) {
         ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%.0fMS", ed.attackMs);
+        std::snprintf(buf, sizeof(buf), "%.0f ms", ed.attackMs);
         FloatCell(app, "sattack", "ATTACK", ed.attackMs, 0.0f, 200.0f, 1.0f, buf, [&](float v) { ed.attackMs = v; onChange(); }, false, SampleEdit{}.attackMs);
         if (ImGui::IsItemHovered()) Hint("A fade-in. 0 = the sample's own start (a tiny click guard on drums). Longer = a softer, swelling start.");
     }
@@ -900,7 +900,7 @@ void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std
 
     BlockBegin("TUNE / LEVEL");
     if (keySemi) {   // Sample KEY: semitones that keep the speed (the SAMPLER, the SAMPLE engines and, format 21, the drum tracks)
-        if (*keySemi == 0) std::snprintf(buf, sizeof(buf), "0 ST"); else std::snprintf(buf, sizeof(buf), "%+d ST", static_cast<int>(*keySemi));
+        if (*keySemi == 0) std::snprintf(buf, sizeof(buf), "0 st"); else std::snprintf(buf, sizeof(buf), "%+d st", static_cast<int>(*keySemi));
         FloatCell(app, "skey", "KEY", static_cast<float>(*keySemi), -12.0f, 12.0f, 1.0f, buf, [&](float v) { *keySemi = static_cast<int8_t>(std::lround(v)); onChange(); }, keyDim, 0.0f, true);
         if (ImGui::IsItemHovered()) {
             const char* what = drum ? "KEY: raises or lowers the drum sample in semitones while its length stays the same (TUNE in VOICE changes both, like a record). Option+click = 0."
@@ -911,11 +911,11 @@ void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std
         }
         ImGui::SameLine(0, 6);
     }
-    std::snprintf(buf, sizeof(buf), "%+d CT", static_cast<int>(ed.fineCents));
+    std::snprintf(buf, sizeof(buf), "%+d ct", static_cast<int>(ed.fineCents));
     FloatCell(app, "stune", "FINE", static_cast<float>(ed.fineCents), -100.0f, 100.0f, 1.0f, buf, [&](float v) { ed.fineCents = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
     if (ImGui::IsItemHovered()) Hint("Fine tune in cents (100 = a semitone), on top of TUNE / ROOT.");
     ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%+d DB", static_cast<int>(ed.gainDb));
+    std::snprintf(buf, sizeof(buf), "%+d dB", static_cast<int>(ed.gainDb));
     FloatCell(app, "sgain", "GAIN", static_cast<float>(ed.gainDb), -24.0f, 12.0f, 1.0f, buf, [&](float v) { ed.gainDb = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
     if (ImGui::IsItemHovered()) Hint("Makes this sample quieter or louder before the track's VOLUME (a quiet recording, a hot one).");
     ImGui::SameLine(0, 6);
@@ -1046,14 +1046,14 @@ float CutoffFromNorm(float n) { return n >= 0.999f ? kSamplerFilterOpenHz : std:
 void CutoffText(char* buf, size_t n, float hz, bool hp) {
     if (!hp && hz >= kSamplerFilterOpenHz) std::snprintf(buf, n, "OPEN");
     else if (hp && hz <= 20.0f) std::snprintf(buf, n, "OFF");
-    else if (hz >= 1000.0f) std::snprintf(buf, n, "%.1f KHZ", static_cast<double>(hz) / 1000.0);
-    else std::snprintf(buf, n, "%d HZ", static_cast<int>(hz + 0.5f));
+    else if (hz >= 1000.0f) std::snprintf(buf, n, "%.1f kHz", static_cast<double>(hz) / 1000.0);
+    else std::snprintf(buf, n, "%d Hz", static_cast<int>(hz + 0.5f));
 }
 float TimeNorm(float sec, float top) { return std::sqrt(std::clamp(sec / top, 0.0f, 1.0f)); }   // time knobs: the same sqrt law as the synth cells
 float TimeFromNorm(float n, float lo, float top) { return std::clamp(n * n * top, lo, top); }
 void TimeText(char* buf, size_t n, float sec) {
-    if (sec < 1.0f) std::snprintf(buf, n, "%dMS", static_cast<int>(sec * 1000.0f + 0.5f));
-    else std::snprintf(buf, n, "%.2fS", static_cast<double>(sec));
+    if (sec < 1.0f) std::snprintf(buf, n, "%d ms", static_cast<int>(sec * 1000.0f + 0.5f));
+    else std::snprintf(buf, n, "%.2f s", static_cast<double>(sec));
 }
 // The response of the filter as it stands (no envelope): a 12 / 24 dB slope from CUTOFF with the resonance peak, on a log axis.
 void DrawSamplerFilterCurve(const SamplerPatch& sp, ImVec2 size, ImU32 col) {
@@ -1151,7 +1151,7 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: only ATTACK fades it in, the rest of the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
                                               : "The level of each hit: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE.");
         ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%.0fMS", static_cast<double>(sp.attackMs));
+        std::snprintf(buf, sizeof(buf), "%.0f ms", static_cast<double>(sp.attackMs));
         FloatCell(app, "seatk", "ATTACK", TimeNorm(sp.attackMs, 2000.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.attackMs = std::round(TimeFromNorm(v, 0.0f, 2000.0f)); push(); }, false, TimeNorm(SamplerPatch{}.attackMs, 2000.0f));
         if (ImGui::IsItemHovered()) Hint("A fade-in at the start of each hit (a LOOP: when it starts). 0 = the sample's own start; longer = a softer, swelling start (up to 2 s).");
         ImGui::SameLine(0, 6);
@@ -1177,7 +1177,7 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         if (ImGui::IsItemHovered()) Hint("What the LFO moves: OFF, CUTOFF (the filter, +-3 octaves at full depth), PITCH (+-1 octave), VOLUME.");
         const bool lfoOff = sp.lfoTarget == 0;
         ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), sp.lfoRate < 1.0f ? "%.2fHZ" : "%.1fHZ", static_cast<double>(sp.lfoRate));
+        std::snprintf(buf, sizeof(buf), sp.lfoRate < 1.0f ? "%.2f Hz" : "%.1f Hz", static_cast<double>(sp.lfoRate));
         const float rateNorm = std::log(sp.lfoRate / 0.05f) / std::log(400.0f);
         FloatCell(app, "slrate", "RATE", rateNorm, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.lfoRate = std::clamp(0.05f * std::pow(400.0f, v), 0.05f, 20.0f); push(); }, lfoOff, std::log(2.0f / 0.05f) / std::log(400.0f));
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the LFO moves: 0.05 Hz (one wave in 20 s) to 20 Hz.");

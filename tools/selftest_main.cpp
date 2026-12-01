@@ -2474,7 +2474,7 @@ int main(int argc, char** argv) {
                 std::string seq;
                 for (int i = 0; i < 4; ++i) { seq += FormatPatchParam(up, filterRow) + ","; AdjustPatchParam(up, filterRow, 1); }
                 AdjustPatchParam(up, driftRow, 1); AdjustPatchParam(up, driftRow, 1);
-                check(seq == "12 DB,24 DB,ACID,12 DB," && std::fabs(up.drift - 0.10f) < 1e-4, "synth rows: FILTER cycles 12 dB / 24 dB / ACID, DRIFT steps in 5 %");
+                check(seq == "12 dB,24 dB,ACID,12 dB," && std::fabs(up.drift - 0.10f) < 1e-4, "synth rows: FILTER cycles 12 dB / 24 dB / ACID, DRIFT steps in 5 %");
             }
             static Project tp; tp = Project{}; tp.patterns[0].synthPatches[0].acid = true; tp.patterns[0].synthPatches[0].drift = 0.45f;
             check(SaveProject(tp, "selftest_tmp_safety/acid.t8proj"), "acid synth: save");

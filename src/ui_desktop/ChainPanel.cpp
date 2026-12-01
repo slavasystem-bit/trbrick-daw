@@ -397,7 +397,7 @@ void ChainPanel::Draw(AppState& app) {
     }
     {
         ImGui::SetCursorPos(ImVec2(cx, rowY));
-        if (ToggleButton(proj.chordBankOn ? "BANK: ON" : "BANK: OFF", proj.chordBankOn, ImVec2(kCtrlW - 92.0f, 30.0f)))
+        if (ToggleButton("BANK", proj.chordBankOn, ImVec2(kCtrlW - 92.0f, 30.0f)))
             app.SetChordBank(!proj.chordBankOn);
         if (ImGui::IsItemHovered())
             Hint("ON: the chord track plays the chord scenes (1-8) instead of each scene's own chords,\nso you can change the chords without touching the drums / bass - and the other way round.\nOFF: every scene plays its own chords.");
