@@ -47,8 +47,9 @@ inline void HintGestures(const char* gestures) {
 }
 // C5 (audit UI-13): a panel's "how to use it" sentence lives in the info line, not on the screen. It speaks while the mouse is
 // over [a, b] and no control has said anything this frame (a control's own Hint wins, whether it is drawn before or after).
+// A hovered control with no Hint of its own (a step cell, the groove picture) lets the area speak: its gestures live here.
 inline void AreaHint(ImVec2 a, ImVec2 b, const char* fmt, ...) {
-    if (!ImGui::IsMouseHoveringRect(a, b, false) || ImGui::IsAnyItemHovered()) return;
+    if (!ImGui::IsMouseHoveringRect(a, b, false) || !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
     info_detail::State& s = info_detail::St();
     if (s.textFrame == ImGui::GetFrameCount()) return;
     char buf[768];
