@@ -335,7 +335,7 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
     int playStep = app.sequencer.StepForTrack(ti);
     bool playing = app.sequencer.IsPlaying() && app.EditIsPlaying();
     const int playPass = playing ? app.sequencer.PassForTrack(ti) : 0;   // step conditions: which loop plays now
-    const bool fillNow = playing && app.sequencer.FillActiveNow();
+    const bool fillNow = playing && app.sequencer.StepFillNow();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     ImVec2 win = ImGui::GetWindowPos();

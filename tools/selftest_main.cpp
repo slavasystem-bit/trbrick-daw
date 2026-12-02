@@ -3484,6 +3484,27 @@ int main(int argc, char** argv) {
         check(ks.size() == 3 && hitAt(ks, 0.0) == 1 && hitAt(ks, bar) == 1 && hitAt(ks, 2 * bar) == 1 && hitAt(ks, 3 * bar) == 0,
               "step cond: in song mode ALL BUT 4:4 sits out the 4th repeat of the brick");
 
+        // song mode, LOOP of a brick with 1 repeat: every pass of the loop counts (it used to stay loop 1 for ever)
+        Project slp = sgp; slp.songChain[0].repeats = 1;
+        std::vector<double> kl;
+        {
+            AudioEngine eng; eng.Init(kSampleRate); eng.GetKit()->LoadFromFolder("kits/808", kSampleRate); eng.GetMixer().SyncFromPattern(slp.patterns[1]);
+            Sequencer sq; sq.Init(&eng, &slp); sq.SetSongFollowsEdit(false); sq.SetSongLoopStep(true); sq.SetSongModeActive(true);
+            eng.Capture().Start(); sq.Play();
+            std::vector<float> ob(256 * 2);
+            for (int k = 0; k < static_cast<int>((8 * bar - 0.05) * kSampleRate); k += 256) sq.RenderAndAdvance(ob.data(), 256, kSampleRate);
+            for (const auto& e : eng.Capture().Events()) if (e.isDrum && e.drumSlot == DrumSlot::Kick) kl.push_back(e.timeSeconds);
+            sq.Stop();
+        }
+        check(kl.size() == 6 && hitAt(kl, 3 * bar) == 0 && hitAt(kl, 7 * bar) == 0 && hitAt(kl, 4 * bar) == 1, "step cond: LOOP of a 1-repeat brick counts its passes (ALL BUT 4:4 silent on loops 4 and 8)");
+        // song mode, a 3-step track in a 16-step brick repeated twice: ONLY 6:8 is the 6th pass (ticks 15..) of repeat 1 only, never again at
+        // tick 0 of repeat 2 (passes are rounded up per repeat: 6 per repeat, so repeat 2 starts at pass 6)
+        Project s3 = sgp; s3.songChain[0].repeats = 2;
+        s3.patterns[1].tracks[0].useOwnLength = true; s3.patterns[1].tracks[0].length = 3;
+        { Step& s2 = s3.patterns[1].tracks[0].steps[0]; s2.active = true; s2.cond = static_cast<uint8_t>(StepCond::Only); s2.condA = 6; s2.condB = 8; }
+        auto k3 = runKicks(s3, 2 * bar - 0.05, true);
+        check(k3.size() == 1 && hitAt(k3, 15 * step) == 1, "step cond: a track that does not divide the brick never repeats a loop number at the repeat boundary");
+
         // saved with the project; older step lines load as ALWAYS
         Project h; h.patterns[0].tracks[0].steps[3].active = true; h.patterns[0].tracks[0].steps[3].cond = static_cast<uint8_t>(StepCond::Only);
         h.patterns[0].tracks[0].steps[3].condA = 3; h.patterns[0].tracks[0].steps[3].condB = 8;
