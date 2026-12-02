@@ -161,7 +161,7 @@ bool DeckPanel::DrawPicture(AppState& app, int scene, bool deckA, const LiveLayo
             const bool shaded = ((c / kGroup) % 2) == 1;
             if (inRange && t.steps[static_cast<size_t>(col)].active) dl->AddRectFilled(p0, p1, deckA ? TrackColor(row) : ColorAlpha(TrackColor(row), 190), 4.0f);
             else dl->AddRectFilled(p0, p1, inRange ? (shaded ? vis::kLine : vis::kCellHover) : vis::kInset, 4.0f);
-            if (inRange && playStep == col) dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 230), 4.0f, 0, 2.0f);
+            if (inRange && playStep == col) vis::DrawPlayhead(dl, p0, p1, false);   // C5: the same playhead as the sequencer
         }
     }
     // the whole picture is one button: a click moves the EDITING frame here

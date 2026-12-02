@@ -635,7 +635,7 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
                 const float ax = std::min(marqueeP0_.x, mp.x), bx = std::max(marqueeP0_.x, mp.x), ay = std::min(marqueeP0_.y, mp.y), by = std::max(marqueeP0_.y, mp.y);
                 if (p1.x > ax && p0.x < bx && p1.y > ay && p0.y < by) marqueeNew_.push_back({col, rowNote});
             }
-            if (playing && inRange && playStep == col) dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 230), 3.0f, 0, 2.0f);
+            if (playing && inRange && playStep == col) vis::DrawPlayhead(dl, p0, p1, on, 3.0f);   // C5: the same playhead everywhere
             cx += cellW;
         }
         // note-length bars: tail across the cells a held note covers + end grip
