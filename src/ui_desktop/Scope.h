@@ -261,7 +261,8 @@ inline float TimeShare(float s) { return std::sqrt(std::clamp(s / 2.0f, 0.0f, 1.
 
 // ADSR drawn to the patch: segment widths follow the (sqrt-scaled) times,
 // sustain is a fixed-width plateau.
-inline void DrawEnvelope(const SynthPatch& p, ImVec2 size, ImU32 col = vis::kAccent) {
+// With a note clock (sound views) a light dot runs the note through ATTACK, DECAY, SUSTAIN (while the step holds) and RELEASE.
+inline void DrawEnvelope(const SynthPatch& p, ImVec2 size, ImU32 col = vis::kAccent, bool noteOn = false, float since = 0.0f, float gate = 0.0f) {
     ImVec2 a = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##adsr", size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -282,6 +283,17 @@ inline void DrawEnvelope(const SynthPatch& p, ImVec2 size, ImU32 col = vis::kAcc
     dl->AddPolyline(pts, 5, col, 0, 1.8f);
     // segment ticks
     for (float x : {xA, xD, xS}) dl->AddLine(ImVec2(x, yBot - 3), ImVec2(x, yBot), vis::kLineHi, 1.0f);
+    if (!noteOn) return;
+    // where the note is: the x follows the segment linearly in time, the y the drawn segment (the engines' curves are close to it)
+    const float A = std::max(0.0005f, p.attack), D = std::max(0.0005f, p.decay), R = std::max(0.0005f, p.release), t = since;
+    const float hold = std::max(gate, A + D);   // a step shorter than A + D still plays them out
+    float x, y;
+    if (t < A) { const float k = t / A; x = x0 + (xA - x0) * k; y = yBot + (yTop - yBot) * k; }
+    else if (t < A + D) { const float k = (t - A) / D; x = xA + (xD - xA) * k; y = yTop + (pts[2].y - yTop) * k; }
+    else if (t < hold) { const float k = (t - A - D) / std::max(0.001f, hold - A - D); x = xD + (xS - xD) * k; y = pts[2].y; }
+    else if (t < hold + R) { const float k = (t - hold) / R; x = xS + (xR - xS) * k; y = pts[2].y + (yBot - pts[2].y) * k; }
+    else return;
+    dl->AddCircleFilled(ImVec2(x, y), 3.0f, vis::kAccentHi);
 }
 
 // One LFO cycle in the chosen shape, scaled by depth, with the live phase dot

@@ -4,6 +4,7 @@
 #include "ContextPanel.h"
 #include "Visual.h"
 #include "Scope.h"
+#include "SoundViz.h"
 #include "LiveWidgets.h"
 #include "SampleRow.h"
 #include "TrackStyle.h"
@@ -1068,34 +1069,13 @@ void TimeText(char* buf, size_t n, float sec) {
     else std::snprintf(buf, n, "%.2f s", static_cast<double>(sec));
 }
 // The response of the filter as it stands (no envelope): a 12 / 24 dB slope from CUTOFF with the resonance peak, on a log axis.
-void DrawSamplerFilterCurve(const SamplerPatch& sp, ImVec2 size, ImU32 col) {
-    const ImVec2 a = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##sfcurve", size);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 b(a.x + size.x, a.y + size.y);
-    vis::DrawWell(dl, a, b);
+void DrawSamplerFilterCurve(const SamplerPatch& sp, ImVec2 size, ImU32 col, const viz::NoteClock& note) {
     const bool hp = sp.filterType == 3, open = hp ? sp.cutoffHz <= 20.0f : sp.cutoffHz >= kSamplerFilterOpenHz;
-    const float order = sp.filterType == 1 || sp.filterType == 2 ? 4.0f : 2.0f;
-    const float q = 0.7f + sp.resonance * 6.0f;
-    constexpr int N = 48;
-    ImVec2 pts[N + 1];
-    for (int i = 0; i <= N; ++i) {
-        const float f = 20.0f * std::pow(1000.0f, static_cast<float>(i) / N), r = f / std::max(20.0f, sp.cutoffHz);
-        float g = 1.0f;
-        if (!open) {
-            const float x = hp ? 1.0f / r : r;   // a high-pass is the mirror image
-            const float re = 1.0f - x * x, im = x / q;
-            g = std::pow(1.0f / std::sqrt(re * re + im * im), order / 2.0f);
-        }
-        const float db = std::clamp(20.0f * std::log10(std::max(1e-4f, g)), -36.0f, 18.0f);
-        pts[i] = ImVec2(a.x + 3.0f + (size.x - 6.0f) * i / N, a.y + 4.0f + (size.y - 8.0f) * (18.0f - db) / 54.0f);
-    }
-    dl->AddPolyline(pts, N + 1, open ? vis::kLineHi : col, 0, 1.8f);
+    viz::DrawFilterView("##sfcurve", size, sp.cutoffHz, sp.resonance, sp.filterType == 1 || sp.filterType == 2, hp, open, col, sp.filterEnv, sp.filterDecay, note);
 }
 }
 
 void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
-    (void)ti;
     SamplerPatch sp = app.GetSampleTarget(-1);
     auto push = [&] { app.PutSampleTarget(-1, sp); };
     const bool hp = sp.filterType == 3;
@@ -1139,14 +1119,15 @@ void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
     FloatCell(app, "sfdec", "F.DECAY", sp.filterDecay, 0.01f, 2.0f, 0.02f, buf, [&](float v) { sp.filterDecay = v; push(); }, false, 0.2f);
     if (ImGui::IsItemHovered()) Hint("How fast the filter closes again after a hit (with ENV AMT above 0).");
     ImGui::SameLine(0, 8);
-    DrawSamplerFilterCurve(sp, ImVec2(150.0f, cellSize_.y > 10.0f ? cellSize_.y : 44.0f), TrackColor(kSamplerTrackIndex));
-    if (ImGui::IsItemHovered()) Hint("The sound after the filter: low frequencies on the left, high on the right.");
+    const viz::NoteClock note = sp.mode != 2 && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern().masterLength, viz::MakeBeatClock(app.sequencer, app.project))
+                                                                    : viz::NoteClock{};   // a LOOP has no notes to follow
+    DrawSamplerFilterCurve(sp, ImVec2(150.0f, cellSize_.y > 10.0f ? cellSize_.y : 44.0f), TrackColor(kSamplerTrackIndex), note);
+    if (ImGui::IsItemHovered()) Hint("The sound after the filter: low frequencies on the left, high on the right. With ENV AMT the coloured curve and the dot show where it is now; grey = where the knobs stand.");
     BlockEnd(false);
     WindowHint("FILTER: CUTOFF / RESO shape the tone. ENV AMT + F.DECAY open the filter on every hit. KEYTRK: higher notes brighter. AUTO draws CUTOFF / RESO.");   // C5: info line
 }
 
 void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
-    (void)ti;
     SamplerPatch sp = app.GetSampleTarget(-1);
     auto push = [&] { app.PutSampleTarget(-1, sp); };
     const bool loop = sp.mode == 2;
@@ -1159,7 +1140,9 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         view.lfoTarget = sp.lfoTarget == 1 ? LfoTarget::Cutoff : sp.lfoTarget == 2 ? LfoTarget::Pitch : sp.lfoTarget == 3 ? LfoTarget::Volume : LfoTarget::Off;
         view.lfoRateHz = sp.lfoRate; view.lfoDepth = sp.lfoDepth; view.lfoShape = static_cast<Waveform>(std::clamp<int>(sp.lfoShape, 0, 3));
         BlockBegin("ENVELOPE");
-        DrawEnvelope(view, ImVec2(96.0f, previewH), loop ? vis::kLineHi : vis::kAccent);
+        const viz::NoteClock note = !loop && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern().masterLength, viz::MakeBeatClock(app.sequencer, app.project))
+                                                                 : viz::NoteClock{};
+        DrawEnvelope(view, ImVec2(96.0f, previewH), loop ? vis::kLineHi : vis::kAccent, note.on, note.since, note.gate);
         if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: only ATTACK fades it in, the rest of the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
                                               : "The level of each hit: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE.");
         ImGui::SameLine(0, 6);
@@ -1336,12 +1319,22 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
         float cw = (availW - extra - nGroups * 19.0f - 6.0f * std::max(0, nCells - nGroups)) / std::max(1, nCells);
         cellSize_.x = std::clamp(cw, 40.0f, 70.0f);
     };
+    // sound views: where this track's newest note is while its scene plays on LIVE (no dot otherwise)
+    const viz::NoteClock note = app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern().masterLength, viz::MakeBeatClock(app.sequencer, app.project))
+                                                    : viz::NoteClock{};
     auto group = [&](const char* title, const std::vector<int>& list, bool sep, float previewW = 0.0f) {
         if (list.empty()) return;
         BlockBegin(title);
         const float previewH = cellSize_.y > 10.0f ? cellSize_.y : 44.0f;
-        if (std::string(title) == "ENVELOPE") DrawEnvelope(patch, ImVec2(previewW, previewH));
-        else if (std::string(title) == "LFO") DrawLfoPreview(patch, ImVec2(previewW, previewH));
+        if (std::string(title) == "ENVELOPE") {
+            DrawEnvelope(patch, ImVec2(previewW, previewH), vis::kAccent, note.on, note.since, note.gate);
+            if (ImGui::IsItemHovered()) Hint("The level of each note: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE. The dot = the note that plays now.");
+        } else if (std::string(title) == "LFO") DrawLfoPreview(patch, ImVec2(previewW, previewH));
+        else if (std::string(title) == "FILTER" && previewW > 0.0f) {
+            viz::DrawFilterView("##vizfilt", ImVec2(previewW, previewH), patch.cutoffHz, patch.resonance, patch.filter24 || patch.acid, false, false,
+                                TrackColor(ti), patch.envAmount, patch.filterDecay, note);
+            if (ImGui::IsItemHovered()) Hint("The sound after the filter: lows on the left, highs on the right. Grey = where the knobs stand; the coloured curve and the dot = where the filter is now (ENV AMT opens it on every note, F.DECAY closes it).");
+        }
         for (size_t i = 0; i < list.size(); ++i) {
             if (i > 0 || previewW > 0.0f) ImGui::SameLine(0, 6);
             PatchCell(app, ti, list[i]);
@@ -1374,9 +1367,9 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
             ImGui::Dummy(ImVec2(1, 8));
             ImGui::TextDisabled("The FM engine has no filter - shape the tone with the operator levels on the OSC tab.");
         } else {
-            fit(static_cast<int>(filt.size()), 1, 0.0f);
+            fit(static_cast<int>(filt.size()), 1, 156.0f);
             cellSize_.x = std::max(cellSize_.x, 62.0f);
-            group("FILTER", filt, false);
+            group("FILTER", filt, false, 150.0f);
             WindowHint("CUTOFF / RESO shape the tone, ENV AMT + F.DECAY make it open and close on every note, FILTER 24 dB is steeper, ACID is the 303-style filter where accented steps open it further, KEYTRK makes high notes brighter.");
         }
     } else if (synthTab_ == 2) {

@@ -23,14 +23,7 @@ void FxPanel::Draw(AppState& app) {
 
     ImGui::PushID("FxPanel");
     // Sound views (one well per block, like the LFO preview): as tall as a knob column, placed before the block's knobs.
-    viz::BeatClock clk;
-    if (app.sequencer.IsPlaying()) {
-        clk.on = true;
-        clk.bpm = app.sequencer.PlayBpm();
-        const double prog = app.sequencer.SceneProgress();
-        const int spb = ClampGrid(app.project.patterns[static_cast<size_t>(app.sequencer.PlayPatternIndex())].stepsPerBeat);
-        clk.beats = prog >= 0.0 ? prog * app.sequencer.LoopSteps() / spb : ImGui::GetTime() * clk.bpm / 60.0;   // song mode: tempo only
-    }
+    const viz::BeatClock clk = viz::MakeBeatClock(app.sequencer, app.project);
     const float viewH = ImGui::GetTextLineHeightWithSpacing() + kKnobSize.y;
     auto view = [&](auto&& draw, const char* hint) {
         draw();
@@ -293,7 +286,7 @@ void FxPanel::Draw(AppState& app) {
             ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
         }
         view([&] { viz::DrawOutputView(app.engine, ImVec2(150.0f, viewH), m.ceilingDb, m.limiterOn, app.engine.GetLimiter().GainReductionDb()); },
-             "The whole mix as it leaves. Red dashes = CEILING; where the wave presses on it, the limiter is working (red).");
+             "The middle of the whole mix (left + right) as it leaves. Red dashes = CEILING; red wave = the limiter is pressing it down now.");
         knob("ceil", "CEILING", &MasterChainSettings::ceilingDb, -6.0f, 0.0f, "TRUE-PEAK CEILING %.1f dB", "%.1f dB", &m.chainPreset);
         ImGui::SameLine(0, 14);
         knob("mbass", "MONO BASS", &MasterChainSettings::monoBassHz, 0.0f, 250.0f, "MONO BELOW %.0f Hz (0 = off)", "%.0f Hz", nullptr);
