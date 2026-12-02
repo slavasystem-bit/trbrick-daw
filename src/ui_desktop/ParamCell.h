@@ -40,7 +40,8 @@ struct ParamCellResult {
 // UI-7: a caption or value wider than its cell is drawn smaller to fit instead of being cut
 // ("KEY LOCI", "FORWARI"); it never goes below kParamCellMinFont points, and only past that is it clipped.
 inline constexpr float kParamCellMinFont = vis::kMinTextPt;   // C5: the one minimum text size
-inline void ParamCellCenteredText(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* text, ImU32 col) {
+inline constexpr ImU32 kParamValueCol = IM_COL32(210, 212, 222, 255);   // a knob's value under / beside it
+inline void ParamCellCenteredText(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* text, ImU32 col, bool leftAlign = false) {
     float size = ImGui::GetFontSize();
     ImVec2 ts = ImGui::CalcTextSize(text);
     const float room = (p1.x - p0.x) - 2.0f;
@@ -49,7 +50,7 @@ inline void ParamCellCenteredText(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const ch
         if (fit < size) { ts.x *= fit / size; ts.y *= fit / size; size = fit; }
         if (ts.x > room + 1.0f) { ++vis::g_cutLabels; std::snprintf(vis::g_lastCutLabel, sizeof vis::g_lastCutLabel, "%s", text); }   // C5: cut even at the minimum size: give it a shorter name
     }
-    float x = p0.x + ((p1.x - p0.x) - ts.x) * 0.5f;
+    float x = leftAlign ? p0.x : p0.x + ((p1.x - p0.x) - ts.x) * 0.5f;
     if (x < p0.x) x = p0.x;
     dl->PushClipRect(p0, p1, true);
     dl->AddText(ImGui::GetFont(), size, ImVec2(x, p0.y + ((p1.y - p0.y) - ts.y) * 0.5f), col, text);
@@ -73,23 +74,32 @@ inline ParamCellResult ParamCell(const char* id, const char* caption, const char
     ImVec2 boxMin(p0.x, capMax.y + 1.0f);
     bool discrete = norm < 0.0f;
     ImVec2 boxMax(p1.x, discrete ? p1.y : p1.y - lineH - 3.0f);
+    const bool compact = !discrete && (boxMax.y - boxMin.y) < 26.0f;   // see the knob drawing below
 
     ParamCellCenteredText(dl, p0, capMax, caption,
-                          selected ? vis::kAccentHi : (dim ? IM_COL32(95, 99, 112, 255) : vis::kTextDim));
+                          selected ? vis::kAccentHi : (dim ? IM_COL32(95, 99, 112, 255) : vis::kTextDim), compact);
 
     if (discrete) {   // a choice (ON / OFF, SINE / SAW ...): a small button-like box, as before
         ImU32 bg = active ? IM_COL32(40, 36, 28, 255) : vis::kCell;
         dl->AddRectFilled(boxMin, boxMax, bg, 4.0f);
         dl->AddRect(boxMin, boxMax, selected ? vis::kAccent : vis::kLineHi, 4.0f, 0, selected ? 2.0f : 1.0f);
         if (selected) dl->AddRect(ImVec2(boxMin.x - 2, boxMin.y - 2), ImVec2(boxMax.x + 2, boxMax.y + 2), vis::kAccentDim, 5.0f, 0, 2.0f);
-    } else {          // C5 (approved mockup): a value is a rotary knob with an amber arc, not a filled tile (a tile read as a lit button)
+    }
+    // C5 (approved mockup c5_channel, variant B): a short cell (a panel with two rows of knobs) puts the knob at the left and
+    // the value at its right, so the knob gets the whole height under the caption instead of a sliver between two lines.
+    if (compact) {
+        const float d = std::min(p1.y - boxMin.y - 1.0f, (p1.x - p0.x) * 0.42f);
+        const ImVec2 ka(p0.x + 2.0f, boxMin.y), kb(p0.x + 2.0f + d, boxMin.y + d);
+        vis::DrawKnob(dl, ka, kb, std::clamp(norm, 0.0f, 1.0f), selected, hovered, active, dim);
+        ParamCellCenteredText(dl, ImVec2(kb.x + 4.0f, ka.y), ImVec2(p1.x, kb.y), valueText, kParamValueCol, true);
+    } else if (!discrete) {   // C5 (approved mockup): a value is a rotary knob with an amber arc, not a filled tile (a tile read as a lit button)
         vis::DrawKnob(dl, boxMin, boxMax, std::clamp(norm, 0.0f, 1.0f), selected, hovered, active, dim);
     }
 
     if (discrete) {
         ParamCellCenteredText(dl, boxMin, boxMax, valueText, dim ? IM_COL32(120, 124, 138, 255) : vis::kText);
-    } else {
-        ParamCellCenteredText(dl, ImVec2(p0.x, boxMax.y + 2.0f), p1, valueText, IM_COL32(210, 212, 222, 255));
+    } else if (!compact) {
+        ParamCellCenteredText(dl, ImVec2(p0.x, boxMax.y + 2.0f), p1, valueText, kParamValueCol);
     }
 
     ImGuiStorage* st = ImGui::GetStateStorage();
