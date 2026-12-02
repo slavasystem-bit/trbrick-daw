@@ -623,8 +623,8 @@ void Sequencer::FireTick(int tick) {
         if (fillWas_ && static_cast<FillKind>(fillKindCur_.load()) == FillKind::Sample) engine_->FillSampleStop();   // a live break wins over the fill
         fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false;
     }
-    fillActiveUi_.store(fs.active && !liveFill);
-    stepFillUi_.store(fs.active);   // the grid dims FILL / NOT FILL steps by exactly what FireTick checks below   // the fill lane of the scene / brick lights only for its own fill
+    fillActiveUi_.store(fs.active && !liveFill);   // the fill lane of the scene / brick lights only for its own fill
+    stepFillUi_.store(fs.active);   // the grid dims FILL / NOT FILL steps by exactly what FireTick checks below
     const FillKind fillKind = static_cast<FillKind>(fillKindCur_.load());
     float fillGain = 1.0f;   // v44.13: the level of the drum hits of the chain step's fill
     if (fs.active) if (const ChainStep* fcs = PlayingChainStep()) fillGain = LevelDbToGain(fcs->levels.fillDb);
