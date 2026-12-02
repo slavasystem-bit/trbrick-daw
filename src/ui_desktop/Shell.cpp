@@ -152,6 +152,11 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         ImGui::SetCursorScreenPos(here);
         p.headerPanel.DrawDropouts(app, pitchLeft - 24.0f);   // N1: always visible (the header row has no room at 1440 px)
         ImGui::SetCursorScreenPos(here);
+        // C5: the transport display (approved mockup). Anchored to the widest DSP / XRUN text, not the current one, so it
+        // never slides sideways while the numbers change.
+        const float dropRoom = ImGui::CalcTextSize("DSP 100%   XRUN 999 (999 ms)").x;
+        p.headerPanel.DrawLcd(app, pitchLeft - 24.0f - dropRoom - 18.0f);
+        ImGui::SetCursorScreenPos(here);
     }
     if (ImGui::BeginTabBar("##MainTabs", ImGuiTabBarFlags_None)) {
         const int tabReq = app.uiTabRequest;   // a request made during this frame (THROW ONTO THE TRACK) waits for the next one

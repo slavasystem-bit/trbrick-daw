@@ -246,6 +246,10 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
     const char* typeLabel = t.type == TrackType::Drum ? "DRUM" : t.type == TrackType::Chord ? "CHORD" : t.type == TrackType::Sampler ? "WAV" : "SYNTH";
     ImU32 dot = TrackColor(ti);
     ImVec2 p = ImGui::GetCursorScreenPos();
+    {   // C5: the panel is one device: a band behind the title row
+        const ImVec2 wp = ImGui::GetWindowPos();
+        vis::DrawDeviceBand(ImGui::GetWindowDrawList(), wp.x + 1.0f, wp.x + ImGui::GetWindowWidth() - 1.0f, wp.y + 1.0f, p.y + ImGui::GetFrameHeight() + 4.0f);
+    }
     DrawInstrumentGlyph(ImGui::GetWindowDrawList(), ti, ImVec2(p.x + 9.0f, p.y + ImGui::GetFrameHeight() * 0.5f), 16.0f, dot);   // v44.37: the pictogram instead of the dot
     ImGui::Dummy(ImVec2(22.0f, 1.0f));
     ImGui::SameLine(0, 0);
@@ -260,6 +264,14 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
         ImGui::SameLine(0, 4);
         if (ToggleButton("S##ctxs", app.TrackIsSolo(ti), ImVec2(24, 0))) ToggleTrackSolo(app, ti);
         if (ImGui::IsItemHovered()) Hint("S: only this instrument plays (the same switch as S on its row in the sequencer).");
+        // C5: the level of this instrument, live (teal, amber near the top, red = clipping)
+        ImGui::SameLine(0, 10);
+        const ImVec2 m0 = ImGui::GetCursorScreenPos();
+        const float fh = ImGui::GetFrameHeight();
+        ImGui::Dummy(ImVec2(64.0f, fh));
+        if (ImGui::IsItemHovered()) Hint("Level of this instrument now: teal is safe, amber is loud, red is too loud (it clips: turn LEVEL or GAIN down).");
+        vis::DrawMeter(ImGui::GetWindowDrawList(), ImVec2(m0.x, m0.y + fh * 0.5f - 3.0f), ImVec2(m0.x + 64.0f, m0.y + fh * 0.5f + 3.0f),
+                       app.engine.GetMixer().tracks[static_cast<size_t>(ti)].peak.load(std::memory_order_relaxed));
     }
 
     if (t.type == TrackType::Chord) {
@@ -1622,7 +1634,7 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
     keys_ = keys;
     hoverPrev_ = hoverNow_; hoverNow_ = -1;   // C3: the cell the mouse was on last frame takes Up / Down this frame
     cellCounter_ = 0;
-    cellSize_ = ImVec2(60.0f, 60.0f);
+    cellSize_ = ImVec2(60.0f, 66.0f);   // C5: taller cells so the knob is big enough to read (the panel has the room)
     // LEFT / RIGHT move the selection through last frame's cell list.
     if (lastCellCount_ > 0) {
         if (keys_.left) selCell_ = std::max(0, selCell_ - 1);

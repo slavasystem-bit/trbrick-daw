@@ -18,7 +18,10 @@ public:
     // Returns the screen x where the strip starts (N1: the dropout readout goes left of it).
     float DrawPitch(AppState& app, float rightX);
     // N1: DSP load and dropouts (XRUN), right-aligned to rightX in the tab row.
-    void DrawDropouts(AppState& app, float rightX);
+    float DrawDropouts(AppState& app, float rightX);   // returns its left edge
+    // C5: the transport display in the tab row, right-aligned to `rightX`: BAR . BEAT . STEP, the tempo that plays, the scene
+    // that plays (and the one queued after it). Read-only; returns its left edge.
+    float DrawLcd(AppState& app, float rightX);
 
 private:
     FxPanel fxPanel_;

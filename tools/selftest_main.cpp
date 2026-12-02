@@ -8850,8 +8850,8 @@ int main(int argc, char** argv) {
                     if (line.find("ToggleTeal") != std::string::npos) ++teal;
                 }
             }
-            if (lines > 257) std::cout << "  hand-typed colour lines in src/ui_desktop: " << lines << " (limit 257)\n";
-            check(lines <= 257, "C5 colours: no new hand-typed colours in src/ui_desktop (use vis::kOn / kPlaying / kChord / kDanger / kHeading); lower the limit when you remove some");
+            if (lines > 255) std::cout << "  hand-typed colour lines in src/ui_desktop: " << lines << " (limit 255)\n";
+            check(lines <= 255, "C5 colours: no new hand-typed colours in src/ui_desktop (use vis::kOn / kPlaying / kChord / kDanger / kHeading); lower the limit when you remove some");
             check(amberCopies == 0, "C5 colours: the amber accent is vis::kOnV, never typed by hand");
             check(teal == 0, "C5 colours: teal is TogglePlaying() (sounding now) only; a plain on/off uses the default amber toggle");
         }

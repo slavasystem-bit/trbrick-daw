@@ -52,7 +52,7 @@ struct ValueSpec {
     float meter = -1.0f;        // bar: level meter along the bottom edge (0..1.3), < 0 = none
     ImU32 color = vis::kAccent; // bar: fill colour (the track's colour)
     float height = 0.0f;        // 0 = the frame height
-    // Box look (the MASTER FX knobs, C3): a square that fills from the bottom; drag up / down; the number is drawn by the caller.
+    // Box look (the MASTER FX knobs, C3; drawn as a rotary knob since C5): drag up / down; the number is drawn by the caller.
     bool box = false;
 };
 
@@ -227,10 +227,7 @@ inline ValueResult ValueField(const char* id, float* value, const ValueSpec& sp,
     }
     if (sp.box) {
         const float norm = sp.hi > sp.lo ? std::clamp((*value - sp.lo) / (sp.hi - sp.lo), 0.0f, 1.0f) : 0.0f;
-        dl->AddRectFilled(p0, p1, enabled ? (hovered && !active ? vis::kCellHover : vis::kCell) : vis::kInset, 4.0f);
-        const float fh = (p1.y - p0.y) * norm;
-        if (fh > 0.5f) dl->AddRectFilled(ImVec2(p0.x, p1.y - fh), p1, !enabled ? vis::kLineHi : active ? vis::kAccentHi : vis::kAccent, 4.0f);
-        dl->AddRect(p0, p1, hovered || active ? vis::kAccent : vis::kLineHi, 4.0f);
+        vis::DrawKnob(dl, p0, p1, norm, false, hovered, active, !enabled);   // C5: the same rotary knob as the instrument cells
         ImGui::PopID();
         return r;
     }
