@@ -356,12 +356,32 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     const float keepH = cellSize_.y;
     cellSize_.y = 46.0f;                                   // two rows fit the block's height (no scrollbar at 1440 x 900)
     const float rowH = ImGui::GetTextLineHeightWithSpacing() + cellSize_.y + ImGui::GetStyle().ItemSpacing.y;
-    const float curveW = std::clamp(availW * 0.22f, 170.0f, 240.0f);
+    const float curveW = std::clamp(availW * 0.19f, 160.0f, 210.0f);   // C5: a bit narrower, the cells beside it got wider
     const float curveH = rowH * 2.0f - ImGui::GetTextLineHeightWithSpacing() - 6.0f;
 
     // ---- the EQ picture (drag a dot; wheel = mid Q; double-click a dot = that band off / flat) ----
     BlockBegin("EQ");
+    const ImVec2 eqAt = ImGui::GetCursorScreenPos();
+    ImGui::SetNextItemAllowOverlap();   // FLAT is drawn in its corner (below)
     const EqGesture g = EqCurve("##eqcurve", ImVec2(curveW, curveH), ep, app.engine.SampleRate(), &eqDrag_, TrackDisplayName(app.CurrentPattern().tracks[ti]).c_str());
+    {   // C5 (approved mockup c5_channel): FLAT sits in the corner of the picture it resets. It
+        // is drawn over it; the curve allows the overlap so FLAT gets the mouse there.
+        const ImVec2 back = ImGui::GetCursorScreenPos();
+        const float fw = ImGui::CalcTextSize("FLAT").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SetCursorScreenPos(ImVec2(eqAt.x + curveW - fw - 4.0f, eqAt.y + 4.0f));
+        if (MiniButton("FLAT##eqflat", fw)) {
+            app.PushUndo();
+            setF(&ChannelMix::eqHpfHz, 20.0f);
+            setF(&ChannelMix::eqLowDb, 0.0f);
+            setF(&ChannelMix::eqMidDb, 0.0f);
+            setF(&ChannelMix::eqHighDb, 0.0f);
+        }
+        if (ImGui::IsItemHovered()) Hint("FLAT: every band of this instrument's EQ off (the frequencies stay where they are). %s",
+                                         ti >= kNumDrumTracks ? "Tip: a bass usually wants a 24 dB low cut at 30-40 Hz and a small dip around 200-300 Hz."
+                                                              : "Tip: cut the lows of hats / claps / perc (100-300 Hz) so only the kick and the bass own the bottom.");
+        ImGui::SetCursorScreenPos(ImVec2(back.x, back.y - ImGui::GetStyle().ItemSpacing.y));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));   // ImGui wants an item after a cursor move; this lands exactly where the cursor was
+    }
     if (g.begin) app.PushUndo();
     if (g.drag) {
         switch (g.node) {
@@ -382,9 +402,8 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     BlockEnd(true);
 
     // ---- cells: row 1 = the EQ bands, row 2 = sends, stereo, insert FX ----
-    const float flatW = 46.0f;
     const float rightW = ImGui::GetContentRegionAvail().x - 2.0f;
-    cellSize_.x = std::clamp((rightW - flatW - 5 * 6.0f - 4 * 18.0f) / 9.0f, 40.0f, 62.0f);
+    cellSize_.x = std::clamp((rightW - 5 * 6.0f - 4 * 18.0f) / 9.0f, 40.0f, 86.0f);   // C5: wide cells (knob beside its value)
     ImGui::BeginGroup();
     auto freqCell = [&](const char* id, const char* cap, float cur, float lo, float hi, float ChannelMix::*tf, bool offAtMin, float defHz) {
         const float def = std::log2(defHz);
@@ -430,19 +449,7 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     ImGui::SameLine(0, 6);
     freqCell("hf", "FREQ", mt.eqHighHz, 1500.0f, 16000.0f, &ChannelMix::eqHighHz, false, TsDef().eqHighHz);
     BlockEnd(false);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(1, ImGui::GetTextLineHeightWithSpacing()));
-    if (ImGui::Button("FLAT##eqflat", ImVec2(flatW, 0))) {
-        app.PushUndo();
-        setF(&ChannelMix::eqHpfHz, 20.0f);
-        setF(&ChannelMix::eqLowDb, 0.0f);
-        setF(&ChannelMix::eqMidDb, 0.0f);
-        setF(&ChannelMix::eqHighDb, 0.0f);
-    }
-    if (ImGui::IsItemHovered()) Hint("FLAT: every band of this instrument's EQ off (the frequencies stay where they are). %s",
-                                     ti >= kNumDrumTracks ? "Tip: a bass usually wants a 24 dB low cut at 30-40 Hz and a small dip around 200-300 Hz."
-                                                          : "Tip: cut the lows of hats / claps / perc (100-300 Hz) so only the kick and the bass own the bottom.");
-    ImGui::EndGroup();
+    ImGui::NewLine();
 
     BlockBegin("SENDS");
     pct("rev", "REVERB", mt.reverbSend, 1.0f, &ChannelMix::reverbSend, TsDef().reverbSend);
