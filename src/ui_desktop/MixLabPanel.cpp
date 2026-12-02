@@ -87,7 +87,7 @@ void MixLabPanel::ReleaseSolo(AppState& app) {
     soloSaved_ = false; soloSpot_ = -1;
 }
 
-void MixLabPanel::Leave(AppState& app) { ReleaseSolo(app); lastFrame_ = -10; }
+void MixLabPanel::Leave(AppState& app) { ReleaseSolo(app); lastFrame_ = -10; opened_ = false; }
 
 void MixLabPanel::ShowSpot(AppState& app, int spot) {
     Mixer& mx = app.engine.GetMixer();
@@ -140,17 +140,64 @@ void MixLabPanel::TryFix(AppState& app, int spot) {
         if (app.sequencer.PlayPatternIndex() == sc || app.project.currentPattern == sc) app.engine.GetMixer().SyncFromPattern(pat, true);
     }
     lab_.showB = true;
-    app.SetStatus("TRYING: " + sp.fix.text + "  (A / B SWITCHES; KEEP FIXES TO STAY)");
+    app.SetStatus("TRYING: " + sp.fix.text + "  (A BEFORE / B DRAFT SWITCHES; KEEP IN SCENE TO STAY)");
     StartAnalysis(app);   // the picture follows the changed sound
 }
 
+// C4: UNDO ALL = everything done in MIX LAB since it was opened, kept fixes included (the same as in CHORD LAB). The fixes being
+// tried are put back first (A), then every undo step pushed after the opening marker is taken back, one Undo at a time.
 void MixLabPanel::UndoAll(AppState& app) {
     auto& tr = lab_.TriedFixes();
-    if (tr.empty()) return;
-    if (lab_.showB) ApplySnaps(app, false); else { /* already A: the snapshots were put back */ }
-    tr.clear(); lab_.showB = false;
-    cur_ = base_; curRep_ = baseRep_;
-    app.SetStatus("MIX LAB: ALL TRIED FIXES TAKEN BACK");
+    const bool hadTried = !tr.empty();
+    if (hadTried) {
+        if (lab_.showB) ApplySnaps(app, false);
+        tr.clear(); lab_.showB = false;
+        cur_ = base_; curRep_ = baseRep_;
+    }
+    int n = 0;
+    if (opened_) {
+        SceneLock lock(app.sequencer.PatternMutex(), "MIX LAB");
+        n = app.UndoBackTo(labMark_);
+    }
+    if (n > 0) { haveBase_ = false; StartAnalysis(app); }   // a kept change came out: listen again, the new picture is the base
+    app.SetStatus(hadTried || n > 0 ? "MIX LAB: EVERYTHING SINCE IT WAS OPENED TAKEN BACK" : "MIX LAB: NOTHING TO TAKE BACK");
+}
+
+// KEEP: stay with the tried fixes (B). They are ordinary level / pan / EQ settings of those instruments, in one undo step.
+void MixLabPanel::KeepFixes(AppState& app) {
+    if (lab_.TriedFixes().empty()) return;
+    if (!lab_.showB) { lab_.showB = true; ApplySnaps(app, true); }
+    lab_.TriedFixes().clear(); lab_.showB = false;
+    base_ = cur_; baseRep_ = curRep_;
+    app.SetStatus(std::string("MIX LAB: CHANGES KEPT IN ") + DraftView(app).keepWhere + " (UNDO ALL STILL TAKES THEM BACK)");
+}
+
+DraftStripView MixLabPanel::DraftView(AppState& app) const {
+    DraftStripView v;
+    const auto& tr = lab_.TriedFixes();
+    v.hasDraft = !tr.empty();
+    v.canKeep = v.hasDraft;
+    v.hearingA = !lab_.showB;
+    v.changes = static_cast<int>(tr.size());
+    v.undoSteps = opened_ ? app.UndoStepsSince(labMark_) : 0;
+    if (v.hasDraft && v.undoSteps == 0) v.undoSteps = 1;   // the tried fixes are one step of another scene's undo (counted when it is shown)
+    const int sc = std::clamp(lab_.Scene(), 0, kNumPatterns - 1);
+    const int brick = sc >= kNumLiveScenes ? app.BrickOfSlot(sc) : -1;   // on TRACK MIX LAB analyses a brick (as its header says)
+    if (brick >= 0) std::snprintf(v.keepWhere, sizeof v.keepWhere, "BRICK %d", brick + 1); else std::snprintf(v.keepWhere, sizeof v.keepWhere, "SCENE %02d", sc + 1);
+    v.beforeIs = "the mix as it was before the tried changes";
+    v.draftIs = "the mix with the tried changes";
+    v.keepDoes = "Stay with the tried changes: ordinary LEVEL / PAN / EQ settings of those instruments in this scene.";
+    return v;
+}
+
+void MixLabPanel::DraftDo(AppState& app, DraftAct act) {
+    switch (act) {
+        case DraftAct::HearA: SetAB(app, false); break;
+        case DraftAct::HearB: SetAB(app, true); break;
+        case DraftAct::Keep: KeepFixes(app); break;
+        case DraftAct::UndoAll: UndoAll(app); break;
+        case DraftAct::None: break;
+    }
 }
 
 void MixLabPanel::EditStrip(AppState& app, int t, const std::function<void(Track&)>& fn) {
@@ -191,6 +238,7 @@ void MixLabPanel::ApplyAll(AppState& app, int onlyTrack) {
 
 void MixLabPanel::Draw(AppState& app, float width, float /*height*/) {
     const int frame = ImGui::GetFrameCount();
+    if (!opened_) { opened_ = true; labMark_ = app.UndoMark(); }   // C4: UNDO ALL goes back to here
     if (requestSidechain) { requestSidechain = false; view_ = 1; }
     // the view switch, at the left of the top row (both views)
     auto viewSwitch = [&] {
@@ -231,7 +279,7 @@ void MixLabPanel::Draw(AppState& app, float width, float /*height*/) {
         if (b >= 0) std::snprintf(sc, sizeof sc, "BRICK %d", b + 1); else std::snprintf(sc, sizeof sc, "SCENE %02d", lab_.Scene() + 1);
     }
     ImGui::TextColored(ImVec4(0.56f, 0.57f, 0.64f, 1), "%s", lab_.Busy() ? "ANALYSING ..." : sc);
-    if (ImGui::IsItemHovered()) Hint("MIX LAB renders the played scene once, off to the side, and measures every instrument after its fader and pan. Nothing is saved unless you press KEEP FIXES.");
+    if (ImGui::IsItemHovered()) Hint("MIX LAB renders the played scene once, off to the side, and measures every instrument after its fader and pan. Nothing is kept unless you press KEEP IN SCENE.");
     ImGui::SameLine(0, 12);
     if (ToggleButton("ANALYSE AGAIN", false, ImVec2(118, 0)) && !lab_.Busy()) { ReleaseSolo(app); StartAnalysis(app); }
     if (ImGui::IsItemHovered()) Hint("Listen to the scene again with the sound as it is now (the played scene, or the edited one when stopped).");
@@ -283,7 +331,7 @@ void MixLabPanel::Draw(AppState& app, float width, float /*height*/) {
 
     ImGui::SameLine(0, gap);
     ImGui::BeginGroup();
-    const float abH = 142.0f;
+    const float abH = 112.0f;   // C4: A / B, KEEP and UNDO ALL moved to the draft strip; the box keeps APPLY TO ALL and the result
     ImGui::BeginChild("MixCards", ImVec2(rightW, topH - abH - gap), ImGuiChildFlags_Borders);
     DrawCards(app, rightW, topH - abH - gap);
     ImGui::EndChild();
@@ -460,7 +508,7 @@ void MixLabPanel::DrawCards(AppState& app, float w, float h) {
         ImGui::SameLine(0, 6);
         if (tried) {
             if (ToggleButton("TRIED", true, ImVec2(120, 24))) {}
-            if (ImGui::IsItemHovered()) Hint("This fix is on. Use A / B below to compare, KEEP FIXES to stay, UNDO ALL to take everything back.");
+            if (ImGui::IsItemHovered()) Hint("This fix is on. Use A BEFORE / B DRAFT at the top to compare, KEEP IN SCENE to stay, UNDO ALL to take everything back.");
         } else {
             if (ToggleButton("TRY IT (A / B)", false, ImVec2(120, 24)) && s.fix.kind != MixFix::Kind::None) { lab_.selectedSpot = static_cast<int>(i); TryFix(app, static_cast<int>(i)); }
             if (ImGui::IsItemHovered()) Hint("Make this one change now and listen: %s. Nothing is lost - A / B and UNDO ALL put it back.", s.fix.text.c_str());
@@ -574,26 +622,10 @@ void MixLabPanel::DrawAB(AppState& app, float w, float h) {
     (void)h;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
-    dl->AddText(ImVec2(wp.x + 10, wp.y + 7), vis::kTextDim, "AFTER THE CHANGES  (A / B)");
+    dl->AddText(ImVec2(wp.x + 10, wp.y + 7), vis::kTextDim, "AFTER THE CHANGES");
     const bool any = !lab_.TriedFixes().empty();
+    // C4: A BEFORE / B DRAFT, KEEP and UNDO ALL are in the draft strip at the top of MIX LAB (the same strip as CHORD LAB)
     ImGui::SetCursorScreenPos(ImVec2(wp.x + 10, wp.y + 28));
-    const float bw = (w - 20.0f - 18.0f) / 4.0f;
-    if (ToggleButton("A  now", any && !lab_.showB, ImVec2(bw, 24), ToggleTab())) SetAB(app, false);
-    if (ImGui::IsItemHovered()) Hint("The mix as it was before the tried fixes. Switches instantly, so you can hear it.");
-    ImGui::SameLine(0, 6);
-    if (ToggleButton("B  with fixes", any && lab_.showB, ImVec2(bw, 24), ToggleTab())) SetAB(app, true);
-    ImGui::SameLine(0, 6);
-    if (ToggleButton("KEEP FIXES", false, ImVec2(bw, 24)) && any) {
-        if (!lab_.showB) { lab_.showB = true; ApplySnaps(app, true); }
-        lab_.TriedFixes().clear(); lab_.showB = false;
-        base_ = cur_; baseRep_ = curRep_;
-        app.SetStatus("MIX LAB: FIXES KEPT (UNDO BRINGS THEM BACK OUT)");
-    }
-    if (ImGui::IsItemHovered()) Hint("Stay with the changes. They are ordinary EQ / level / pan settings of those instruments - Undo takes them out again.");
-    ImGui::SameLine(0, 6);
-    if (ToggleButton("UNDO ALL", false, ImVec2(bw, 24), ToggleRed()) && any) UndoAll(app);
-    if (ImGui::IsItemHovered()) Hint("Put every instrument back to how it was before you pressed TRY IT.");
-    ImGui::SetCursorScreenPos(ImVec2(wp.x + 10, wp.y + 58));
     if (ToggleButton("APPLY TO ALL", false, ImVec2(w * 0.40f, 24))) ApplyAll(app, -1);
     if (ImGui::IsItemHovered()) Hint("Keep what you changed here and copy those instruments' LEVEL, PAN and EQ into every other scene and brick, so the whole track gets the same fix. Sends, FX and notes are not touched. Each scene gets its own Undo step.");
     ImGui::SameLine(0, 6);
@@ -603,12 +635,12 @@ void MixLabPanel::DrawAB(AppState& app, float w, float h) {
     if (any) {
         char b[160];
         const float dl2 = curRep_.valid ? cur_.mixRmsDb - base_.mixRmsDb : 0.0f;
-        std::snprintf(b, sizeof b, "Overlaps: %d -> %d.  Loudness of the mix: %+.1f dB.  Nothing is saved until you press KEEP FIXES.", static_cast<int>(baseRep_.spots.size()), static_cast<int>(curRep_.spots.size()), static_cast<double>(dl2));
+        std::snprintf(b, sizeof b, "Overlaps: %d -> %d.  Loudness of the mix: %+.1f dB.  Nothing is kept until you press KEEP IN SCENE.", static_cast<int>(baseRep_.spots.size()), static_cast<int>(curRep_.spots.size()), static_cast<double>(dl2));
         line = lab_.Busy() ? "Listening again ..." : b;
     } else {   // C5: nothing changed yet: the how-to is in the info line while the mouse is over this box
-        AreaHint(wp, ImVec2(wp.x + w, wp.y + 140.0f), "Change an instrument below (fader, EQ) or press TRY IT on a card. A / B switches before / after; APPLY TO ALL copies it everywhere.");
+        AreaHint(wp, ImVec2(wp.x + w, wp.y + h), "Change an instrument below (fader, EQ) or press TRY IT on a card. A BEFORE / B DRAFT at the top switches before / after; APPLY TO ALL copies it everywhere.");
     }
-    if (!line.empty()) WrapText(dl, ImVec2(wp.x + 10, wp.y + 90), w - 20.0f, vis::kTextDim, line, 15.0f, 3);
+    if (!line.empty()) WrapText(dl, ImVec2(wp.x + 10, wp.y + 60), w - 20.0f, vis::kTextDim, line, 15.0f, 3);
 }
 
 
@@ -642,7 +674,7 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
     if (ImGui::IsItemHovered()) Hint("Take the EQ of this instrument back to flat (it stays an A / B change until you keep it).");
     ImGui::SameLine(0, 6);
     if (ToggleButton("TO ALL SCENES", false, ImVec2(112, 22))) ApplyAll(app, chan_);
-    if (ImGui::IsItemHovered()) Hint("Copy this instrument's LEVEL, PAN and EQ into every other scene and brick (see the scope switch under A / B). Each scene gets its own Undo step.");
+    if (ImGui::IsItemHovered()) Hint("Copy this instrument's LEVEL, PAN and EQ into every other scene and brick (see the scope switch next to APPLY TO ALL). Each scene gets its own Undo step.");
 
     // EQ: the shared picture (EqWidget.h, the same as the CHANNEL tab of the instrument block), here big and over the instrument's
     // spectrum and the overlap zones it is part of. Every edit goes through EditStrip (A / B, one Undo step for the lab session).

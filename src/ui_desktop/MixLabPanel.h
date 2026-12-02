@@ -7,6 +7,7 @@
 #include "app/AppState.h"
 #include "app/MixLab.h"
 #include "SidechainPanel.h"
+#include "DraftStrip.h"
 #include <functional>
 
 namespace t8::desktop {
@@ -15,6 +16,9 @@ class MixLabPanel {
 public:
     void Draw(AppState& app, float width, float height);
     void Leave(AppState& app);   // called while the tab is not shown: puts a SHOW IT solo back
+    // C4: the shared draft strip (drawn in the title strip of the tool by Shell). The draft = the fixes and channel edits being tried.
+    DraftStripView DraftView(AppState& app) const;
+    void DraftDo(AppState& app, DraftAct act);
     // MIX LAB has two views: FREQUENCIES (the analysis) and SIDECHAIN (the pumps). MASTER FX's "OPEN" asks for SIDECHAIN.
     static inline bool requestSidechain = false;
 
@@ -32,6 +36,7 @@ private:
     void ApplyAll(AppState& app, int onlyTrack);         // the strips (level, pan, EQ) into every other scene / brick
     void TryFix(AppState& app, int spot);
     void UndoAll(AppState& app);
+    void KeepFixes(AppState& app);
     void ShowSpot(AppState& app, int spot);
     void ReleaseSolo(AppState& app);
     void SetAB(AppState& app, bool b);
@@ -55,6 +60,8 @@ private:
     int chan_ = -1;                  // the instrument shown in CHANNEL
     int eqDrag_ = -1;
     bool applyChainOnly_ = false;    // APPLY TO ALL: false = every scene and brick, true = only the scenes the chain uses
+    bool opened_ = false;            // C4: the panel is shown (Leave clears it); labMark_ was taken when it opened
+    uint64_t labMark_ = 0;           // C4: the undo marker of the opening (UNDO ALL goes back to it, kept fixes included)
     bool reanalyse_ = false;         // an edit was finished: listen again as soon as the worker is free
 };
 

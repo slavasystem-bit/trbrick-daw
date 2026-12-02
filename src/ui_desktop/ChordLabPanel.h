@@ -7,6 +7,7 @@
 #include "core/ChordLab.h"
 #include "core/ChordAdvice.h"
 #include "core/ChordPerform.h"
+#include "DraftStrip.h"
 #include "imgui.h"
 #include <functional>
 #include <vector>
@@ -17,6 +18,9 @@ class ChordLabPanel {
 public:
     void Draw(AppState& app, float width, float height);
     void Leave(AppState& app);
+    // C4: the shared draft strip (drawn in the title strip of the tool by Shell)
+    DraftStripView DraftView(AppState& app) const;
+    void DraftDo(AppState& app, DraftAct act);
     // v44.46: how the SOUND view draws the chord instrument (main passes the context panel)
     void SetSoundBody(std::function<void(AppState&)> f) { soundBody_ = std::move(f); }
     // C2 part 3: the short SOUND column under PLAY (main passes the context panel); returns true for ALL KNOBS...

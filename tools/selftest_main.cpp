@@ -5500,7 +5500,7 @@ int main(int argc, char** argv) {
             }
             // source checks
             const std::string ml = slurp("src/ui_desktop/MixLabPanel.cpp"), mn = shellSrc(), mb = slurp("src/ui_desktop/MenuBar.cpp");
-            check(ml.find("MIX LAB") != std::string::npos && ml.find("WHO KEEPS THE SPACE") != std::string::npos && ml.find("TONAL BALANCE") != std::string::npos && ml.find("KEEP FIXES") != std::string::npos && ml.find("UNDO ALL") != std::string::npos && ml.find("SHOW IT") != std::string::npos && ml.find("TRY IT") != std::string::npos, "mix lab: the tab has the frequency map, spots with SHOW IT / TRY IT, tonal balance, the priority list and A/B with KEEP FIXES / UNDO ALL");
+            check(ml.find("MIX LAB") != std::string::npos && ml.find("WHO KEEPS THE SPACE") != std::string::npos && ml.find("TONAL BALANCE") != std::string::npos && ml.find("DraftStripView MixLabPanel::DraftView") != std::string::npos && ml.find("UndoBackTo(labMark_)") != std::string::npos && ml.find("SHOW IT") != std::string::npos && ml.find("TRY IT") != std::string::npos, "mix lab: the tab has the frequency map, spots with SHOW IT / TRY IT, tonal balance, the priority list and the C4 draft strip (UNDO ALL back to the opening)");
             check(mn.find("MIX LAB") != std::string::npos && mb.find("MIX LAB") != std::string::npos, "mix lab: reachable from the tab bar and the View menu");
             {   // v44.42: level, pan and EQ of one instrument into every scene and brick
                 auto mp = std::make_unique<AppState>(); AppState& ma = *mp;
@@ -6750,9 +6750,19 @@ int main(int argc, char** argv) {
             check(lab.find("WHAT FITS IN BAR %d") != std::string::npos && lab.find("\"BEST\", \"SMOOTH\", \"MORE TENSION\", \"NEW COLOUR\"") != std::string::npos &&
                   lab.find("LabAdvise(pal_, ls, key, scale") != std::string::npos && lab.find("LabAdviceSentence(") != std::string::npos,
                   "c2 ui: WHAT FITS lists the chords for one place of the loop in four modes, with the sentence");
-            check(lab.find("\"A BEFORE\", \"B DRAFT\"") != std::string::npos && lab.find("KEEP IN SCENE %02d") != std::string::npos && lab.find("\"UNDO ALL\"") != std::string::npos &&
+            check(lab.find("DraftStripView ChordLabPanel::DraftView") != std::string::npos && lab.find("UndoBackTo(labMark_)") != std::string::npos &&
                   lab.find("the tension line") != std::string::npos && lab.find("FnFill(fn)") != std::string::npos,
-                  "c2 ui: header A / B, KEEP, UNDO ALL; palette and loop coloured by function; the tension line over the loop");
+                  "c2 ui: A / B, KEEP, UNDO ALL through the draft strip; palette and loop coloured by function; the tension line over the loop");
+            {   // C4 (audit UI-10): one draft strip, the same words, drawn by the shell for both LABs
+                std::ifstream din("src/ui_desktop/DraftStrip.h");
+                const std::string ds((std::istreambuf_iterator<char>(din)), std::istreambuf_iterator<char>());
+                const std::string sh = shellSrc();
+                check(ds.find("\"A BEFORE\"") != std::string::npos && ds.find("\"B DRAFT\"") != std::string::npos && ds.find("KEEP IN %s###keep") != std::string::npos &&
+                      ds.find("\"UNDO ALL\"") != std::string::npos && ds.find("NO DRAFT YET") != std::string::npos &&
+                      sh.find("DrawDraftStrip(p.mixLabPanel.DraftView(app))") != std::string::npos && sh.find("DrawDraftStrip(p.chordLabPanel.DraftView(app))") != std::string::npos &&
+                      lab.find("Segmented(\"##ab\"") == std::string::npos,
+                      "c4 ui: CHORD LAB and MIX LAB share one draft strip (A BEFORE / B DRAFT / KEEP IN SCENE / UNDO ALL) in the tool strip");
+            }
             check(lab.find("void ChordLabPanel::UndoAll") != std::string::npos && lab.find("SceneLock lock(app.sequencer.PatternMutex(), \"CHORD LAB\");\n        n = app.UndoBackTo(labMark_);") != std::string::npos &&
                   lab.find("labMark_ = app.UndoMark();") != std::string::npos,
                   "c2 ui: UNDO ALL goes back to the marker taken at open, under the scene lock");
@@ -8840,8 +8850,8 @@ int main(int argc, char** argv) {
                     if (line.find("ToggleTeal") != std::string::npos) ++teal;
                 }
             }
-            if (lines > 256) std::cout << "  hand-typed colour lines in src/ui_desktop: " << lines << " (limit 256)\n";
-            check(lines <= 256, "C5 colours: no new hand-typed colours in src/ui_desktop (use vis::kOn / kPlaying / kChord / kDanger / kHeading); lower the limit when you remove some");
+            if (lines > 255) std::cout << "  hand-typed colour lines in src/ui_desktop: " << lines << " (limit 255)\n";
+            check(lines <= 255, "C5 colours: no new hand-typed colours in src/ui_desktop (use vis::kOn / kPlaying / kChord / kDanger / kHeading); lower the limit when you remove some");
             check(amberCopies == 0, "C5 colours: the amber accent is vis::kOnV, never typed by hand");
             check(teal == 0, "C5 colours: teal is TogglePlaying() (sounding now) only; a plain on/off uses the default amber toggle");
         }
