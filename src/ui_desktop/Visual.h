@@ -32,6 +32,7 @@ constexpr ImU32 kDanger    = kRed;
 // -- text ---------------------------------------------------------------
 constexpr ImU32 kText      = IM_COL32(236, 237, 242, 255);
 constexpr ImU32 kTextDim   = IM_COL32(142, 146, 163, 255);
+constexpr ImU32 kInkOnLit  = IM_COL32(18, 20, 26, 225);   // dark marks printed on a lit step cell (badges, the step condition)
 constexpr ImU32 kHeading   = kTextDim;
 // C5: the transport display (an LCD in the tab row)
 constexpr ImU32 kLcdBg     = IM_COL32(11, 14, 13, 255);

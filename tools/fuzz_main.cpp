@@ -25,7 +25,7 @@ static const char* kOpNames[] = {"ToggleStep","RandomizeDrums","RandomizeMelodic
     "LoopAll","ToStart","Undo","Redo","CopyPastePattern","CopyPasteTrack","CopyInstrument","MatchLevelPanEq","ClearInstrument","ClearPattern","Genre","Drop","Mutes",
     "AdjustToScale","SnapToScale","KeyScale","LaunchScene","SynthPreset","LiveChord","ChordSettings","EditScene","BrickLevels","ParamRow","MatchLevel","SelectBrick",
     "Starter","SaveLoad","Style","Sampler","SynthSample","NextBar","EuclidKeep",
-    "Link","OpenGo","ArmScope","Pitch","RiserBreakRepeat","MasterFx","ReopenDamaged","FillSample","DrumSample","ChordPlay","LabLiveChord"};
+    "Link","OpenGo","ArmScope","Pitch","RiserBreakRepeat","MasterFx","ReopenDamaged","FillSample","DrumSample","ChordPlay","LabLiveChord","StepCond"};
 constexpr int kNumOps = sizeof(kOpNames) / sizeof(kOpNames[0]);
 
 static int Check(AppState& a, const char* op, unsigned seed, int n) {
@@ -53,6 +53,7 @@ static int Check(AppState& a, const char* op, unsigned seed, int n) {
                 if (st.chordSize > kMaxChordVoices) fail("chordSize " + std::to_string(st.chordSize));
                 if (st.lengthSteps < 1) fail("lengthSteps 0");
                 if (st.ratchet < 1 || st.ratchet > 4) fail("ratchet");
+                if (st.cond >= kNumStepConds || !StepCondValidB(st.condB) || st.condA < 1 || st.condA > st.condB) fail("step condition");
             }
         }
     }
@@ -373,6 +374,12 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < cnt; ++i) nn[i] = static_cast<int8_t>(36 + R(48));
                 std::lock_guard<SceneMutex> lk(a.sequencer.PatternMutex());
                 a.sequencer.QueueLiveChord(nn, cnt, 0.85f);
+                break; }
+            case 76: {   // step conditions: any kind on any step of the edited scene (also on steps that are off), A and B in range
+                Track& st = a.StepTrack(a.CurrentPattern(), tr);
+                Step& s2 = st.steps[static_cast<size_t>(R(kMaxSteps))];
+                if (R(4) == 0) s2.active = true;
+                s2.cond = static_cast<uint8_t>(R(kNumStepConds)); s2.condB = kStepCondBs[R(4)]; s2.condA = static_cast<uint8_t>(1 + R(s2.condB));
                 break; }
             case 60:   // v44.49: a style with a random set of parts, on whatever grid, length and key the scene has
                 a.styleBeat = R(4) != 0; a.styleSound = R(2) != 0; a.styleNotes = R(4) != 0; a.styleTempo = R(4) == 0;

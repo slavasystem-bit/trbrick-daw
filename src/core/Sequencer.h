@@ -258,6 +258,7 @@ public:
                 ApplyChordScene(step.chordScene, false);
             }
             globalTick_ = 0;
+            sceneBaseTick_ = 0;
             samplesIntoStep_ = 0.0;
         } else if (!active && project_) {
             engine_->GetMixer().SyncFromPattern(CurrentPattern());
@@ -409,6 +410,7 @@ public:
         if (!playing_.load() || launchQuant_.load() == 0 || songModeActive_) {
             pendingScene_.store(-1);
             ApplyScene(p);
+            sceneBaseTick_ = playing_.load() ? globalTick_ + 1 : 0;   // step conditions: the next tick is the scene's first
         } else if (p == PlayPatternIndex()) {
             pendingScene_.store(-1);        // already there: cancels a queued launch
         } else {
@@ -541,6 +543,9 @@ public:
     int GlobalTick() const { return globalTick_; }
     int ChordLoopPos(int len) const { return ChordStepIndex(globalTick_, std::max(1, len)); }   // v44.43: where the chord loop is, for the CHORD LAB playhead
     int StepForTrack(int trackIndex) const;
+    // Step conditions: which pass of its loop the track is on now (0 = the first pass after PLAY / the scene's launch; in song mode the
+    // brick's repeats count). Read by the UI like StepForTrack.
+    int PassForTrack(int trackIndex) const;
 
     // Live step/mixer editing from the UI thread must hold this lock --
     // it's the same lock RenderAndAdvance holds for the whole duration of
@@ -590,6 +595,7 @@ private:
     std::atomic<float> pendingRiserGain_{1.0f};
     std::atomic<int> riserTicksLeft_{-1};
     int globalTick_ = 0;
+    int sceneBaseTick_ = 0;   // tick at which the playing scene was launched: step conditions count the passes from here
     double samplesIntoStep_ = 0.0; // how far we are into the current step's duration
 
     // Step-probability roll (see Step::probability in Types.h). Owned here
@@ -710,6 +716,7 @@ private:
         if (d == 0) return;
         globalTick_ = 0;
         chordBaseTick_ -= d;
+        sceneBaseTick_ -= d;
         liveBreakStartTick_ -= d;
     }
     std::atomic<int> pendingScene_{-1};
@@ -777,6 +784,7 @@ private:
     int StepsPerBeat() const;      // 4 on the classic 1/16 grid, see Pattern::stepsPerBeat
     int StepsPerBar() const;
     void FireTick(int tick);
+    int StepPass(const Track& t, int tick, int len) const;   // the pass of `t` at `tick` (see PassForTrack)
     void FireRatchetEvent(const RatchetEvent& ev);
     // Called from RenderAndAdvance right after the tick that just wrapped
     // past the pattern's own length -- moves to the next chain step (or

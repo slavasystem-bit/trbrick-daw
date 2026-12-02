@@ -162,6 +162,65 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         ImGui::PopID();
     }
 
+    // CONDITION -- which loops the step plays on (see Step::cond): checked before the probability roll.
+    {
+        ImGui::BeginGroup();
+        ImGui::TextDisabled("CONDITION (which loops)");
+        auto condButton = [&](const char* label, StepCond c, int id) {
+            ImGui::PushID(id);
+            const bool sel = s.cond == static_cast<uint8_t>(c);
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+            if (ImGui::Button(label) && !sel) { app.PushUndo(); s.cond = static_cast<uint8_t>(c); }
+            if (sel) ImGui::PopStyleColor();
+            ImGui::PopID();
+        };
+        condButton("ALWAYS", StepCond::Always, 400); ImGui::SameLine();
+        condButton("FIRST", StepCond::First, 401); ImGui::SameLine();
+        condButton("NOT FIRST", StepCond::NotFirst, 402); ImGui::SameLine();
+        condButton("FILL", StepCond::Fill, 403); ImGui::SameLine();
+        condButton("NOT FILL", StepCond::NotFill, 404);
+        condButton("ONLY", StepCond::Only, 405); ImGui::SameLine();
+        condButton("ALL BUT", StepCond::AllBut, 406);
+        const bool counted = s.cond == static_cast<uint8_t>(StepCond::Only) || s.cond == static_cast<uint8_t>(StepCond::AllBut);
+        StepCondSanitize(s);
+        // a number pressed while the step is not counted yet makes it ONLY (loop A of every B)
+        auto makeCounted = [&]() { if (!counted) s.cond = static_cast<uint8_t>(StepCond::Only); };
+        ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("of every");
+        for (int i = 0; i < 4; ++i) {
+            const int b = kStepCondBs[i];
+            ImGui::SameLine();
+            ImGui::PushID(410 + i);
+            const bool sel = counted && s.condB == b;
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+            char buf[4]; std::snprintf(buf, sizeof(buf), "%d", b);
+            if (ImGui::Button(buf, ImVec2(28, 0)) && !sel) {
+                app.PushUndo();
+                makeCounted();
+                // the last loop stays the last (4 of 4 -> 8 of 8), otherwise A stays where it is, within the new B
+                const int a = s.condA == s.condB ? b : std::min<int>(s.condA, b);
+                s.condB = static_cast<uint8_t>(b); s.condA = static_cast<uint8_t>(a);
+            }
+            if (sel) ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("loop");
+        for (int a = 1; a <= s.condB; ++a) {
+            ImGui::SameLine();
+            ImGui::PushID(420 + a);
+            const bool sel = counted && s.condA == a;
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+            char buf[4]; std::snprintf(buf, sizeof(buf), "%d", a);
+            if (ImGui::Button(buf, ImVec2(28, 0)) && !sel) { app.PushUndo(); makeCounted(); s.condA = static_cast<uint8_t>(a); }
+            if (sel) ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::EndGroup();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {   // the whole block says what the step does now
+            char words[128]; StepCondWords(s, words, sizeof(words));
+            Hint("STEP %d: %s. A loop is one run through the track's length, counted from PLAY or the scene's launch.", stepIndex + 1, words);
+        }
+    }
+
     if (t.type == TrackType::Drum) {
         // VARIANT -- which alt sample take (kick_2.wav, ...) this hit
         // plays. Only meaningful if the kit

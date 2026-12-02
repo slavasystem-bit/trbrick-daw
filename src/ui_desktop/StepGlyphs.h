@@ -66,7 +66,9 @@ inline void DrawStepFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 color, int 
     if (accent) dl->AddRectFilled(ImVec2(p0.x + 3, p0.y + 2), ImVec2(p1.x - 3, p0.y + 4), IM_COL32(255, 255, 255, 220), 1.0f);
 }
 
-inline void DrawStepBadges(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int ratchet, int probability) {
+// condOnTop: the step's condition mark takes the top-left corner (a short cell, see DrawStepCondMark), so the probability number is
+// left out there (the fill height still shows the probability).
+inline void DrawStepBadges(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int ratchet, int probability, bool condOnTop = false) {
     const float w = p1.x - p0.x, h = p1.y - p0.y;
     const ImU32 dark = IM_COL32(18, 20, 26, 215);
     if (ratchet > 1) {
@@ -81,13 +83,41 @@ inline void DrawStepBadges(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int ratchet, in
             dl->AddText(ImGui::GetFont(), fs, ImVec2(p1.x - ts.x * sc - 2.0f, p0.y + 1.0f), dark, b);
         }
     }
-    if (probability < 100 && w >= 20.0f) {
+    if (probability < 100 && w >= 20.0f && !condOnTop) {
         char b[6]; std::snprintf(b, sizeof(b), "%d", probability);
         // light text when the lit part (bottom-up) does not reach the label
         ImU32 col = probability <= 60 ? vis::kText : dark;
         dl->AddText(ImGui::GetFont(), vis::kMinTextPt, ImVec2(p0.x + 3.0f, p0.y + 1.0f), col, b);
     }
 }
+
+// Step conditions: a cell too short for two lines of small text carries the condition mark in its top-left corner (instead of the
+// probability number), a taller one at the bottom-left.
+inline bool StepCondMarkOnTop(ImVec2 p0, ImVec2 p1) { return (p1.y - p0.y) < 2.0f * vis::kMinTextPt + 4.0f; }
+// The condition mark ("4:4", "!4:4", "1ST", "FILL" ...). `tieGlyph`: the bottom-left corner holds the TIE / SLIDE link, so a mark at the
+// bottom moves right of it. Where the text does not fit, a small corner triangle still says "this step has a condition".
+inline void DrawStepCondMark(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Step& s, bool tieGlyph) {
+    if (!StepHasCond(s)) return;
+    char b[8]; StepCondShort(s, b, sizeof(b));
+    const float w = p1.x - p0.x;
+    const bool top = StepCondMarkOnTop(p0, p1);
+    const float fs = vis::kMinTextPt, sc = fs / ImGui::GetFontSize();
+    const ImVec2 ts = ImGui::CalcTextSize(b);
+    const float tw = ts.x * sc;
+    float room = w - 5.0f;
+    if (top && s.ratchet > 1) room -= ImGui::CalcTextSize("x4").x * sc + 3.0f;   // the ratchet label holds the top-right corner
+    const float x = p0.x + 3.0f + (!top && tieGlyph ? 12.0f : 0.0f);
+    const ImU32 dark = vis::kInkOnLit;
+    // the lit part of a step with a probability below 100 grows from the bottom: light text where it does not reach
+    const ImU32 col = top ? (s.probability <= 60 ? vis::kText : dark) : (s.probability == 0 ? vis::kText : dark);
+    if (tw <= room - (x - p0.x - 3.0f)) {
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(x, top ? p0.y + 1.0f : p1.y - fs - 1.0f), col, b);
+    } else {
+        dl->AddTriangleFilled(ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p0.x + 7.0f, p0.y + 1.0f), ImVec2(p0.x + 1.0f, p0.y + 7.0f), col);
+    }
+}
+// While playing, a step whose condition keeps it silent on this pass is dimmed.
+inline void DrawStepCondSkip(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float round) { dl->AddRectFilled(p0, p1, ColorAlpha(vis::kInkOnLit, 150), round); }
 
 // v39: ghost note = the cell is dimmed and gets a hollow dot; nudge = a marker on the bottom edge that sits left / right of
 // the centre in proportion to the offset (+-50 % reaches the cell edge).

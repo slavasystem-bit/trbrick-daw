@@ -4649,6 +4649,7 @@ struct AppState {
                     t.steps[i].variant = static_cast<uint8_t>(d.variant);
                     t.steps[i].ratchet = static_cast<uint8_t>(d.ratchet);
                     t.steps[i].probability = static_cast<uint8_t>(d.probability);
+                    t.steps[i].cond = static_cast<uint8_t>(d.cond); t.steps[i].condA = static_cast<uint8_t>(d.condA); t.steps[i].condB = static_cast<uint8_t>(d.condB);
                 }
             }
         }

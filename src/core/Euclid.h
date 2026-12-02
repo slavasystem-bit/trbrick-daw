@@ -63,7 +63,8 @@ inline int EuclidMelodyApply(Track& t, int len, const std::vector<Step>& melody,
 inline bool EuclidStepSame(const Step& a, const Step& b) {
     if (!a.active && !b.active) return true;
     return a.active == b.active && a.accent == b.accent && a.variant == b.variant && a.note == b.note && a.lengthSteps == b.lengthSteps &&
-           a.slide == b.slide && a.ratchet == b.ratchet && a.probability == b.probability && a.nudge == b.nudge && a.ghost == b.ghost && a.vel == b.vel;
+           a.slide == b.slide && a.ratchet == b.ratchet && a.probability == b.probability && a.nudge == b.nudge && a.ghost == b.ghost && a.vel == b.vel &&
+           a.cond == b.cond && a.condA == b.condA && a.condB == b.condB;
 }
 
 // The notes of a track in time order (only the active steps of [0, len)).

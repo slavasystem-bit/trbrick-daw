@@ -39,6 +39,7 @@ struct CustomPatternHitDetail {
     int variant = 0;
     int ratchet = 1;
     int probability = 100;
+    int cond = 0, condA = 4, condB = 4;   // the step condition (see Step::cond); older files have none
 };
 
 struct CustomPatternData {
@@ -112,10 +113,12 @@ inline bool SaveCustomDrumPattern(const std::string& rawName, const Pattern& pat
                 if (!accents.empty()) accents += ",";
                 accents += std::to_string(i);
             }
-            if (s.variant != kAutoVariant || s.ratchet > 1 || s.probability < 100) {
+            if (s.variant != kAutoVariant || s.ratchet > 1 || s.probability < 100 || StepHasCond(s)) {
                 if (!detail.empty()) detail += ",";
                 detail += std::to_string(i) + "/" + std::to_string(StepVariant(pat.tracks[slot], s)) + "/" +
                           std::to_string(static_cast<int>(s.ratchet)) + "/" + std::to_string(static_cast<int>(s.probability));
+                if (StepHasCond(s))   // three more fields; an older program reads the first four and ignores them
+                    detail += "/" + std::to_string(static_cast<int>(s.cond)) + "/" + std::to_string(static_cast<int>(s.condA)) + "/" + std::to_string(static_cast<int>(s.condB));
             }
         }
         f << "hits=" << hits << "\n";
@@ -203,12 +206,15 @@ inline bool LoadCustomDrumPattern(const std::string& name, CustomPatternData& ou
                 std::string tok;
                 while (std::getline(ds, tok, ',')) {
                     CustomPatternHitDetail d;
-                    int f4[4] = {0, 0, 1, 100};
+                    int f4[7] = {0, 0, 1, 100, 0, 4, 4};
                     std::istringstream ts(tok);
                     std::string part;
                     int fi = 0;
-                    while (std::getline(ts, part, '/') && fi < 4) f4[fi++] = std::atoi(part.c_str());
+                    while (std::getline(ts, part, '/') && fi < 7) f4[fi++] = std::atoi(part.c_str());
                     d.step = f4[0]; d.variant = f4[1]; d.ratchet = std::clamp(f4[2], 1, 4); d.probability = std::clamp(f4[3], 0, 100);
+                    Step cs; cs.cond = static_cast<uint8_t>(std::clamp(f4[4], 0, 255)); cs.condA = static_cast<uint8_t>(std::clamp(f4[5], 0, 255)); cs.condB = static_cast<uint8_t>(std::clamp(f4[6], 0, 255));
+                    StepCondSanitize(cs);
+                    d.cond = cs.cond; d.condA = cs.condA; d.condB = cs.condB;
                     out.details[curTrack].push_back(d);
                 }
             }

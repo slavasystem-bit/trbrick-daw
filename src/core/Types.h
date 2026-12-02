@@ -12,6 +12,7 @@
 #include <vector>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 
 namespace t8 {
 
@@ -148,6 +149,14 @@ struct Step {
     // as a "silenced but still there" placeholder while composing).
     uint8_t probability = 100;   // one of 100/75/50/25/0
 
+    // Step condition (trig condition): WHICH passes of the track's loop the step plays on, checked before the probability roll.
+    // A pass is one run through the track's length, counted from PLAY / the scene's launch (in song mode: the brick's repeats).
+    // cond is a StepCond; condA (1..condB) and condB (2, 3, 4 or 8) are only used by ONLY / ALL BUT ("plays on pass A of every B"
+    // / "on every pass but A of every B"). Default ALWAYS = the step plays every pass, exactly as before this field existed.
+    uint8_t cond  = 0;
+    uint8_t condA = 4;   // default: the last of 4, so ALL BUT alone already means "every loop but the 4th"
+    uint8_t condB = 4;
+
     // v39 microtiming: the hit is moved by nudge percent of a step (+ = later / laid back, - = earlier / pushed).
     // Negative values work on drum tracks only (the sequencer looks one tick ahead for them); synth and chord
     // tracks are clamped to >= 0. Stored in whole percent, -50..+50.
@@ -159,6 +168,65 @@ struct Step {
     // classic way (accent 1.0, ghost 0.45, else 0.8). When set it wins over both flags.
     uint8_t vel = 0;
 };
+
+enum class StepCond : uint8_t { Always = 0, Only = 1, AllBut = 2, First = 3, NotFirst = 4, Fill = 5, NotFill = 6 };
+constexpr int kNumStepConds = 7;
+constexpr uint8_t kStepCondBs[4] = {2, 3, 4, 8};
+inline bool StepCondValidB(int b) { return b == 2 || b == 3 || b == 4 || b == 8; }
+// Brings a loaded / edited condition into range (an unknown kind becomes ALWAYS, B snaps to 4, A into 1..B).
+inline void StepCondSanitize(Step& s) {
+    if (s.cond >= kNumStepConds) s.cond = 0;
+    if (!StepCondValidB(s.condB)) s.condB = 4;
+    s.condA = static_cast<uint8_t>(std::clamp(static_cast<int>(s.condA), 1, static_cast<int>(s.condB)));
+}
+inline bool StepHasCond(const Step& s) { return s.cond != 0 && s.cond < kNumStepConds; }
+inline bool StepCondUsesFill(const Step& s) { return s.cond == static_cast<uint8_t>(StepCond::Fill) || s.cond == static_cast<uint8_t>(StepCond::NotFill); }
+// Does the step's condition let it play on this pass? pass >= 0 (0 = the first pass), fill = a fill sounds right now.
+inline bool StepCondPasses(const Step& s, int pass, bool fill) {
+    pass = std::max(0, pass);
+    const int b = StepCondValidB(s.condB) ? s.condB : 4;
+    const int a = std::clamp(static_cast<int>(s.condA), 1, b);
+    switch (static_cast<StepCond>(s.cond)) {
+    case StepCond::Only:     return pass % b == a - 1;
+    case StepCond::AllBut:   return pass % b != a - 1;
+    case StepCond::First:    return pass == 0;
+    case StepCond::NotFirst: return pass != 0;
+    case StepCond::Fill:     return fill;
+    case StepCond::NotFill:  return !fill;
+    default:                 return true;
+    }
+}
+// The short mark the grid prints on the cell: "4:4", "!4:4" (all but), "1ST", "!1ST", "FILL", "!FIL". Empty for ALWAYS.
+inline void StepCondShort(const Step& s, char* buf, size_t n) {
+    if (n == 0) return;
+    buf[0] = 0;
+    const int b = StepCondValidB(s.condB) ? s.condB : 4;
+    const int a = std::clamp(static_cast<int>(s.condA), 1, b);
+    switch (static_cast<StepCond>(s.cond)) {
+    case StepCond::Only:     std::snprintf(buf, n, "%d:%d", a, b); break;
+    case StepCond::AllBut:   std::snprintf(buf, n, "!%d:%d", a, b); break;
+    case StepCond::First:    std::snprintf(buf, n, "1ST"); break;
+    case StepCond::NotFirst: std::snprintf(buf, n, "!1ST"); break;
+    case StepCond::Fill:     std::snprintf(buf, n, "FILL"); break;
+    case StepCond::NotFill:  std::snprintf(buf, n, "!FIL"); break;
+    default: break;
+    }
+}
+// The same in words, for the info line.
+inline void StepCondWords(const Step& s, char* buf, size_t n) {
+    if (n == 0) return;
+    const int b = StepCondValidB(s.condB) ? s.condB : 4;
+    const int a = std::clamp(static_cast<int>(s.condA), 1, b);
+    switch (static_cast<StepCond>(s.cond)) {
+    case StepCond::Only:     std::snprintf(buf, n, "ONLY %d:%d - plays on loop %d of every %d", a, b, a, b); break;
+    case StepCond::AllBut:   std::snprintf(buf, n, "ALL BUT %d:%d - plays on every loop but the %d%s of every %d", a, b, a, a == 1 ? "st" : a == 2 ? "nd" : a == 3 ? "rd" : "th", b); break;
+    case StepCond::First:    std::snprintf(buf, n, "FIRST - plays only on the first loop after PLAY or a scene launch"); break;
+    case StepCond::NotFirst: std::snprintf(buf, n, "NOT FIRST - plays on every loop but the first after PLAY or a scene launch"); break;
+    case StepCond::Fill:     std::snprintf(buf, n, "FILL - plays only while a fill sounds"); break;
+    case StepCond::NotFill:  std::snprintf(buf, n, "NOT FILL - silent while a fill sounds"); break;
+    default:                 std::snprintf(buf, n, "ALWAYS - plays on every loop"); break;
+    }
+}
 
 constexpr float kDefaultVelocity = 0.8f;
 constexpr float kGhostVelocityValue = 0.45f;
