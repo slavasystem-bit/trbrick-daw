@@ -6,6 +6,7 @@
 #include "Visual.h"
 #include "imgui.h"
 #include "InfoLine.h"
+#include "SoundViz.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -21,6 +22,21 @@ void FxPanel::Draw(AppState& app) {
     static const MasterChainSettings kChainDef{};
 
     ImGui::PushID("FxPanel");
+    // Sound views (one well per block, like the LFO preview): as tall as a knob column, placed before the block's knobs.
+    viz::BeatClock clk;
+    if (app.sequencer.IsPlaying()) {
+        clk.on = true;
+        clk.bpm = app.sequencer.PlayBpm();
+        const double prog = app.sequencer.SceneProgress();
+        const int spb = ClampGrid(app.project.patterns[static_cast<size_t>(app.sequencer.PlayPatternIndex())].stepsPerBeat);
+        clk.beats = prog >= 0.0 ? prog * app.sequencer.LoopSteps() / spb : ImGui::GetTime() * clk.bpm / 60.0;   // song mode: tempo only
+    }
+    const float viewH = ImGui::GetTextLineHeightWithSpacing() + kKnobSize.y;
+    auto view = [&](auto&& draw, const char* hint) {
+        draw();
+        if (ImGui::IsItemHovered()) Hint("%s", hint);
+        ImGui::SameLine(0, 14);
+    };
     // C1: the title (MASTER FX, what it does, key F, x) is the tool strip that main draws above
 
     // ---- DELAY --------------------------------------------------------
@@ -38,6 +54,8 @@ void FxPanel::Draw(AppState& app) {
     ImGui::SameLine();
     if (MiniButton(">##dt")) { app.PushSoundUndo(); fx.delayDivisionIndex = (fx.delayDivisionIndex + 1) % kNumDelayDivisions; }
 
+    view([&] { viz::DrawDelayView(ImVec2(150.0f, viewH), fx.delayTimeSec, fx.delayFeedback, fx.delayTone, fx.delayPingPong, fx.delayLevel, clk); },
+         "The echoes: grey = the note, amber = its repeats. TIME spaces them, FEEDBACK makes them last, LEVEL = how loud, TONE darkens the later ones. PING-PONG: left (top), right (bottom).");
     float newFeedback = fx.delayFeedback;
     char fbBuf[8]; std::snprintf(fbBuf, sizeof(fbBuf), "%d%%", static_cast<int>(fx.delayFeedback * 100));
     KnobColumn("FEEDBACK", fbBuf, [&] {
@@ -68,6 +86,8 @@ void FxPanel::Draw(AppState& app) {
     // ---- REVERB ---------------------------------------------------------
     ImGui::BeginGroup();
     ImGui::TextColored(vis::kHeadingV, "REVERB");
+    view([&] { viz::DrawReverbView(ImVec2(150.0f, viewH), fx.reverbSize, fx.reverbDamp, fx.reverbPreMs, fx.reverbLevel, clk); },
+         "The tail after a hit: PRE = the gap before it, SIZE = how long it rings, DAMP = how soon the bright top (the highs) dies, LEVEL = how loud.");
     float newSize = fx.reverbSize;
     char szBuf[8]; std::snprintf(szBuf, sizeof(szBuf), "%d%%", static_cast<int>(fx.reverbSize * 100));
     KnobColumn("SIZE", szBuf, [&] {
@@ -98,6 +118,8 @@ void FxPanel::Draw(AppState& app) {
     // ---- DISTORTION -------------------------------------------------------
     ImGui::BeginGroup();
     ImGui::TextColored(vis::kHeadingV, "DISTORTION");
+    view([&] { viz::DrawDriveView(ImVec2(110.0f, viewH), fx.distortionDrive, clk); },
+         "Grey = the wave that goes in, amber = what comes out. More DRIVE flattens it into a brick (louder, grittier).");
     float newDrive = fx.distortionDrive;
     char drBuf[8]; std::snprintf(drBuf, sizeof(drBuf), "%d%%", static_cast<int>(fx.distortionDrive * 100));
     KnobColumn("DRIVE", drBuf, [&] {
@@ -210,6 +232,8 @@ void FxPanel::Draw(AppState& app) {
             dl->AddText(ImVec2(p.x + 6.0f, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), vis::kText, gb);
             ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
         }
+        view([&] { viz::DrawCompView(ImVec2(150.0f, viewH), m.compOn, m.compThreshDb, m.compRatio, app.engine.GetMasterChain().GainReductionDb()); },
+             "Left = quiet, right = loud. The bend = THRESHOLD, the slope after it = RATIO. The dot = the music now; the red stroke = how much the compressor takes off now (GR).");
         knob("cth", "THRESHOLD", &MasterChainSettings::compThreshDb, -40.0f, 0.0f, "THRESHOLD %.0f dB", "%.0f dB", &m.compPreset);
         ImGui::SameLine(0, 14);
         knob("crt", "RATIO", &MasterChainSettings::compRatio, 1.0f, 10.0f, "RATIO %.1f : 1", "%.1f:1", &m.compPreset);
@@ -229,6 +253,8 @@ void FxPanel::Draw(AppState& app) {
         ImGui::BeginGroup();
         ImGui::TextColored(vis::kHeadingV, "TONE / POLISH");
         if (!m.chainOn) { ImGui::SameLine(0, 10); ImGui::TextDisabled("(chain is off)"); }
+        view([&] { viz::DrawToneView(ImVec2(150.0f, viewH), m.chainOn, m.hpfHz, m.lowDb, m.midDb, m.highDb, static_cast<float>(app.engine.SampleRate())); },
+             "The tone of the master: HI-PASS, LOW, MID and HIGH as one curve (lows left, highs right). Flat and grey while CHAIN is off.");
         if (!m.chainOn) ImGui::BeginDisabled();
         knob("hpf", "HI-PASS", &MasterChainSettings::hpfHz, 20.0f, 400.0f, "HIGH-PASS %.0f Hz", "%.0f Hz", &m.chainPreset);
         ImGui::SameLine(0, 14);
@@ -266,6 +292,8 @@ void FxPanel::Draw(AppState& app) {
             dl->AddText(ImVec2(p.x + 6.0f, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), vis::kText, gb);
             ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
         }
+        view([&] { viz::DrawOutputView(app.engine, ImVec2(150.0f, viewH), m.ceilingDb, m.limiterOn, app.engine.GetLimiter().GainReductionDb()); },
+             "The whole mix as it leaves. Red dashes = CEILING; where the wave presses on it, the limiter is working (red).");
         knob("ceil", "CEILING", &MasterChainSettings::ceilingDb, -6.0f, 0.0f, "TRUE-PEAK CEILING %.1f dB", "%.1f dB", &m.chainPreset);
         ImGui::SameLine(0, 14);
         knob("mbass", "MONO BASS", &MasterChainSettings::monoBassHz, 0.0f, 250.0f, "MONO BELOW %.0f Hz (0 = off)", "%.0f Hz", nullptr);
