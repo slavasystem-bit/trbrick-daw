@@ -24,6 +24,7 @@ void Sequencer::Init(AudioEngine* engine, Project* project) {
     pendingRatchets_.reserve(kMaxPendingRatchets);   // N1 (LIVE-9): filled on the audio thread, so the room is made here
     globalTick_ = 0;
     chordBaseTick_ = 0;
+    sceneBaseTick_ = 0;
     samplesIntoStep_ = 0.0;
     synthNoteOffScheduled_.fill(false);
     chordNoteOffScheduled_ = false;
@@ -38,6 +39,7 @@ void Sequencer::Play() {
     playing_ = true;
     globalTick_ = 0;
     chordBaseTick_ = 0;
+    sceneBaseTick_ = 0;
     samplesIntoStep_ = 0.0;
     pendingRatchets_.clear();
     prefire_.fill(Prefire{});
@@ -63,6 +65,7 @@ void Sequencer::Stop() {
     riserTicksLeft_.store(-1);
     globalTick_ = 0;
     chordBaseTick_ = 0;
+    sceneBaseTick_ = 0;
     samplesIntoStep_ = 0.0;
     pendingRatchets_.clear();
     prefire_.fill(Prefire{});
@@ -153,6 +156,32 @@ void Sequencer::ScheduleHit(double x, const RatchetEvent& ev) {
     RatchetEvent e = ev;
     e.fraction = static_cast<float>(std::min(x, 0.999));
     if (pendingRatchets_.size() < pendingRatchets_.capacity()) pendingRatchets_.push_back(e);   // full: the hit is dropped (never grows on the audio thread)
+}
+
+namespace {
+inline int FloorDiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+}
+
+int Sequencer::StepPass(const Track& t, int tick, int len) const {
+    len = std::max(1, len);
+    if (const ChainStep* cs = PlayingChainStep()) {
+        // song mode: the tick starts again at every pass of the brick, so its repeats are what counts (a track shorter than the brick
+        // also counts its own passes inside each repeat)
+        const Pattern& p = project_->patterns[PlayPatternIndex()];
+        const int loopLen = std::max(1, ChainStepLoopSteps(p, *cs));
+        const int reps = std::max(1, cs->repeats);
+        const int rep = std::clamp(reps - std::max(1, songChainRepeatsLeft_), 0, reps - 1);
+        return rep * std::max(1, loopLen / len) + std::max(0, tick) / len;
+    }
+    if (t.type == TrackType::Chord && project_ && project_->chordBankOn) return std::max(0, FloorDiv(tick - chordBaseTick_, len));   // the chord loop counts from its own launch
+    return std::max(0, FloorDiv(tick, len) - FloorDiv(sceneBaseTick_, len));
+}
+
+int Sequencer::PassForTrack(int trackIndex) const {
+    if (!project_) return 0;
+    const Pattern& p = project_->patterns[PlayPatternIndex()];
+    const Track& t = StepTrack(p, trackIndex);
+    return StepPass(t, globalTick_, t.useOwnLength ? t.length : p.masterLength);
 }
 
 int Sequencer::StepForTrack(int trackIndex) const {
@@ -356,6 +385,7 @@ void Sequencer::FireTick(int tick) {
                 if (rebase) { RebaseTicks(); tick = 0; }
                 loopRestarted_ = false;
                 ApplyScene(ps);
+                sceneBaseTick_ = tick;   // step conditions count this scene's passes from here
                 // the new scene's sampler LOOP starts with its step 1 too (as on Play), unless its new sound has just started it
                 if (rebase && !loopRestarted_ && engine_->SamplerCurrentPatch().mode == 2) engine_->SamplerLoopRestart();
             }
@@ -406,6 +436,7 @@ void Sequencer::FireTick(int tick) {
         int tlen = std::max(1, tt.useOwnLength ? tt.length : p.masterLength);
         const Step& st = tt.steps[tt.type == TrackType::Chord ? ChordStepIndex(tick, tlen) : tick % tlen];
         if (!st.active || st.probability < 100) continue;
+        if (StepHasCond(st) && (StepCondUsesFill(st) || !StepCondPasses(st, StepPass(tt, tick, tlen), false))) continue;   // a step that sits this pass out ties nothing
         bool full = static_cast<int>(st.lengthSteps) >= tlen;
         if (!(st.slide || full)) continue;
         if (tt.type == TrackType::Chord) {
@@ -688,6 +719,7 @@ void Sequencer::FireTick(int tick) {
         if (pre && !preRolled) continue;
         if (!pre) {
             if (!step.active) continue;
+            if (StepHasCond(step) && !StepCondPasses(step, StepPass(t, tick, len), fs.active)) continue;   // the step's condition: not on this pass
             if (step.probability < 100) {
                 std::uniform_int_distribution<int> roll(1, 100);
                 if (roll(rng_) > static_cast<int>(step.probability)) continue; // silently skipped this pass
@@ -779,10 +811,12 @@ void Sequencer::LookaheadEarlyHits(int tick) {
         const int len = std::max(1, t.useOwnLength ? t.length : p.masterLength);
         const Step& step = t.steps[nt % len];
         if (!step.active) continue;
+        if (StepCondUsesFill(step)) continue;   // FILL / NOT FILL: whether a fill sounds on the next tick is not certain yet, so it sounds on the grid line
         const double off = HitOffset(t, p, nt, step);
         if (off >= 0.0) continue;
         bool play = true;
-        if (step.probability < 100) {
+        if (StepHasCond(step) && !StepCondPasses(step, StepPass(t, nt, len), false)) play = false;
+        if (play && step.probability < 100) {
             std::uniform_int_distribution<int> roll(1, 100);
             play = roll(rng_) <= static_cast<int>(step.probability);
         }
@@ -1105,6 +1139,7 @@ void Sequencer::RenderAndAdvance(float* out, int numFrames, int sampleRate) {
                 // playing from wherever the tick counter already was.
                 globalTick_ = 0;
                 chordBaseTick_ = 0;
+                sceneBaseTick_ = 0;
             }
             FireTick(globalTick_);
         }

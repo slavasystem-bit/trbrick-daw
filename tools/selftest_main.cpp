@@ -3402,6 +3402,107 @@ int main(int argc, char** argv) {
         check(pg > 0.0f && pg < 0.75f * pn, "ghost: a ghost hit is clearly quieter than a normal hit");
     }
 
+    // ---- Step conditions: ONLY / ALL BUT A of B, FIRST / NOT FIRST, FILL / NOT FILL ----------------------------------
+    {
+        // the rule itself
+        Step c; c.cond = static_cast<uint8_t>(StepCond::AllBut); c.condA = 4; c.condB = 4;
+        check(StepCondPasses(c, 0, false) && StepCondPasses(c, 2, false) && !StepCondPasses(c, 3, false) && !StepCondPasses(c, 7, false) && StepCondPasses(c, 8, false),
+              "step cond: ALL BUT 4:4 plays loops 1-3, not the 4th (and again after)");
+        c.cond = static_cast<uint8_t>(StepCond::Only); c.condA = 2; c.condB = 2;
+        check(!StepCondPasses(c, 0, false) && StepCondPasses(c, 1, false) && StepCondPasses(c, 5, false), "step cond: ONLY 2:2 plays every 2nd loop");
+        c.cond = static_cast<uint8_t>(StepCond::First);
+        check(StepCondPasses(c, 0, false) && !StepCondPasses(c, 1, false), "step cond: FIRST only on the first loop");
+        c.cond = static_cast<uint8_t>(StepCond::NotFill);
+        check(StepCondPasses(c, 3, false) && !StepCondPasses(c, 3, true), "step cond: NOT FILL is silent under a fill");
+        Step d; check(!StepHasCond(d) && StepCondPasses(d, 5, true), "step cond: a new step is ALWAYS");
+        Step bad; bad.cond = 9; bad.condA = 7; bad.condB = 5; StepCondSanitize(bad);
+        check(bad.cond == 0 && bad.condB == 4 && bad.condA == 4, "step cond: an unknown kind becomes ALWAYS, B snaps to 4, A into range");
+        { char b[8]; Step m; m.cond = static_cast<uint8_t>(StepCond::AllBut); m.condA = 4; m.condB = 4; StepCondShort(m, b, sizeof b); check(std::string(b) == "!4:4", "step cond: the grid mark of ALL BUT 4:4 is !4:4"); }
+
+        // in the sequencer: one bar = 16 steps = 2 s at 120 BPM; kick hits are captured with their time
+        auto runKicks = [&](Project& pr, double secs, bool song) {
+            std::vector<double> ts;
+            AudioEngine eng; eng.Init(kSampleRate);
+            eng.GetKit()->LoadFromFolder("kits/808", kSampleRate);
+            eng.GetMixer().SyncFromPattern(pr.patterns[0]);
+            Sequencer sq; sq.Init(&eng, &pr);
+            if (song) { sq.SetSongFollowsEdit(false); sq.SetSongModeActive(true); }
+            eng.Capture().Start();
+            sq.Play();
+            std::vector<float> ob(256 * 2);
+            for (int n = 0; n < static_cast<int>(secs * kSampleRate); n += 256) sq.RenderAndAdvance(ob.data(), 256, kSampleRate);
+            for (const auto& e : eng.Capture().Events()) if (e.isDrum && e.drumSlot == DrumSlot::Kick) ts.push_back(e.timeSeconds);
+            sq.Stop();
+            return ts;
+        };
+        auto hitAt = [](const std::vector<double>& v, double t) { int n = 0; for (double x : v) if (std::fabs(x - t) < 0.01) ++n; return n; };
+        const double bar = 2.0, step = 0.125;
+        Project a; a.patterns[0].bpm = 120; a.patterns[0].masterLength = 16;
+        auto set = [&](int st, StepCond k, int A, int B) { Step& s2 = a.patterns[0].tracks[0].steps[st]; s2.active = true; s2.cond = static_cast<uint8_t>(k); s2.condA = static_cast<uint8_t>(A); s2.condB = static_cast<uint8_t>(B); };
+        set(0, StepCond::AllBut, 4, 4);
+        set(8, StepCond::Only, 2, 2);
+        set(4, StepCond::First, 4, 4);
+        set(12, StepCond::NotFirst, 4, 4);
+        set(2, StepCond::Always, 4, 4);
+        auto ka = runKicks(a, 8 * bar - 0.05, false);
+        bool allBut = true, only = true, first = true, notFirst = true, always = true;
+        for (int b = 0; b < 8; ++b) {
+            allBut   = allBut   && hitAt(ka, b * bar)              == (b % 4 == 3 ? 0 : 1);
+            only     = only     && hitAt(ka, b * bar + 8 * step)   == (b % 2 == 1 ? 1 : 0);
+            first    = first    && hitAt(ka, b * bar + 4 * step)   == (b == 0 ? 1 : 0);
+            notFirst = notFirst && hitAt(ka, b * bar + 12 * step)  == (b == 0 ? 0 : 1);
+            always   = always   && hitAt(ka, b * bar + 2 * step)   == 1;
+        }
+        check(allBut, "step cond: ALL BUT 4:4 is silent on bars 4 and 8 only");
+        check(only, "step cond: ONLY 2:2 sounds on bars 2, 4, 6, 8");
+        check(first && notFirst, "step cond: FIRST sounds once after PLAY, NOT FIRST on every bar after the first");
+        check(always, "step cond: a step without a condition still sounds every bar");
+
+        // a pulled-ahead hit (negative nudge, scheduled by the lookahead) keeps its condition and never sounds on the grid line instead
+        Project np; np.patterns[0].bpm = 120; np.patterns[0].masterLength = 16;
+        { Step& s2 = np.patterns[0].tracks[0].steps[4]; s2.active = true; s2.nudge = -25; s2.cond = static_cast<uint8_t>(StepCond::Only); s2.condA = 1; s2.condB = 2; }
+        auto kn = runKicks(np, 4 * bar - 0.05, false);
+        bool nOk = true;
+        for (int b = 0; b < 4; ++b) {
+            nOk = nOk && hitAt(kn, b * bar + 4 * step - 0.25 * step) == (b % 2 == 0 ? 1 : 0);
+            nOk = nOk && hitAt(kn, b * bar + 4 * step) == 0;
+        }
+        check(nOk && kn.size() == 2, "step cond: a pulled-ahead hit with ONLY 1:2 sounds early on bars 1 and 3 only");
+
+        // a track with its own length counts its own loops (8 steps = half a bar)
+        Project o; o.patterns[0].bpm = 120; o.patterns[0].masterLength = 16;
+        o.patterns[0].tracks[0].useOwnLength = true; o.patterns[0].tracks[0].length = 8;
+        { Step& s2 = o.patterns[0].tracks[0].steps[0]; s2.active = true; s2.cond = static_cast<uint8_t>(StepCond::Only); s2.condA = 2; s2.condB = 2; }
+        auto ko = runKicks(o, 2 * bar - 0.05, false);
+        check(ko.size() == 2 && hitAt(ko, 8 * step) == 1 && hitAt(ko, 24 * step) == 1, "step cond: an 8-step track counts its own loops");
+
+        // song mode: the repeats of a brick are the loops (the tick starts again at every repeat)
+        Project sgp; sgp.patterns[0].bpm = 120; sgp.patterns[0].masterLength = 16; sgp.patterns[1] = sgp.patterns[0];
+        { Step& s2 = sgp.patterns[1].tracks[0].steps[0]; s2.active = true; s2.cond = static_cast<uint8_t>(StepCond::AllBut); s2.condA = 4; s2.condB = 4; }
+        sgp.songChain[0] = ChainStep{1, 4}; sgp.songChainLength = 1;
+        auto ks = runKicks(sgp, 4 * bar - 0.05, true);
+        check(ks.size() == 3 && hitAt(ks, 0.0) == 1 && hitAt(ks, bar) == 1 && hitAt(ks, 2 * bar) == 1 && hitAt(ks, 3 * bar) == 0,
+              "step cond: in song mode ALL BUT 4:4 sits out the 4th repeat of the brick");
+
+        // saved with the project; older step lines load as ALWAYS
+        Project h; h.patterns[0].tracks[0].steps[3].active = true; h.patterns[0].tracks[0].steps[3].cond = static_cast<uint8_t>(StepCond::Only);
+        h.patterns[0].tracks[0].steps[3].condA = 3; h.patterns[0].tracks[0].steps[3].condB = 8;
+        h.patterns[0].tracks[kNumDrumTracks].steps[1].active = true; h.patterns[0].tracks[kNumDrumTracks].steps[1].cond = static_cast<uint8_t>(StepCond::NotFill);
+        check(SaveProject(h, "selftest_cond.t8proj"), "step cond: save");
+        Project hl; check(LoadProject(hl, "selftest_cond.t8proj"), "step cond: load");
+        const Step& h3 = hl.patterns[0].tracks[0].steps[3];
+        check(h3.cond == static_cast<uint8_t>(StepCond::Only) && h3.condA == 3 && h3.condB == 8 && hl.patterns[0].tracks[kNumDrumTracks].steps[1].cond == static_cast<uint8_t>(StepCond::NotFill)
+              && !StepHasCond(hl.patterns[0].tracks[0].steps[2]) && h3.probability == 100 && h3.vel == 0 && h3.nudge == 0, "step cond: conditions survive a round trip, nothing else changes");
+        std::remove("selftest_cond.t8proj"); std::remove("selftest_cond.t8proj.bak");
+        Project plain; plain.patterns[0].tracks[0].steps[0].active = true;
+        check(SaveProject(plain, "selftest_cond2.t8proj"), "step cond: save a project without conditions");
+        { std::ifstream in("selftest_cond2.t8proj"); std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+          const size_t at = txt.find("\nstep0=1,");
+          const std::string ln = at == std::string::npos ? std::string() : txt.substr(at + 1, txt.find('\n', at + 1) - at - 1);
+          check(!ln.empty() && std::count(ln.begin(), ln.end(), ',') == 6, "step cond: a step without a condition is written as short as before (" + ln + ")"); }
+        std::remove("selftest_cond2.t8proj"); std::remove("selftest_cond2.t8proj.bak");
+    }
+
     // ---- Free step velocity (v40) ----------------------------------------------------------------------------
     {
         Step plain, acc, gh, fv;

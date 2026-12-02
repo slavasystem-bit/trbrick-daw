@@ -237,6 +237,8 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         int trackLen = t.useOwnLength ? t.length : pat.masterLength;
         int playStep = app.sequencer.StepForTrack(row);
         bool playing = app.sequencer.IsPlaying() && app.EditIsPlaying();
+        const int playPass = playing ? app.sequencer.PassForTrack(row) : 0;   // step conditions: which loop plays now
+        const bool fillNow = playing && app.sequencer.FillActiveNow();
         float cx = origin.x + kLabelW;
         for (int c = 0; c < kPageSteps; ++c) {
             int col = base + c;
@@ -291,10 +293,23 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             ImVec2 p1(p0.x + size.x, p0.y + size.y);
             if (inRange && s.active) {
                 DrawStepFace(dl, p0, p1, StepColor(row, s, shadedGroup), s.probability, StepIsAccent(s), 4.0f);
-                DrawStepBadges(dl, p0, p1, s.ratchet, s.probability);
+                const bool cond = StepHasCond(s);
+                if (cond && playing && !StepCondPasses(s, playPass, fillNow)) DrawStepCondSkip(dl, p0, p1, 4.0f);
+                DrawStepBadges(dl, p0, p1, s.ratchet, s.probability, cond && StepCondMarkOnTop(p0, p1));
                 DrawMicroBadges(dl, p0, p1, s.nudge, StepIsGhost(s));
-                if (s.slide && t.type != TrackType::Drum)
+                const bool tieGlyph = s.slide && t.type != TrackType::Drum;
+                if (tieGlyph)
                     DrawTieGlyph(dl, ImVec2(p0.x + 6.0f, p1.y - 6.0f), IM_COL32(18, 20, 26, 230));
+                DrawStepCondMark(dl, p0, p1, s, tieGlyph);
+                if (cond && hovered && !cellsLocked) {
+                    char words[128]; StepCondWords(s, words, sizeof(words));
+                    if (playing && !StepCondUsesFill(s) && s.cond != static_cast<uint8_t>(StepCond::First) && s.cond != static_cast<uint8_t>(StepCond::NotFirst))
+                        Hint("STEP %d: %s. Now: loop %d of %d. Right-click to change it.", col + 1, words, playPass % std::max<int>(1, s.condB) + 1, std::max<int>(1, s.condB));
+                    else if (playing && (s.cond == static_cast<uint8_t>(StepCond::First) || s.cond == static_cast<uint8_t>(StepCond::NotFirst)))
+                        Hint("STEP %d: %s. Now: loop %d. Right-click to change it.", col + 1, words, playPass + 1);
+                    else
+                        Hint("STEP %d: %s. Right-click to change it.", col + 1, words);
+                }
             } else {
                 dl->AddRectFilled(p0, p1, inRange ? StepColor(row, s, shadedGroup) : vis::kInset, 4.0f);
             }

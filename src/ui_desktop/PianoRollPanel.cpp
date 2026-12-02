@@ -334,6 +334,8 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
     const int base = std::clamp(app.deskStepPage, 0, std::max(0, (kMaxSteps / kPageSteps) - 1)) * kPageSteps;
     int playStep = app.sequencer.StepForTrack(ti);
     bool playing = app.sequencer.IsPlaying() && app.EditIsPlaying();
+    const int playPass = playing ? app.sequencer.PassForTrack(ti) : 0;   // step conditions: which loop plays now
+    const bool fillNow = playing && app.sequencer.FillActiveNow();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     ImVec2 win = ImGui::GetWindowPos();
@@ -598,10 +600,17 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
             ImVec2 p1(p0.x + size.x, p0.y + size.y);
             if (inRange && on) {
                 DrawStepFace(dl, p0, p1, StepIsAccent(s) ? ColorLighten(trackCol, 0.35f) : trackCol, s.probability, StepIsAccent(s), 3.0f);
+                const bool cond = StepHasCond(s);
+                if (cond && playing && !StepCondPasses(s, playPass, fillNow)) DrawStepCondSkip(dl, p0, p1, 3.0f);
                 if (rh >= 13.0f) {
-                    DrawStepBadges(dl, p0, p1, s.ratchet, s.probability);
+                    DrawStepBadges(dl, p0, p1, s.ratchet, s.probability, cond && StepCondMarkOnTop(p0, p1));
                     DrawMicroBadges(dl, p0, p1, s.nudge, StepIsGhost(s));
                     if (s.slide) DrawTieGlyph(dl, ImVec2(p0.x + 6.0f, p1.y - 5.0f), IM_COL32(18, 20, 26, 230));
+                    DrawStepCondMark(dl, p0, p1, s, s.slide);
+                }
+                if (cond && hovered && !cellsLocked) {
+                    char words[128]; StepCondWords(s, words, sizeof(words));
+                    Hint("STEP %d: %s. Right-click to change it.", col + 1, words);
                 }
             } else {
                 ImU32 off = IsBlackKey(rowNote) ? vis::kInset : vis::kCellHover;

@@ -72,7 +72,7 @@
 //                              optional-key convention, depth=0 default.)
 //   eqHpfHz/eqHpfSlope/eqLowDb/eqLowHz/eqMidDb/eqMidHz/eqMidQ/eqHighDb/eqHighHz  (v29 channel EQ, only
 //                              written when not flat; optional on read)
-//   step000=active,accent,variant,note,lengthSteps,slide,ratchet[,chordSize,n0,n1,n2,n3,probability[,nudge,ghost[,vel[,n4,n5]]]]
+//   step000=active,accent,variant,note,lengthSteps,slide,ratchet[,chordSize,n0,n1,n2,n3,probability[,nudge,ghost[,vel[,n4,n5[,cond,condA,condB]]]]]
 //   (one per step, 0..length-1; the bracketed chordSize+4 notes+probability
 //   are ONLY written when at least one of them is non-default -- see
 //   WriteTrack -- so a project with no chords in it and every step still
@@ -275,17 +275,19 @@ void WriteStepFields(std::ostream& f, const Step& s, bool isChord) {
     // neither (the overwhelming common case) is still byte-for-byte
     // identical to what this app wrote before probability existed.
     // v39 appends nudge and ghost after probability (written, with the placeholders before them, only when used).
-    if ((isChord && s.chordSize > 0) || s.probability != 100 || s.nudge != 0 || s.ghost || s.vel != 0) {
+    const bool cond = StepHasCond(s);   // format 22: the step condition, the newest positional suffix (forces every placeholder before it)
+    if ((isChord && s.chordSize > 0) || s.probability != 100 || s.nudge != 0 || s.ghost || s.vel != 0 || cond) {
         f << "," << static_cast<int>(s.chordSize);
         for (int n = 0; n < 4; ++n) f << "," << static_cast<int>(s.chordNotes[n]);
         f << "," << static_cast<int>(s.probability);
         // nudge, ghost, vel and (v44.43) the 5th / 6th chord tone are positional suffixes: each one forces the placeholders before it.
-        const bool big = s.chordSize > 4;
+        const bool big = s.chordSize > 4 || cond;
         const bool wantVel = s.vel != 0 || big;
         const bool wantNg = s.nudge != 0 || s.ghost || wantVel;
         if (wantNg) f << "," << static_cast<int>(s.nudge) << "," << (s.ghost ? 1 : 0);
         if (wantVel) f << "," << static_cast<int>(s.vel);   // v40
         if (big) f << "," << static_cast<int>(s.chordNotes[4]) << "," << static_cast<int>(s.chordNotes[5]);
+        if (cond) f << "," << static_cast<int>(s.cond) << "," << static_cast<int>(s.condA) << "," << static_cast<int>(s.condB);
     }
 }
 
@@ -807,9 +809,10 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
         // fields[12] (probability) is the newest addition --
         // same trick again, defaults to 100 (always fires).
         // fields[13] (nudge) and fields[14] (ghost) are v39.
-        int fields[18] = {0, 0, 0, 60, 1, 0, 1, 0, 60, 64, 67, 71, 100, 0, 0, 0, 0, 0};
+        // fields[18..20] (format 22): the step condition (kind, A, B).
+        int fields[21] = {0, 0, 0, 60, 1, 0, 1, 0, 60, 64, 67, 71, 100, 0, 0, 0, 0, 0, 0, 4, 4};
         int fi = 0;
-        while (std::getline(ss, tok, ',') && fi < 18) { fields[fi++] = std::atoi(tok.c_str()); }
+        while (std::getline(ss, tok, ',') && fi < 21) { fields[fi++] = std::atoi(tok.c_str()); }
         s.active = fields[0] != 0;
         s.accent = fields[1] != 0;
         s.variant = static_cast<uint8_t>(fields[2]);
@@ -824,6 +827,8 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
         s.ghost = fields[14] != 0 && !s.accent;
         s.vel = static_cast<uint8_t>(std::clamp(fields[15], 0, 127));   // v40
         s.chordNotes[4] = static_cast<int8_t>(fields[16]); s.chordNotes[5] = static_cast<int8_t>(fields[17]);   // v44.43
+        s.cond = static_cast<uint8_t>(std::clamp(fields[18], 0, 255)); s.condA = static_cast<uint8_t>(std::clamp(fields[19], 0, 255)); s.condB = static_cast<uint8_t>(std::clamp(fields[20], 0, 255));
+        StepCondSanitize(s);
     };
 
     auto parseTrackKV = [&](Track& t, const std::string& key, const std::string& val) {
