@@ -43,7 +43,7 @@ void Sequencer::Play() {
     samplesIntoStep_ = 0.0;
     pendingRatchets_.clear();
     prefire_.fill(Prefire{});
-    fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); riserArmedFor_ = -1;
+    fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); stepFillUi_.store(false); riserArmedFor_ = -1; songBrickPass_ = 0;
     liveSmpActive_.store(false);   // a pending live fill stays: tick 0 is a bar line, it starts at once
     bpmOverride_.store(0.0f);      // a scene starts at its own tempo
     rampActive_ = false; rampTarget_ = -1;
@@ -80,7 +80,7 @@ void Sequencer::Stop() {
     chordHeldCount_ = 0;
     perfOn_ = false; perfPrevCount_ = 0;
     liveQ_.store(false);
-    fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false);
+    fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); stepFillUi_.store(false);
     liveSmpPending_.store(false); liveSmpActive_.store(false);
     engine_->FillSampleStop();
     ApplyStepOverlay();   // not playing: the arrangement mutes let go
@@ -165,13 +165,12 @@ inline int FloorDiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b);
 int Sequencer::StepPass(const Track& t, int tick, int len) const {
     len = std::max(1, len);
     if (const ChainStep* cs = PlayingChainStep()) {
-        // song mode: the tick starts again at every pass of the brick, so its repeats are what counts (a track shorter than the brick
-        // also counts its own passes inside each repeat)
+        // song mode: the tick starts again at every pass of the brick, so its passes are what counts (its repeats and a LOOP of it; a
+        // track shorter than the brick also counts its own passes inside each one)
         const Pattern& p = project_->patterns[PlayPatternIndex()];
         const int loopLen = std::max(1, ChainStepLoopSteps(p, *cs));
-        const int reps = std::max(1, cs->repeats);
-        const int rep = std::clamp(reps - std::max(1, songChainRepeatsLeft_), 0, reps - 1);
-        return rep * std::max(1, loopLen / len) + std::max(0, tick) / len;
+        // (rounded up, so a track whose length does not divide the brick never gets the same number twice)
+        return songBrickPass_ * ((loopLen + len - 1) / len) + std::max(0, tick) / len;
     }
     if (t.type == TrackType::Chord && project_ && project_->chordBankOn) return std::max(0, FloorDiv(tick - chordBaseTick_, len));   // the chord loop counts from its own launch
     return std::max(0, FloorDiv(tick, len) - FloorDiv(sceneBaseTick_, len));
@@ -624,7 +623,8 @@ void Sequencer::FireTick(int tick) {
         if (fillWas_ && static_cast<FillKind>(fillKindCur_.load()) == FillKind::Sample) engine_->FillSampleStop();   // a live break wins over the fill
         fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false;
     }
-    fillActiveUi_.store(fs.active && !liveFill);   // the fill lane of the scene / brick lights only for its own fill
+    fillActiveUi_.store(fs.active && !liveFill);
+    stepFillUi_.store(fs.active);   // the grid dims FILL / NOT FILL steps by exactly what FireTick checks below   // the fill lane of the scene / brick lights only for its own fill
     const FillKind fillKind = static_cast<FillKind>(fillKindCur_.load());
     float fillGain = 1.0f;   // v44.13: the level of the drum hits of the chain step's fill
     if (fs.active) if (const ChainStep* fcs = PlayingChainStep()) fillGain = LevelDbToGain(fcs->levels.fillDb);
@@ -961,8 +961,9 @@ void Sequencer::AdvanceSongChain() {
     // Caller (RenderAndAdvance) holds patternMutex_.
     if (!project_ || project_->songChainLength <= 0) return;
     songChainRepeatsLeft_--;
-    if (songChainRepeatsLeft_ > 0) return; // this chain step still has loops left -- stay put
+    if (songChainRepeatsLeft_ > 0) { ++songBrickPass_; return; } // this chain step still has loops left -- stay put
     if (songLoopStep_.load()) {   // v44.10: loop this one brick
+        ++songBrickPass_;
         songChainPos_ = std::clamp(songChainPos_, 0, project_->songChainLength - 1);
         songChainRepeatsLeft_ = std::max(1, project_->songChain[static_cast<size_t>(songChainPos_)].repeats);
         riserArmedFor_ = -1;
@@ -975,6 +976,7 @@ void Sequencer::AdvanceSongChain() {
         const int lo = std::clamp(loopLo, 0, n - 1), hi = std::clamp(songLoopHi_.load(), lo, n - 1);
         nextPos = (songChainPos_ >= lo && songChainPos_ < hi) ? songChainPos_ + 1 : lo;
     } else if (songRunOnce_.load() && songChainPos_ + 1 >= project_->songChainLength) { songEnded_ = true; return; }   // v44.10: the track is over
+    songBrickPass_ = nextPos == songChainPos_ ? songBrickPass_ + 1 : 0;   // a LOOP range of one brick goes on counting
     songChainPos_ = nextPos;
     const ChainStep& step = project_->songChain[songChainPos_];
     songChainRepeatsLeft_ = std::max(1, step.repeats);
@@ -1129,6 +1131,7 @@ void Sequencer::RenderAndAdvance(float* out, int numFrames, int sampleRate) {
                     songEnded_ = false;
                     Stop();
                     songChainPos_ = 0;
+                    songBrickPass_ = 0;
                     if (project_->songChainLength > 0) songChainRepeatsLeft_ = std::max(1, project_->songChain[0].repeats);
                     if (framesRendered < numFrames) engine_->Render(out + static_cast<size_t>(framesRendered) * 2, numFrames - framesRendered, SamplesPerSixteenth(sampleRate));
                     return;

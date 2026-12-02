@@ -245,6 +245,7 @@ public:
             songChainPos_ = std::clamp(startPos, 0, project_->songChainLength - 1);
             const ChainStep& step = project_->songChain[static_cast<size_t>(songChainPos_)];
             songChainRepeatsLeft_ = std::max(1, step.repeats);
+            songBrickPass_ = 0;
             // The chain drives PLAYBACK only (songPlayPattern_); the pattern
             // being EDITED (project_->currentPattern) is left alone so a
             // live performer can keep working on any scene while the chain
@@ -535,6 +536,7 @@ public:
     // The fill that applies at `tick` (the scene's own, the chain step's override), and where in its window we are.
     FillState FillAt(int tick, FillRule* ruleOut = nullptr) const;
     bool FillActiveNow() const { return fillActiveUi_.load(); }
+    bool StepFillNow() const { return stepFillUi_.load(); }   // any fill sounds (the scene's / brick's or the LIVE sample fill): what FILL / NOT FILL steps follow
     FillKind FillKindNow() const { return static_cast<FillKind>(fillKindCur_.load()); }
     // After the chain step's overlays were edited while it plays: take the new mute mask at once.
     void RefreshArrangement() { SceneLock lock(patternMutex_, "Sequencer::RefreshArrangement"); ApplyStepOverlay(); }
@@ -777,6 +779,7 @@ private:
     std::array<DrumKit::BankPtr, kNumPatterns> sceneBanks_{};
     DrumKit::BankPtr defaultBank_;
     bool kitsManaged_ = false;
+    int songBrickPass_ = 0;        // step conditions: passes of the playing brick since it started (its repeats, and LOOP of it)
     int songChainRepeatsLeft_ = 0; // full pattern loops remaining at songChainPos_ before advancing
 
     double SamplesPerStep(int sampleRate) const;
@@ -807,6 +810,7 @@ private:
     std::array<FillSampleEntry, kMaxFillSamples> fillSamples_{};
     void StartFillSample(const FillRule& rule, const FillState& fs, float gain);
     std::atomic<bool> fillActiveUi_{false};
+    std::atomic<bool> stepFillUi_{false};
     int riserArmedFor_ = -1;               // chain position whose next-step transition was already armed
 };
 

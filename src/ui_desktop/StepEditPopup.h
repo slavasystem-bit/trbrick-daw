@@ -217,7 +217,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         ImGui::EndGroup();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {   // the whole block says what the step does now
             char words[128]; StepCondWords(s, words, sizeof(words));
-            Hint("STEP %d: %s. A loop is one run through the track's length, counted from PLAY or the scene's launch.", stepIndex + 1, words);
+            Hint("STEP %d: %s. A loop is one run through the track's length, counted from PLAY or the launch (scene, brick, or the chord scene on the chord track).", stepIndex + 1, words);
         }
     }
 

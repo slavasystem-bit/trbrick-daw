@@ -238,7 +238,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         int playStep = app.sequencer.StepForTrack(row);
         bool playing = app.sequencer.IsPlaying() && app.EditIsPlaying();
         const int playPass = playing ? app.sequencer.PassForTrack(row) : 0;   // step conditions: which loop plays now
-        const bool fillNow = playing && app.sequencer.FillActiveNow();
+        const bool fillNow = playing && app.sequencer.StepFillNow();
         float cx = origin.x + kLabelW;
         for (int c = 0; c < kPageSteps; ++c) {
             int col = base + c;

@@ -220,9 +220,9 @@ inline void StepCondWords(const Step& s, char* buf, size_t n) {
     switch (static_cast<StepCond>(s.cond)) {
     case StepCond::Only:     std::snprintf(buf, n, "ONLY %d:%d - plays on loop %d of every %d", a, b, a, b); break;
     case StepCond::AllBut:   std::snprintf(buf, n, "ALL BUT %d:%d - plays on every loop but the %d%s of every %d", a, b, a, a == 1 ? "st" : a == 2 ? "nd" : a == 3 ? "rd" : "th", b); break;
-    case StepCond::First:    std::snprintf(buf, n, "FIRST - plays only on the first loop after PLAY or a scene launch"); break;
-    case StepCond::NotFirst: std::snprintf(buf, n, "NOT FIRST - plays on every loop but the first after PLAY or a scene launch"); break;
-    case StepCond::Fill:     std::snprintf(buf, n, "FILL - plays only while a fill sounds"); break;
+    case StepCond::First:    std::snprintf(buf, n, "FIRST - plays only on the first loop after PLAY or a launch"); break;
+    case StepCond::NotFirst: std::snprintf(buf, n, "NOT FIRST - plays on every loop but the first after PLAY or a launch"); break;
+    case StepCond::Fill:     std::snprintf(buf, n, "FILL - plays only while a fill sounds (a BREAK, DROP or SAMPLE fill silences the drum steps anyway)"); break;
     case StepCond::NotFill:  std::snprintf(buf, n, "NOT FILL - silent while a fill sounds"); break;
     default:                 std::snprintf(buf, n, "ALWAYS - plays on every loop"); break;
     }
