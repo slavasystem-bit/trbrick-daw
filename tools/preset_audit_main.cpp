@@ -19,11 +19,11 @@ constexpr int kSr = 48000;
 
 struct Result { std::string name; int note; double peakDb, lufs, crest, cen, lowPct, hiPct, corr, tail, monoLoss; };
 
-// register / hold length by sound type (guessed from the name until presets carry a category)
-void Register(const std::string& n, int& note, double& hold) {
+// register / hold length by the preset's category (the same notes the selftest's level check plays)
+void Register(const std::string& cat, int& note, double& hold) {
     note = 60; hold = 1.5;
-    if (n.find("BASS") != std::string::npos || n.find("SUB") != std::string::npos) { note = 36; hold = 1.5; }
-    else if (n.find("PAD") != std::string::npos || n.find("DRONE") != std::string::npos) { note = 48; hold = 4.0; }
+    if (cat == "BASS") { note = 36; hold = 1.5; }
+    else if (cat == "PAD") { note = 48; hold = 4.0; }
 }
 
 std::vector<float> Render(const SynthPatch& p, int note, double hold, double tail) {
@@ -37,8 +37,8 @@ std::vector<float> Render(const SynthPatch& p, int note, double hold, double tai
     return out;
 }
 
-Result Measure(const std::string& name, const SynthPatch& p, std::vector<float>* keep) {
-    int note; double hold; Register(name, note, hold);
+Result Measure(const std::string& name, const std::string& cat, const SynthPatch& p, std::vector<float>* keep) {
+    int note; double hold; Register(cat, note, hold);
     auto st = Render(p, note, hold, 2.5);
     Result r; r.name = name; r.note = note;
     // the window each sound is judged in: a plucked / stabbed sound (sustain ~ 0) in its first 400 ms, a slow pad once it has risen, the rest after the attack
@@ -106,7 +106,7 @@ int WriteLevels(const char* path) {
         SynthPatch p = pr.patch; double v = p.volume;
         for (int it = 0; it < 6; ++it) {
             p.volume = static_cast<float>(v);
-            Result r = Measure(pr.name, p, nullptr);
+            Result r = Measure(pr.name, pr.category, p, nullptr);
             double g = TargetRms(pr.category) - r.lufs;
             g = std::min(g, kPeakCeilingDb - r.peakDb);
             v = std::clamp(v * std::pow(10.0, g / 20.0), 0.03, 2.0);
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
     std::vector<Result> all;
     for (const auto& pr : AllSynthPresets()) {
         std::vector<float> st;
-        Result r = Measure(pr.name, pr.patch, &st);
+        Result r = Measure(pr.name, pr.category, pr.patch, &st);
         all.push_back(r);
         const char* eng = pr.patch.engineType == SynthEngineType::FM ? "FM " : pr.patch.engineType == SynthEngineType::Wavetable ? "WT " : "";
         std::printf("%-15s %4d %7.1f %7.1f %6.1f %6.0f %6.1f %6.1f %6.2f %6.1f %6.2f  %s%s\n", r.name.c_str(), r.note, r.peakDb, r.lufs, r.crest, r.cen, r.lowPct, r.hiPct, r.corr, r.monoLoss, r.tail, eng, Features(pr.patch).c_str());
