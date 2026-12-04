@@ -124,7 +124,7 @@ SynthPatch Drv(SynthPatch p, float drive) { p.drive = drive; return p; }
 SynthPatch Nz(SynthPatch p, float level) { p.noiseLevel = level; return p; }
 SynthPatch F24(SynthPatch p) { p.filter24 = true; return p; }
 SynthPatch Key(SynthPatch p, float amount) { p.keytrack = amount; return p; }
-[[maybe_unused]] SynthPatch Sync(SynthPatch p) { p.phaseSync = true; return p; }
+SynthPatch Sync(SynthPatch p) { p.phaseSync = true; return p; }
 SynthPatch Lfo(SynthPatch p, LfoTarget t, float rateHz, float depth, Waveform shape = Waveform::Sine) { p.lfoTarget = t; p.lfoRateHz = rateHz; p.lfoDepth = depth; p.lfoShape = shape; return p; }
 SynthPatch ModEnv(SynthPatch p, float amount) { p.fmModEnv = amount; return p; }
 
@@ -165,6 +165,21 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"FM BASS", "BASS", ModEnv(MakeFmPatch(2, {{ FMOperator{1.0f, 0.85f}, FMOperator{0.5f, 0.5f}, FMOperator{1.0f, 0.4f}, FMOperator{2.0f, 0.3f} }}, 0.004f, 0.25f, 0.7f, 0.1f, 1.0f), 0.5f)});
         e.push_back({"FM GROWL", "BASS", Drv(ModEnv(MakeFmPatch(0, {{ FMOperator{1.0f, 0.9f}, FMOperator{1.0f, 0.45f}, FMOperator{2.0f, 0.25f}, FMOperator{0.5f, 0.2f} }}, 0.003f, 0.3f, 0.65f, 0.1f, 1.0f, Pit, 0.3f, 0.0f), 0.6f), 0.15f)});
         e.push_back({"WT VOWEL BASS", "BASS", SubL(MakeWtPatch(2, 0.4f, 1200.0f, 0.3f, 0.2f, 0.15f, 0.005f, 0.2f, 0.75f, 0.1f, 1.0f), 0.3f)});
+        // v44.59 genre pack (house, garage, funk, synthwave, dubstep, DnB, lo-fi): same engines, new voicings
+        // NEURO BASS (DnB): two detuned saws through a driven 24 dB filter that a quick LFO keeps moving -- a growling, restless reese
+        e.push_back({"NEURO BASS", "BASS", Drv(SubL(Lfo(F24(Osc2(Uni(MakePatch(Saw, 650.0f, 0.45f, 0.4f, 0.004f, 0.3f, 0.8f, 0.1f, 0.25f, 0.03f, 1.0f), 2, 0.25f, 0.4f), Saw, 0, 18, 0.9f)), Cut, 2.2f, 0.45f, Tri), 0.45f), 0.55f)});
+        // GARAGE BASS (UK garage / 2-step): FM sine with a short modulation burst at the front -- round and bouncy, a little "wub" on the attack
+        e.push_back({"GARAGE BASS", "BASS", SubL(ModEnv(MakeFmPatch(1, {{ FMOperator{1.0f, 0.9f}, FMOperator{1.0f, 0.55f}, FMOperator{0.5f, 0.0f}, FMOperator{1.0f, 0.0f} }}, 0.003f, 0.35f, 0.55f, 0.08f, 1.0f), 1.0f), 0.4f)});
+        // FUNK BASS (funk / disco): square through a resonant 24 dB filter with a snappy envelope and a short glide -- fat and clicky
+        e.push_back({"FUNK BASS", "BASS", Key(Drv(SubL(F24(MakePatch(Sq, 350.0f, 0.6f, 0.85f, 0.001f, 0.18f, 0.35f, 0.06f, 0.14f, 0.05f, 1.0f)), 0.35f), 0.25f), 0.3f)});
+        // DISCO BASS (octave basslines): bright short saw pluck with a touch of sub, keytracked so the upper octave stays as bright as the low one
+        e.push_back({"DISCO BASS", "BASS", Key(SubL(Osc2(MakePatch(Saw, 1100.0f, 0.3f, 0.65f, 0.001f, 0.16f, 0.2f, 0.06f, 0.12f, 0.0f, 1.0f), Sq, 0, 5, 0.4f), 0.35f), 0.6f)});
+        // SYNTHWAVE BASS: dark 24 dB saw pair with a short filter blip, made for driving 8th-note basslines
+        e.push_back({"SYNTHWAVE BASS", "BASS", Drift(SubL(F24(Osc2(MakePatch(Saw, 420.0f, 0.35f, 0.6f, 0.002f, 0.2f, 0.45f, 0.08f, 0.16f, 0.0f, 1.0f), Saw, 0, 10, 0.7f)), 0.4f), 0.15f)});
+        // TALKING BASS (dubstep): the FORMANT wavetable swept by a triangle LFO -- the bass "says" yoy-yoy
+        e.push_back({"TALKING BASS", "BASS", Drv(SubL(MakeWtPatch(2, 0.5f, 2500.0f, 0.35f, 0.1f, 0.2f, 0.004f, 0.2f, 0.9f, 0.1f, 1.0f, Wtp, 2.0f, 0.9f, Tri), 0.5f), 0.35f)});
+        // LO-FI BASS (lo-fi hip-hop): soft triangle under a low filter with a lot of analog drift -- warm, muffled, slightly wobbly like an old tape
+        e.push_back({"LO-FI BASS", "BASS", Drift(SubL(MakePatch(Tri, 300.0f, 0.1f, 0.2f, 0.006f, 0.4f, 0.6f, 0.15f, 0.3f, 0.03f, 1.0f, Pit, 0.4f, 0.006f, Sin), 0.45f), 0.6f)});
         // ============================== LEAD ==============================
         e.push_back({"SUPER SAW", "LEAD", Drift(Drv(Uni(MakePatch(Saw, 5500.0f, 0.15f, 0.25f, 0.01f, 0.3f, 0.8f, 0.25f, 0.4f, 0.0f, 0.8f), 5, 0.45f, 0.85f), 0.1f), 0.15f)});
         e.push_back({"DETUNED LEAD", "LEAD", Drv(Uni(F24(Osc2(MakePatch(Saw, 2600.0f, 0.25f, 0.4f, 0.005f, 0.3f, 0.75f, 0.2f, 0.3f, 0.0f, 0.9f), Saw, 0, 12, 0.7f)), 3, 0.3f, 0.6f), 0.1f)});
@@ -176,6 +191,14 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"TRANCE GATE", "LEAD", Uni(MakePatch(Saw, 3000.0f, 0.25f, 0.3f, 0.001f, 0.1f, 1.0f, 0.05f, 0.2f, 0.0f, 0.85f, Vol, 8.0f, 0.9f, Sq), 3, 0.3f, 0.7f)});
         e.push_back({"WT PWM LEAD", "LEAD", Uni(MakeWtPatch(3, 0.5f, 6000.0f, 0.2f, 0.3f, 0.3f, 0.01f, 0.2f, 0.8f, 0.15f, 0.85f, Wtp, 3.5f, 0.9f, Tri), 2, 0.2f, 0.6f)});
         e.push_back({"WT GLASS LEAD", "LEAD", Key(MakeWtPatch(1, 0.6f, 7000.0f, 0.15f, 0.2f, 0.4f, 0.01f, 0.3f, 0.8f, 0.2f, 0.85f, Wtp, 0.4f, 0.4f, Sin), 0.3f)});
+        // SYNTHWAVE LEAD: wide detuned saws, glide and a gentle delayed-feel vibrato -- a singing 80s lead
+        e.push_back({"SYNTHWAVE LEAD", "LEAD", Key(Drift(Lfo(Uni(Osc2(MakePatch(Saw, 3000.0f, 0.2f, 0.3f, 0.01f, 0.4f, 0.8f, 0.3f, 0.35f, 0.08f, 0.85f), Saw, 12, 6, 0.3f), 3, 0.3f, 0.8f), Pit, 5.0f, 0.01f, Sin), 0.2f), 0.3f)});
+        // G-FUNK LEAD (west-coast hip-hop): thin sine/triangle whistle with a long glide and slow vibrato
+        e.push_back({"G-FUNK LEAD", "LEAD", Lfo(Osc2(MakePatch(Sin, 6000.0f, 0.0f, 0.0f, 0.02f, 0.2f, 0.9f, 0.2f, 0.2f, 0.15f, 0.85f), Tri, 12, 0, 0.25f), Pit, 4.5f, 0.015f, Sin)});
+        // CHIPTUNE (8-bit): bare square, filter wide open, quick vibrato -- the old game-console voice
+        e.push_back({"CHIPTUNE", "LEAD", Sync(Lfo(MakePatch(Sq, 12000.0f, 0.0f, 0.0f, 0.001f, 0.1f, 0.85f, 0.03f, 0.1f, 0.0f, 0.8f), Pit, 7.0f, 0.008f, Tri))});
+        // ACID SCREAM (hard techno): the ACID filter at the edge of self-oscillation, pushed into heavy drive
+        e.push_back({"ACID SCREAM", "LEAD", Drv(Drift(Acid(MakePatch(Saw, 700.0f, 0.95f, 1.0f, 0.001f, 0.25f, 0.5f, 0.06f, 0.3f, 0.05f, 0.8f)), 0.15f), 0.8f)});
         // ============================== PAD ==============================
         e.push_back({"WARM PAD", "PAD", Drift(Uni(MakePatch(Saw, 2000.0f, 0.15f, 0.2f, 1.8f, 1.5f, 0.65f, 1.9f, 1.5f, 0.0f, 0.7f, Cut, 0.12f, 0.15f, Sin), 3, 0.2f, 0.8f), 0.2f)});
         e.push_back({"WIDE PAD", "PAD", Drift(Uni(MakePatch(Saw, 2500.0f, 0.12f, 0.2f, 1.2f, 1.2f, 0.7f, 1.6f, 1.2f, 0.0f, 0.75f, Cut, 0.15f, 0.2f, Sin), 5, 0.35f, 1.0f), 0.25f)});
@@ -186,6 +209,10 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"WT SWEEP PAD", "PAD", Uni(MakeWtPatch(0, 0.3f, 3000.0f, 0.1f, 0.1f, 1.0f, 1.5f, 1.0f, 0.7f, 1.8f, 0.7f, Wtp, 0.1f, 0.5f, Sin), 3, 0.2f, 0.9f)});
         e.push_back({"CHOIR PAD", "PAD", Uni(MakeWtPatch(2, 0.35f, 4500.0f, 0.1f, 0.1f, 1.0f, 1.0f, 1.0f, 0.8f, 1.4f, 0.75f, Wtp, 0.12f, 0.25f, Sin), 3, 0.18f, 0.9f)});
         e.push_back({"GLASS PAD", "PAD", Uni(ModEnv(MakeFmPatch(1, {{ FMOperator{1.0f, 0.5f}, FMOperator{2.0f, 0.35f}, FMOperator{2.0f, 0.4f}, FMOperator{3.0f, 0.2f} }}, 1.0f, 1.2f, 0.7f, 1.6f, 0.7f, Vol, 0.2f, 0.1f, Sin), 0.0f), 3, 0.2f, 0.9f)});
+        // LO-FI PAD: soft saws behind a low filter, strong drift and a slow pitch wow -- a warm, slightly detuned cassette pad
+        e.push_back({"LO-FI PAD", "PAD", Drift(Lfo(Uni(Osc2(MakePatch(Saw, 1100.0f, 0.1f, 0.15f, 0.6f, 1.0f, 0.75f, 1.2f, 0.8f, 0.0f, 0.7f), Tri, 0, 9, 0.5f), 2, 0.2f, 0.7f), Pit, 0.5f, 0.008f, Sin), 0.6f)});
+        // SYNTHWAVE PAD: big bright five-voice saw pad with a fast-ish swell -- the 80s brass-pad wall of sound
+        e.push_back({"SYNTHWAVE PAD", "PAD", Drift(Lfo(Osc2(Uni(MakePatch(Saw, 3800.0f, 0.15f, 0.2f, 0.35f, 1.0f, 0.8f, 1.2f, 0.8f, 0.0f, 0.75f), 5, 0.35f, 1.0f), Sq, -12, 0, 0.3f), Cut, 0.15f, 0.15f, Sin), 0.25f)});
         // ============================== KEYS ==============================
         e.push_back({"FM EPIANO", "KEYS", ModEnv(MakeFmPatch(1, {{ FMOperator{1.0f, 0.55f}, FMOperator{1.0f, 0.35f}, FMOperator{1.0f, 0.3f}, FMOperator{14.0f, 0.1f} }}, 0.001f, 1.1f, 0.2f, 0.4f, 0.85f), 0.9f)});
         e.push_back({"FM BELL", "KEYS", ModEnv(MakeFmPatch(0, {{ FMOperator{1.0f, 0.5f}, FMOperator{3.5f, 0.5f}, FMOperator{1.0f, 0.25f}, FMOperator{7.0f, 0.12f} }}, 0.001f, 1.6f, 0.0f, 1.2f, 0.8f), 1.0f)});
@@ -194,6 +221,16 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"CLAV", "KEYS", Key(MakePatch(Sq, 1800.0f, 0.3f, 0.7f, 0.001f, 0.18f, 0.0f, 0.05f, 0.09f, 0.0f, 0.85f), 0.5f)});
         e.push_back({"MARIMBA", "KEYS", ModEnv(MakeFmPatch(0, {{ FMOperator{1.0f, 0.55f}, FMOperator{4.0f, 0.3f}, FMOperator{1.0f, 0.1f}, FMOperator{1.0f, 0.0f} }}, 0.001f, 0.45f, 0.0f, 0.25f, 0.85f), 1.0f)});
         e.push_back({"GLASS BELLS", "KEYS", ModEnv(MakeFmPatch(1, {{ FMOperator{1.0f, 0.4f}, FMOperator{3.0f, 0.4f}, FMOperator{2.0f, 0.3f}, FMOperator{5.19f, 0.2f} }}, 0.001f, 1.8f, 0.0f, 1.4f, 0.8f), 1.0f)});
+        // HOUSE ORGAN (90s house): additive FM organ with the 1/2/4 drawbar bright edge and a quick, percussive decay into a held body
+        e.push_back({"HOUSE ORGAN", "KEYS", MakeFmPatch(1, {{ FMOperator{1.0f, 0.7f}, FMOperator{2.0f, 0.35f}, FMOperator{2.0f, 0.45f}, FMOperator{4.0f, 0.2f} }}, 0.002f, 0.25f, 0.55f, 0.08f, 0.85f)});
+        // NEO-SOUL KEYS: a warmer, rounder electric piano with a slow tremolo on the level
+        e.push_back({"NEO-SOUL KEYS", "KEYS", ModEnv(MakeFmPatch(1, {{ FMOperator{1.0f, 0.6f}, FMOperator{1.0f, 0.25f}, FMOperator{1.0f, 0.25f}, FMOperator{7.0f, 0.06f} }}, 0.002f, 1.4f, 0.3f, 0.5f, 0.85f, Vol, 4.5f, 0.25f, Sin), 0.8f)});
+        // KALIMBA: woody FM pluck -- a near-integer bright modulator that dies away fast
+        e.push_back({"KALIMBA", "KEYS", ModEnv(MakeFmPatch(0, {{ FMOperator{1.0f, 0.6f}, FMOperator{3.0f, 0.35f}, FMOperator{1.0f, 0.15f}, FMOperator{1.0f, 0.0f} }}, 0.001f, 0.6f, 0.0f, 0.35f, 0.85f), 1.0f)});
+        // STEEL DRUM (dub / tropical): inharmonic FM ratio for the metallic pan ring
+        e.push_back({"STEEL DRUM", "KEYS", ModEnv(MakeFmPatch(2, {{ FMOperator{1.0f, 0.6f}, FMOperator{2.3f, 0.3f}, FMOperator{4.6f, 0.12f}, FMOperator{1.0f, 0.0f} }}, 0.001f, 0.7f, 0.0f, 0.4f, 0.85f), 1.0f)});
+        // VIBRAPHONE (jazz / lo-fi): soft FM mallet ring with the motor tremolo on the level
+        e.push_back({"VIBRAPHONE", "KEYS", ModEnv(MakeFmPatch(1, {{ FMOperator{1.0f, 0.55f}, FMOperator{4.0f, 0.15f}, FMOperator{1.0f, 0.25f}, FMOperator{10.0f, 0.05f} }}, 0.001f, 1.8f, 0.0f, 1.2f, 0.8f, Vol, 5.5f, 0.3f, Sin), 1.0f)});
         // ============================== PLUCK / STAB ==============================
         e.push_back({"TECHNO STAB", "PLUCK", Key(Drv(Uni(MakePatch(Sq, 600.0f, 0.35f, 0.75f, 0.001f, 0.45f, 0.0f, 0.28f, 0.4f, 0.0f, 0.9f), 2, 0.1f, 0.35f), 0.1f), 0.3f)});
         e.push_back({"CHORD STAB", "PLUCK", Key(Uni(Osc2(F24(MakePatch(Saw, 700.0f, 0.2f, 0.7f, 0.002f, 0.35f, 0.0f, 0.15f, 0.3f, 0.0f, 0.9f)), Saw, 0, 9, 0.6f), 3, 0.18f, 0.45f), 0.4f)});
@@ -204,11 +241,15 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"SOFT PLUCK", "PLUCK", Key(Osc2(MakePatch(Tri, 2600.0f, 0.2f, 0.6f, 0.001f, 0.35f, 0.0f, 0.15f, 0.2f, 0.0f, 0.9f), Sin, 12, 0, 0.3f), 0.4f)});
         e.push_back({"ARP PLUCK", "PLUCK", Key(Uni(MakePatch(Saw, 1400.0f, 0.3f, 0.8f, 0.001f, 0.16f, 0.0f, 0.08f, 0.12f, 0.0f, 0.9f), 2, 0.12f, 0.35f), 0.45f)});
         e.push_back({"DUB CHORD", "PLUCK", Key(Uni(F24(MakePatch(Saw, 900.0f, 0.3f, 0.5f, 0.003f, 0.6f, 0.0f, 0.3f, 0.5f, 0.0f, 0.9f)), 3, 0.12f, 0.45f), 0.3f)});
+        // FUTURE CHORD (future bass): wide supersaw stab with a long-ish decay -- best with PUMP on the chord track
+        e.push_back({"FUTURE CHORD", "PLUCK", Key(Drv(Uni(Osc2(MakePatch(Saw, 2400.0f, 0.2f, 0.55f, 0.003f, 0.6f, 0.0f, 0.3f, 0.45f, 0.0f, 0.85f), Saw, 12, 7, 0.35f), 5, 0.45f, 1.0f), 0.1f), 0.3f)});
         // ============================== FX ==============================
         e.push_back({"NOISE SWEEP", "FX", Nz(Lfo(MakePatch(Sin, 1500.0f, 0.5f, 0.0f, 0.5f, 0.5f, 1.0f, 0.8f, 0.5f, 0.0f, 0.8f), Cut, 0.25f, 0.9f, Saw), 0.9f)});
         e.push_back({"WIND", "FX", Nz(Lfo(MakePatch(Sin, 1200.0f, 0.6f, 0.0f, 1.2f, 0.5f, 1.0f, 1.5f, 0.5f, 0.0f, 0.7f), Cut, 0.12f, 0.6f, Sin), 1.0f)});
         e.push_back({"LASER ZAP", "FX", Lfo(MakePatch(Saw, 5000.0f, 0.2f, 0.0f, 0.001f, 0.35f, 0.0f, 0.1f, 0.2f, 0.0f, 0.8f), Pit, 4.0f, 0.55f, Saw)});
         e.push_back({"SIREN", "FX", Lfo(MakePatch(Sq, 3000.0f, 0.1f, 0.0f, 0.02f, 0.2f, 1.0f, 0.15f, 0.2f, 0.0f, 0.7f), Pit, 1.2f, 0.3f, Tri)});
+        // DUB SIREN (reggae / dub): square pitch-swept by a fast saw LFO -- the sound-system siren that shoots up and drops back
+        e.push_back({"DUB SIREN", "FX", Lfo(MakePatch(Sq, 2500.0f, 0.2f, 0.0f, 0.01f, 0.2f, 1.0f, 0.3f, 0.2f, 0.0f, 0.7f), Pit, 3.0f, 0.4f, Saw)});
         std::vector<SynthPresetData> out;
         out.reserve(e.size());
         for (const Entry& en : e) {
