@@ -413,10 +413,14 @@ std::string NotesUnder(const Pattern& pat, const std::vector<int>& tracks, int f
             if (ti < 0 || ti >= kNumTracks) continue;
             const Track& t = pat.tracks[static_cast<size_t>(ti)];
             if (t.type == TrackType::Chord || t.type == TrackType::Drum || t.type == TrackType::Sampler) continue;
-            const int len = std::max(1, t.useOwnLength ? t.length : pat.masterLength);
-            const Step& s = t.steps[static_cast<size_t>((i % len) % kMaxSteps)];
-            if (!s.active || s.chordSize > 0) continue;
-            if (n < max) { if (!out.empty()) out += " "; out += LabPcName(s.note); ++n; }
+            // format 23: the steps of an own grid that begin in this scene step
+            const int len = TrackLoopSteps(t, pat), tspb = TrackGrid(t, pat), sspb = ClampGrid(pat.stepsPerBeat);
+            for (int k = (i * tspb + sspb - 1) / sspb; k * sspb < (i + 1) * tspb && n < max; ++k) {
+                const Step& s = t.steps[static_cast<size_t>((k % len) % kMaxSteps)];
+                if (!s.active || s.chordSize > 0) continue;
+                if (!out.empty()) out += " ";
+                out += LabPcName(s.note); ++n;
+            }
         }
     }
     return out;

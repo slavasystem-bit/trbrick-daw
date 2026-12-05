@@ -343,7 +343,7 @@ void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
     else if (t.swing < 0.0f) std::snprintf(buf, sizeof(buf), "SCENE");
     else std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(t.swing * 100.0f + 0.5f));
     FloatCell(app, "tsw", "SWING", t.swing < 0.0f ? -0.01f : t.swing, -0.01f, 0.75f, 0.01f, buf,
-              [&](float v) { t.swing = v < 0.0f ? -1.0f : std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 0.75f); }, false, -0.01f, true);
+              [&](float v) { if (!tripletGrid) t.swing = v < 0.0f ? -1.0f : std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 0.75f); }, tripletGrid, -0.01f, true);
     if (tripletGrid && ImGui::IsItemHovered()) Hint("SWING is not used on the %s grid of this instrument: triplets have their own shuffle. It comes back on a 1/16 or 1/32 grid.", GridLabel(TrackGrid(t, pat)));
     BlockEnd(true);
 }

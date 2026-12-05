@@ -15,6 +15,7 @@ namespace t8::desktop {
 
 inline void DrawEuclidTools(AppState& app, int ti, float buttonFont = 0.0f) {   // buttonFont > 0: the button text size (UI-7, a full row)
     static int hits = 3, steps = 8, rotate = 0;
+    static bool ownOpened = false;   // format 23: the last window was set up for an own grid
     ImGui::PushID("euclidTools");
     const bool euclidOn = [&] { const Track& tt = app.StepTrack(app.CurrentPattern(), ti); return tt.euclidOn; }();   // v44.55: lit while the melody is spread
     char btnLabel[48];
@@ -28,7 +29,8 @@ inline void DrawEuclidTools(AppState& app, int ti, float buttonFont = 0.0f) {   
         // format 23: on a track with a grid of its own the window starts with one bar of ITS steps (12 on 1/8T), not 8 of the scene's
         const Pattern& op = app.CurrentPattern();
         const Track& ot = app.StepTrack(op, ti);
-        if (!ot.euclidOn && TrackOnOwnGrid(ot, op)) { steps = std::min(32, 4 * TrackGrid(ot, op)); hits = std::min(hits, steps); rotate = 0; }
+        if (!ot.euclidOn && TrackOnOwnGrid(ot, op)) { steps = std::min(32, 4 * TrackGrid(ot, op)); hits = std::min(hits, steps); rotate = 0; ownOpened = true; }
+        else if (!ot.euclidOn && ownOpened) { steps = 8; hits = std::min(hits, steps); rotate = 0; ownOpened = false; }   // back on a scene-grid track
     }
     if (ImGui::IsItemHovered()) Hint("Spread N hits evenly over M steps (3 of 8 = the 3-3-2 rhythm), rotate it, write it on this track.\nSPREAD MELODY: the notes of the track are spread over the hits and the original comes back when you turn it off.\nAlso: slide the whole track by steps. Undoable.");
     const ImVec2 bmin = ImGui::GetItemRectMin(), bmax = ImGui::GetItemRectMax();
@@ -72,7 +74,7 @@ inline void DrawEuclidTools(AppState& app, int ti, float buttonFont = 0.0f) {   
             dl->AddRectFilled(ImVec2(x, p0.y), ImVec2(x + cw, p0.y + ch), on ? IM_COL32(240, 160, 60, 255) : IM_COL32(52, 55, 68, 255), 2.0f);
             if (i % steps == 0 && i > 0) dl->AddLine(ImVec2(x - 2.0f, p0.y - 2.0f), ImVec2(x - 2.0f, p0.y + ch + 2.0f), IM_COL32(150, 154, 170, 200));
         }
-        ImGui::Dummy(ImVec2(shown * (cw + 2.0f) + (shown / 4) * 4.0f, ch + 4.0f));
+        ImGui::Dummy(ImVec2(shown * (cw + 2.0f) + (shown / (triplet ? 3 : 4)) * 4.0f, ch + 4.0f));
         ImGui::TextDisabled("%d hits over %d steps, repeated through %d steps", hits, steps, len);
         struct Pre { const char* label; int h, s; };
         static const Pre kPre[] = {{"3-3-2", 3, 8}, {"5/8", 5, 8}, {"5/16", 5, 16}, {"7/16", 7, 16}, {"9/16", 9, 16}, {"11/16", 11, 16}, {"4/16", 4, 16}};

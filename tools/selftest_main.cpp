@@ -3680,6 +3680,22 @@ int main(int argc, char** argv) {
             check(bt.grid == 3, "own grid: copying all parts keeps the destination's grid too");
         }
 
+        // BAKE writes what an own-grid track plays: the groove is read at the track's own positions (review of part 2)
+        {
+            Pattern gp; gp.stepsPerBeat = 4; gp.masterLength = 16; gp.grooveAmount = 1.0f;
+            for (int i = 0; i < 16; ++i) { gp.groove.steps[static_cast<size_t>(i)].nudge = static_cast<int8_t>(i * 3); gp.groove.steps[static_cast<size_t>(i)].vel = static_cast<int8_t>(i * 4); }
+            Track& gt = gp.tracks[kNumDrumTracks];
+            gt.grid = 3;
+            for (int i = 0; i < 12; ++i) gt.steps[static_cast<size_t>(i)].active = true;
+            double before[12]; float vb[12];
+            for (int i = 0; i < 12; ++i) { before[i] = StepHitOffset(gt, gp, i, gt.steps[static_cast<size_t>(i)]); vb[i] = StepPlayVelocity(gt, gp, i, gt.steps[static_cast<size_t>(i)]); }
+            BakeGroove(gp);
+            bool same = true;
+            for (int i = 0; i < 12; ++i) same = same && std::fabs(StepHitOffset(gt, gp, i, gt.steps[static_cast<size_t>(i)]) - before[i]) < 0.011
+                                                    && std::fabs(StepPlayVelocity(gt, gp, i, gt.steps[static_cast<size_t>(i)]) - vb[i]) < 0.01f;
+            check(same, "own grid: BAKE of a 1/8T track keeps what it plays (timing and velocity)");
+        }
+
         // save / load: written only when set, never for the chord track; the sound of a track does not carry it
         Project sv; sv.patterns[0].tracks[kNumDrumTracks].grid = 3; sv.patterns[0].tracks[static_cast<size_t>(hat)].grid = 8;
         sv.patterns[0].tracks[kChordTrackIndex].grid = 6;
@@ -6755,7 +6771,7 @@ int main(int argc, char** argv) {
                   "c3 keys: in the instrument block Up / Down change the cell under the mouse only while the mouse is on it (review of #57)");
             check(cx.find("keys_.coarse ? 4") == std::string::npos && cx.find("keys_.coarse && norm >= 0.0f) ? 5") == std::string::npos &&
                   cx.find("fine ? interaction::kFineFactor : 1.0f") != std::string::npos && cx.find("keys_.coarse && step < 1.0f && !wholeSteps") != std::string::npos &&
-                  cx.find("false, -0.01f, true);") != std::string::npos,
+                  (cx.find("false, -0.01f, true);") != std::string::npos || cx.find("tripletGrid, -0.01f, true);") != std::string::npos),
                   "c3 keys: Shift + arrows is finer on instrument cells too, never bigger (review of #57)");
             bool noOwnDrag = true; std::string who;
             for (const auto& e : std::filesystem::directory_iterator("src/ui_desktop")) {

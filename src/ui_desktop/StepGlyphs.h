@@ -70,7 +70,7 @@ struct RowGeom {
         const int beat = c / spbT, k = c % spbT;
         return g.X(beat * spbS) + k * (W() + g.gap);
     }
-    bool Shaded(int c) const { return Own() ? ((c / spbT) % 2) == 1 : ((c / g.groupSteps) % 2) == 1; }
+    bool Shaded(int c) const { return Own() ? (((c * spbS / spbT) / g.groupSteps) % 2) == 1 : ((c / g.groupSteps) % 2) == 1; }   // the same time groups as the scene rows
     int ColAtX(float x) const {
         if (!Own()) return g.ColAtX(x);
         const int n = Count();
