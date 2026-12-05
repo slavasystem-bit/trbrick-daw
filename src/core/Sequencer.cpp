@@ -180,12 +180,20 @@ int Sequencer::PassForTrack(int trackIndex) const {
     if (!project_) return 0;
     const Pattern& p = project_->patterns[PlayPatternIndex()];
     const Track& t = StepTrack(p, trackIndex);
+    if (TrackOnOwnGrid(t, p)) {
+        const OwnFrame f = OwnGridFrame(t, p, globalTick_);
+        return OwnGridPass(t, f, FloorDiv(f.lt * f.spbT, f.spbS));
+    }
     return StepPass(t, globalTick_, t.useOwnLength ? t.length : p.masterLength);
 }
 
 int Sequencer::StepForTrack(int trackIndex) const {
     const Pattern& p = project_->patterns[PlayPatternIndex()];
     const Track& t = StepTrack(p, trackIndex);
+    if (TrackOnOwnGrid(t, p)) {   // format 23: the step of its own grid that is sounding now (counted at the scene's tick)
+        const OwnFrame f = OwnGridFrame(t, p, globalTick_);
+        return FloorDiv(f.lt * f.spbT, f.spbS) % std::max(1, f.lenT);
+    }
     int len = t.useOwnLength ? t.length : p.masterLength;
     len = std::max(1, len);
     if (t.type == TrackType::Chord) return ChordStepIndex(globalTick_, len);   // chord bank: counts from its own launch
@@ -432,6 +440,10 @@ void Sequencer::FireTick(int tick) {
     for (int i = kNumDrumTracks; i < kNumTracks; ++i) {
         const Track& tt = StepTrack(p, i);
         if (tt.type == TrackType::Sampler) continue;   // v44.50: a one-shot has no gate to tie
+        if (TrackOnOwnGrid(tt, p)) {   // format 23: the step of its own grid that starts in this tick
+            if (tt.type == TrackType::Synth && tt.slotIndex >= 0 && tt.slotIndex < kNumSynthTracks && OwnGridTies(tt, p, tick)) synthTie[tt.slotIndex] = true;
+            continue;
+        }
         int tlen = std::max(1, tt.useOwnLength ? tt.length : p.masterLength);
         const Step& st = tt.steps[tt.type == TrackType::Chord ? ChordStepIndex(tick, tlen) : tick % tlen];
         if (!st.active || st.probability < 100) continue;
@@ -705,6 +717,12 @@ void Sequencer::FireTick(int tick) {
             continue; // break hits don't carry per-step ratchet data
         }
 
+        if (TrackOnOwnGrid(t, p)) {   // format 23: its steps are placed in time on its own grid
+            const bool tied = t.type == TrackType::Synth && t.slotIndex >= 0 && t.slotIndex < kNumSynthTracks && synthTie[t.slotIndex];
+            FireOwnGrid(i, t, p, tick, fs.active, tied);
+            continue;
+        }
+
         int len = t.useOwnLength ? t.length : p.masterLength;
         len = std::max(1, len);
         int idx = t.type == TrackType::Chord ? ChordStepIndex(tick, len) : tick % len;
@@ -793,6 +811,156 @@ void Sequencer::FireTick(int tick) {
     LookaheadEarlyHits(tick);
 }
 
+// ---- Own grid of a track (format 23) ----------------------------------------------------------------------------------------
+// Step k of the track (counted from the start of the frame) begins at k * spbS / spbT scene steps; a hit at a fraction h of that step
+// sounds at (k + h) * spbS / spbT. A SCENE-length track counts its frame from the start of every pass of the scene (it restarts with
+// the scene even when the scene is not a whole number of its steps); a track with its own length counts from the scene's start, like
+// a polymeter track on the scene grid.
+Sequencer::OwnFrame Sequencer::OwnGridFrame(const Track& t, const Pattern& p, int tick) const {
+    OwnFrame f;
+    f.spbS = ClampGrid(p.stepsPerBeat);
+    f.spbT = TrackGrid(t, p);
+    f.lenT = TrackLoopSteps(t, p);
+    f.lenS = std::max(1, p.masterLength);
+    f.sceneLen = !t.useOwnLength;
+    tick = std::max(0, tick);
+    if (f.sceneLen) { f.lt = tick % f.lenS; f.base = tick - f.lt; }
+    else { f.lt = tick; f.base = 0; }
+    return f;
+}
+
+int Sequencer::OwnGridPass(const Track& t, const OwnFrame& f, int k) const {
+    if (f.sceneLen) return StepPass(t, f.base + std::min(f.lt, f.lenS - 1), f.lenS);   // the pass of the scene loop
+    const int len = std::max(1, f.lenT);
+    k = std::max(0, k);
+    if (const ChainStep* cs = PlayingChainStep()) {
+        const Pattern& p = project_->patterns[PlayPatternIndex()];
+        const int loopT = GridStepsIn(std::max(1, ChainStepLoopSteps(p, *cs)), f.spbS, f.spbT);
+        return songBrickPass_ * ((loopT + len - 1) / len) + k / len;
+    }
+    const int kBase = (std::max(0, sceneBaseTick_) * f.spbT + f.spbS - 1) / f.spbS;
+    return std::max(0, k / len - kBase / len);
+}
+
+// Probability and condition of own-grid step k, decided once (at its first hit that is due) and remembered for 4 ticks.
+bool Sequencer::OwnGridDecide(int ti, const Track& t, const OwnFrame& f, int k, const Step& st, int tick, bool fillActive) {
+    OwnRoll& r = ownRoll_[static_cast<size_t>(ti)][static_cast<size_t>(k & 3)];
+    const int pat = PlayPatternIndex();
+    if (r.pattern == pat && r.base == f.base && r.k == k && tick >= r.tick && tick - r.tick <= 4) return r.play;
+    bool play = true;
+    if (StepHasCond(st) && !StepCondPasses(st, OwnGridPass(t, f, k), fillActive)) play = false;
+    if (play && st.probability < 100) {
+        std::uniform_int_distribution<int> roll(1, 100);
+        play = roll(rng_) <= static_cast<int>(st.probability);
+    }
+    r = OwnRoll{pat, f.base, k, tick, play};
+    return play;
+}
+
+bool Sequencer::OwnGridTies(const Track& t, const Pattern& p, int tick) const {
+    const OwnFrame f = OwnGridFrame(t, p, tick);
+    // only the FIRST step that starts in this tick meets the pending note-off (review of #95: a tie must not make its neighbours glide)
+    const int k = (f.lt * f.spbT + f.spbS - 1) / f.spbS;
+    if (k * f.spbS >= (f.lt + 1) * f.spbT) return false;   // no step starts in this tick
+    if (f.sceneLen && (k * f.spbS >= f.lenS * f.spbT || k >= f.lenT)) return false;
+    const Step& st = t.steps[static_cast<size_t>(k % std::max(1, f.lenT))];
+    if (!st.active || st.probability < 100 || st.ratchet > 1) return false;
+    if (StepHasCond(st) && (StepCondUsesFill(st) || !StepCondPasses(st, OwnGridPass(t, f, k), false))) return false;
+    return st.slide || static_cast<int>(st.lengthSteps) >= f.lenT;
+}
+
+bool Sequencer::OwnEarlyCertain(int tick) const {
+    if (!project_) return false;
+    if (pendingScene_.load() >= 0 || liveBreakPending_.load() || liveBreakActive_.load() || liveSmpPending_.load() || liveSmpActive_.load()) return false;
+    const int nt = tick + 1;
+    if (songModeActive_ && project_->songChainLength > 0 && (nt % std::max(1, LoopSteps())) == 0) return false;
+    if (FillAt(nt).active || FillAt(tick).active) return false;
+    return true;
+}
+
+void Sequencer::FireOwnGrid(int ti, const Track& t, const Pattern& p, int tick, bool fillActive, bool tied) {
+    const OwnFrame f = OwnGridFrame(t, p, tick);
+    const double toScene = static_cast<double>(f.spbS) / f.spbT;   // one track step in scene steps
+    const int kLo = std::max(0, FloorDiv(f.lt * f.spbT, f.spbS) - 2);   // a hit sounds at most one step after its start (and half a step before)
+    const int kHi = FloorDiv((f.lt + 1) * f.spbT, f.spbS) + 1;
+    const double sps = SamplesPerStep(engine_ ? engine_->SampleRate() : kSampleRate);
+    const int kTie = (f.lt * f.spbT + f.spbS - 1) / f.spbS;            // the first step that starts in this tick (OwnGridTies)
+    bool earlyChecked = false, earlyOk = false;
+    for (int k = kLo; k <= kHi; ++k) {
+        if (f.sceneLen && k * f.spbS >= f.lenS * f.spbT) break;   // past the end of the scene: it restarts first
+        if (f.sceneLen && k >= f.lenT) break;                      // a scene longer than the track can hold: it rests (never replays its start)
+        const int idx = k % std::max(1, f.lenT);
+        const Step& step = t.steps[static_cast<size_t>(idx)];
+        if (!step.active) continue;
+        const int ratchet = std::clamp(static_cast<int>(step.ratchet), 1, 4);
+        const double off = StepHitOffsetOn(t, p, f.spbT, k, step);   // in track steps
+        bool decided = false, play = false;
+        const double start = static_cast<double>(k) * toScene;         // where the step begins (scene steps from the frame start)
+        const bool startsHere = start >= static_cast<double>(f.lt) && start < static_cast<double>(f.lt + 1);
+        for (int j = 0; j < ratchet; ++j) {
+            const double h = off + static_cast<double>(j) * (1.0 - off) / static_cast<double>(ratchet);
+            double at = (static_cast<double>(k) + h) * toScene;        // scene steps from the frame start
+            if (at < 0.0) at = 0.0;                                    // a pulled-ahead first step of the frame sounds on the line
+            const bool early = at < start;                             // a pulled-ahead hit (negative nudge, drums only)
+            if (early && start >= static_cast<double>(f.lt + 1)) {
+                // it falls before the tick its step begins in: only when the next tick surely plays on here (as LookaheadEarlyHits)
+                if (at < static_cast<double>(f.lt) || at >= static_cast<double>(f.lt + 1)) continue;
+                if (!earlyChecked) { earlyOk = OwnEarlyCertain(tick); earlyChecked = true; }
+                if (!earlyOk) continue;                                // it sounds on the line instead (below, in its own tick)
+            } else if (early && startsHere && at < static_cast<double>(f.lt)) {
+                // its early place was in an earlier tick: sounded there, or (not certain then) it sounds on the line now
+                if (!decided) { play = OwnGridDecide(ti, t, f, k, step, tick, fillActive); decided = true; }
+                const OwnRoll& r = ownRoll_[static_cast<size_t>(ti)][static_cast<size_t>(k & 3)];
+                if (r.earlyFired) continue;
+                at = start;
+            } else if (at < static_cast<double>(f.lt) || at >= static_cast<double>(f.lt + 1)) {
+                continue;
+            }
+            if (f.sceneLen && at >= static_cast<double>(f.lenS)) continue;
+            if (!decided) { play = OwnGridDecide(ti, t, f, k, step, tick, fillActive); decided = true; }
+            if (!play) break;
+            if (early && start >= static_cast<double>(f.lt + 1)) ownRoll_[static_cast<size_t>(ti)][static_cast<size_t>(k & 3)].earlyFired = true;
+            const double x = at - static_cast<double>(f.lt);           // inside this tick
+            const float velocity = StepPlayVelocityOn(t, p, f.spbT, k, step);
+            RatchetEvent ev;
+            ev.velocity = velocity;
+            if (t.type == TrackType::Drum) {
+                DrumVoiceParams params;
+                params.tune = t.drumTune; params.edit = t.edit;
+                params.decay = t.drumDecay; ApplyDrumMods(params, t.slotIndex);
+                params.level = 1.0f;
+                params.keyRoot = project_ ? project_->randomizerKeyRoot : -1;
+                ev.isDrum = true;
+                ev.drumSlot = static_cast<DrumSlot>(t.slotIndex);
+                ev.drumVariant = static_cast<uint8_t>(StepVariant(t, step));
+                ev.drumParams = params;
+            } else if (t.type == TrackType::Sampler) {
+                ev.isDrum = false;
+                ev.isSampler = true;
+                ev.synthNote = step.note;
+                const double lenSteps = std::max(1, static_cast<int>(step.lengthSteps));
+                ev.gateFrames = std::max(1.0, (lenSteps - h) * toScene * sps);
+            } else if (t.type == TrackType::Synth) {
+                const int s = t.slotIndex;
+                if (s < 0 || s >= kNumSynthTracks) break;
+                ev.isDrum = false;
+                ev.synthIndex = s;
+                ev.synthNote = step.note;
+                if (j == 0) {
+                    // the release, counted in scene ticks from this one (rounded to the nearest tick; never before the hit)
+                    const double end = (static_cast<double>(k) + std::max(1, static_cast<int>(step.lengthSteps))) * toScene - static_cast<double>(f.lt);
+                    synthNoteOffTick_[s] = std::max(1, static_cast<int>(std::lround(end)));
+                    synthNoteOffScheduled_[s] = true;
+                    ev.slide = step.slide || (tied && k == kTie);   // the tie belongs to the first step of the tick only
+                }
+            } else {
+                break;   // the chord track never has an own grid (TrackGrid)
+            }
+            ScheduleHit(x, ev);
+        }
+    }
+}
+
 // Drum hits with a negative nudge sound BEFORE their tick. At the end of FireTick(T) the steps of tick T+1 are examined and
 // every such hit (the main hit and the ratchets that fall before the grid line) is scheduled inside the tick that is
 // running now; FireTick(T+1) finds the Prefire mark and skips them. Where the next tick is not certain to be the
@@ -808,6 +976,7 @@ void Sequencer::LookaheadEarlyHits(int tick) {
     const int pidx = PlayPatternIndex();
     for (int i = 0; i < kNumDrumTracks; ++i) {
         Track& t = const_cast<Track&>(StepTrack(p, i));
+        if (TrackOnOwnGrid(t, p)) continue;   // format 23: FireOwnGrid places its early hits itself
         const int len = std::max(1, t.useOwnLength ? t.length : p.masterLength);
         const Step& step = t.steps[nt % len];
         if (!step.active) continue;

@@ -6,6 +6,7 @@
 #include "ArrangeTypes.h"
 #include "ChannelMix.h"
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <array>
 #include <string>
@@ -262,8 +263,12 @@ struct Track : ChannelMix {
     int slotIndex = 0; // DrumSlot index if type==Drum, synth index (0-2) if type==Synth
 
     std::array<Step, kMaxSteps> steps{};
-    int length = 16;          // 1..kMaxSteps, this track's own pattern length
+    int length = 16;          // 1..kMaxSteps, this track's own pattern length (in steps of the track's grid, see TrackGrid)
     bool useOwnLength = false; // if false, follow the pattern's master length instead
+    // Own grid (format 23): 0 = SCENE, the track follows the grid of its scene (Pattern::stepsPerBeat), as before. Otherwise the steps per
+    // beat of the track's own grid (one of kGridChoices): its steps, its length, nudges and note lengths count in that grid while the
+    // scene and the other tracks keep theirs (a bass in 1/8 triplets under drums in 1/16). The chord track always follows the scene.
+    uint8_t grid = 0;
 
     // v44.55: EUCLID ON - the melody (or beat) of this track is kept in `euclidOrig` (only its active steps, with their step index) and the
     // steps of the track are DERIVED from it: the notes in order are spread over `euclidHits` hits evenly placed on `euclidSteps` steps
@@ -830,29 +835,90 @@ inline double PatternBeats(const Pattern& p) { return static_cast<double>(std::m
 inline double PatternBars(const Pattern& p) { return PatternBeats(p) / 4.0; }
 inline double PatternSeconds(const Pattern& p) { return PatternBeats(p) * 60.0 / std::max(20.0f, p.bpm); }
 
-inline size_t GroovePos(const Pattern& p, int tick) { return static_cast<size_t>(((tick < 0 ? 0 : tick) * 4) / std::max(1, p.stepsPerBeat)) & 15u; }
+// Which of the 16 groove positions (16ths of the bar) step `pos` of a grid with `spb` steps per beat falls in.
+inline size_t GroovePosOn(int spb, int pos) { return static_cast<size_t>(((pos < 0 ? 0 : pos) * 4) / std::max(1, spb)) & 15u; }
+inline size_t GroovePos(const Pattern& p, int tick) { return GroovePosOn(p.stepsPerBeat, tick); }
+
+// ---- Own grid of a track (format 23) ---------------------------------------------------------------------------------------
+// The grid a track's steps are counted in: its own (Track::grid) or, for 0 and for the chord track, the scene's.
+inline int TrackGrid(const Track& t, const Pattern& p) {
+    return (t.grid == 0 || t.type == TrackType::Chord) ? ClampGrid(p.stepsPerBeat) : ClampGrid(t.grid);
+}
+// True when the track plays on another grid than its scene (then the sequencer places its steps in time, see Sequencer::FireOwnGrid).
+inline bool TrackOnOwnGrid(const Track& t, const Pattern& p) { return TrackGrid(t, p) != ClampGrid(p.stepsPerBeat); }
+// How many steps of the track's own grid fit in `sceneSteps` steps of the scene grid, rounded up (a SCENE-length track on its own grid
+// covers the time of the scene; when that is not a whole number of its steps the last one is cut short by the scene's restart).
+inline int GridStepsIn(int sceneSteps, int sceneSpb, int trackSpb) {
+    sceneSpb = std::max(1, sceneSpb); trackSpb = std::max(1, trackSpb);
+    return std::max(1, (std::max(0, sceneSteps) * trackSpb + sceneSpb - 1) / sceneSpb);
+}
+// The loop of a track in steps of its own grid: its own length, or the scene's length (in time) when it follows the scene.
+inline int TrackLoopSteps(const Track& t, const Pattern& p) {
+    if (t.useOwnLength) return std::clamp(t.length, 1, kMaxSteps);
+    return std::clamp(GridStepsIn(p.masterLength, ClampGrid(p.stepsPerBeat), TrackGrid(t, p)), 1, kMaxSteps);
+}
 
 // Where inside its own step a hit sounds, as a fraction of a step (v39 / v41): the swing offset (odd steps, the track's own
 // swing if it has one) plus the step's nudge. Negative values (pulled ahead) are honoured on drum tracks only. Shared by the
 // sequencer and the editor previews so they can never disagree.
-inline double StepHitOffset(const Track& t, const Pattern& p, int tick, const Step& s) {
-    const float sw = std::clamp(t.swing >= 0.0f ? t.swing : p.swing, 0.0f, 0.75f);
+// `spb` = the grid the step is counted in (TrackGrid), `pos` = its position on that grid; the result is a fraction of one of ITS steps.
+inline double StepHitOffsetOn(const Track& t, const Pattern& p, int spb, int pos, const Step& s) {
+    // a straight own grid on a triplet scene (format 23) takes only its own swing: the triplet scene hides its swing control
+    const bool sceneTriplet = ClampGrid(p.stepsPerBeat) == 3 || ClampGrid(p.stepsPerBeat) == 6;
+    const float sw = std::clamp(t.swing >= 0.0f ? t.swing : (sceneTriplet && spb != ClampGrid(p.stepsPerBeat) ? 0.0f : p.swing), 0.0f, 0.75f);
     // swing delays every second 16th note: on the 1/16 grid that is every odd step (half of the swing, in steps), on the
     // 1/32 grid every odd pair of steps (twice as many steps long). Triplet grids have their own shuffle and take no swing.
     double off = 0.0;
-    if (p.stepsPerBeat == 4) off = (tick & 1) ? sw * 0.5 : 0.0;
-    else if (p.stepsPerBeat == 8) off = ((tick >> 1) & 1) ? static_cast<double>(sw) : 0.0;
+    if (spb == 4) off = (pos & 1) ? sw * 0.5 : 0.0;
+    else if (spb == 8) off = ((pos >> 1) & 1) ? static_cast<double>(sw) : 0.0;
     off += static_cast<double>(s.nudge) / 100.0;
-    if (t.grooveOn && p.grooveAmount > 0.0f) off += static_cast<double>(p.grooveAmount) * p.groove.steps[GroovePos(p, tick)].nudge / 100.0;
+    if (t.grooveOn && p.grooveAmount > 0.0f) off += static_cast<double>(p.grooveAmount) * p.groove.steps[GroovePosOn(spb, pos)].nudge / 100.0;
     const double lo = t.type == TrackType::Drum ? -0.5 : 0.0;
     return std::clamp(off, lo, 0.95);
 }
+inline double StepHitOffset(const Track& t, const Pattern& p, int tick, const Step& s) { return StepHitOffsetOn(t, p, TrackGrid(t, p), tick, s); }
 
 // The velocity a step really plays with: its own value plus the groove layer.
-inline float StepPlayVelocity(const Track& t, const Pattern& p, int tick, const Step& s) {
+inline float StepPlayVelocityOn(const Track& t, const Pattern& p, int spb, int pos, const Step& s) {
     float v = StepVelocity(s);
-    if (t.grooveOn && p.grooveAmount > 0.0f) v += p.grooveAmount * static_cast<float>(p.groove.steps[GroovePos(p, tick)].vel) / 127.0f;
+    if (t.grooveOn && p.grooveAmount > 0.0f) v += p.grooveAmount * static_cast<float>(p.groove.steps[GroovePosOn(spb, pos)].vel) / 127.0f;
     return std::clamp(v, 0.02f, 1.0f);
+}
+inline float StepPlayVelocity(const Track& t, const Pattern& p, int tick, const Step& s) { return StepPlayVelocityOn(t, p, TrackGrid(t, p), tick, s); }
+
+// Converts the steps of one track from a grid with `oldSpb` steps per beat to one with `newSpb`, in time: step i sits at i/oldSpb
+// beats, so it goes to the nearest step round(i * new / old) (to the other neighbour when that one is taken, else it is merged
+// and counted). Note lengths and nudges scale with the step size; an own length keeps its number of bars. Returns the merged notes.
+// (v43 SetPatternResolution did this for every track of a scene; format 23 also does it for one track that gets its own grid.)
+inline int ConvertTrackGrid(Track& t, int oldSpb, int newSpb) {
+    oldSpb = ClampGrid(oldSpb); newSpb = ClampGrid(newSpb);
+    if (oldSpb == newSpb) return 0;
+    const double ratio = static_cast<double>(newSpb) / oldSpb;
+    int merged = 0;
+    auto carries = [](const Step& d) { return d.active || d.chordSize > 0 || d.nudge != 0 || d.vel != 0 || d.ghost || d.accent; };
+    auto target = [&](int i) { const double exact = i * ratio; const int lo = static_cast<int>(std::floor(exact)); return (exact - lo < 0.5) ? lo : lo + 1; };
+    const auto old = t.steps;
+    for (auto& st : t.steps) st = Step{};
+    for (int i = 0; i < kMaxSteps; ++i) {
+        const Step& src = old[static_cast<size_t>(i)];
+        if (!carries(src)) continue;
+        const double exact = i * ratio;
+        const int lo = static_cast<int>(std::floor(exact)), hi = lo + 1;
+        const int near = (exact - lo < 0.5) ? lo : hi, other = (near == lo) ? hi : lo;
+        int to = -1;
+        for (int c : {near, other}) {
+            if (c < 0 || c >= kMaxSteps) continue;
+            if (!carries(t.steps[static_cast<size_t>(c)])) { to = c; break; }
+        }
+        if (to < 0) { if (src.active) ++merged; continue; }
+        Step& dst = t.steps[static_cast<size_t>(to)];
+        dst = src;
+        dst.lengthSteps = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(src.lengthSteps * ratio)), 1, 255));
+        dst.nudge = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(src.nudge * ratio)), -50, 50));
+    }
+    for (auto& e : t.euclidOrig) e.first = static_cast<uint8_t>(std::clamp(target(e.first), 0, std::min(255, kMaxSteps - 1)));   // the kept melody moves the same way
+    t.length = std::clamp(static_cast<int>(std::lround(static_cast<double>(t.length) * ratio)), 1, kMaxSteps);
+    return merged;
 }
 
 // ---- Chord bank -----------------------------------------------------------

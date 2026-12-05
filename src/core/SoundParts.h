@@ -2,7 +2,7 @@
 // v44.24 (S2): the SOUND of a scene as twelve parts, so the track can have one sound for each instrument and a brick can take its own
 // for some of them. Part t (0..kNumTracks-1) is the instrument of track t: its channel strip (level, pan, sends, insert FX, EQ, drum voice
 // tune / decay / sample) and, where the instrument has one, its synth patch or the built-in kick. Part kPartKit is the drum kit folder
-// of the scene. Notes, the track's own length and swing, and its mute / solo are not part of the sound.
+// of the scene. Notes, the track's own length, grid and swing, and its mute / solo are not part of the sound.
 #include "Types.h"
 
 namespace t8 {
@@ -17,10 +17,11 @@ constexpr uint16_t kAllPartsMask = static_cast<uint16_t>((1u << kNumParts) - 1u)
 inline void CopyTrackChannel(Track& d, const Track& s) {
     const std::string name = d.name; const TrackType type = d.type; const int slot = d.slotIndex;
     const int length = d.length; const bool own = d.useOwnLength; const float swing = d.swing; const bool groove = d.grooveOn;
+    const uint8_t grid = d.grid;   // format 23: the grid belongs to the notes, not to the sound
     const bool mute = d.mute, solo = d.solo;
     std::array<Step, kMaxSteps> steps = d.steps;
     d = s;
-    d.name = name; d.type = type; d.slotIndex = slot; d.length = length; d.useOwnLength = own; d.swing = swing; d.grooveOn = groove;
+    d.name = name; d.type = type; d.slotIndex = slot; d.length = length; d.useOwnLength = own; d.swing = swing; d.grooveOn = groove; d.grid = grid;
     d.mute = mute; d.solo = solo; d.steps = steps;
 }
 

@@ -64,7 +64,9 @@
 #include <chrono>
 #include "core/ChordSpec.h"
 #include "core/SampleLibrary.h"
+#include "core/SoundParts.h"
 #include <fstream>
+#include <iterator>
 #include <thread>
 #include <atomic>
 #include <new>
@@ -3522,6 +3524,155 @@ int main(int argc, char** argv) {
           const std::string ln = at == std::string::npos ? std::string() : txt.substr(at + 1, txt.find('\n', at + 1) - at - 1);
           check(!ln.empty() && std::count(ln.begin(), ln.end(), ',') == 6, "step cond: a step without a condition is written as short as before (" + ln + ")"); }
         std::remove("selftest_cond2.t8proj"); std::remove("selftest_cond2.t8proj.bak");
+    }
+
+    // ---- Own grid of a track (format 23): a bass in 1/8 triplets under drums in 1/16 -------------------------------
+    {
+        struct Hits { std::vector<double> kick, hat, bass; };
+        auto run = [&](Project& pr, double secs) {
+            Hits h;
+            AudioEngine eng; eng.Init(kSampleRate);
+            eng.GetKit()->LoadFromFolder("kits/808", kSampleRate);
+            eng.GetMixer().SyncFromPattern(pr.patterns[0]);
+            Sequencer sq; sq.Init(&eng, &pr);
+            eng.Capture().Start();
+            sq.Play();
+            std::vector<float> ob(256 * 2);
+            for (int n = 0; n < static_cast<int>(secs * kSampleRate); n += 256) sq.RenderAndAdvance(ob.data(), 256, kSampleRate);
+            for (const auto& e : eng.Capture().Events()) {
+                if (e.isDrum && e.drumSlot == DrumSlot::Kick) h.kick.push_back(e.timeSeconds);
+                else if (e.isDrum && e.drumSlot == DrumSlot::ClosedHat) h.hat.push_back(e.timeSeconds);
+                else if (!e.isDrum && !e.isChord && e.synthIndex == 0) h.bass.push_back(e.timeSeconds);
+            }
+            sq.Stop();
+            return h;
+        };
+        auto near = [](const std::vector<double>& v, double t) { int n = 0; for (double x : v) if (std::fabs(x - t) < 0.004) ++n; return n; };
+        const int hat = static_cast<int>(DrumSlot::ClosedHat);
+        // 120 BPM: a beat is 0.5 s, a 16th 0.125 s, an 8th triplet 1/6 s, a 16th triplet 1/12 s
+        Project a; a.patterns[0].bpm = 120; a.patterns[0].masterLength = 16; a.patterns[0].swing = 0.5f;
+        for (int i = 0; i < 16; i += 4) a.patterns[0].tracks[0].steps[static_cast<size_t>(i)].active = true;
+        Track& b = a.patterns[0].tracks[kNumDrumTracks];
+        b.grid = 3;
+        for (int i = 0; i < 12; ++i) { Step& st = b.steps[static_cast<size_t>(i)]; st.active = true; st.note = 36; st.lengthSteps = 1; }
+        check(TrackOnOwnGrid(b, a.patterns[0]) && TrackLoopSteps(b, a.patterns[0]) == 12, "own grid: a 16-step 1/16 scene is 12 steps of 1/8T");
+        Hits ha = run(a, 2 * 2.0 - 0.02);
+        bool bassOk = ha.bass.size() == 24;
+        for (int k = 0; k < 24 && bassOk; ++k) bassOk = near(ha.bass, k / 6.0) == 1;
+        check(bassOk, "own grid: a 1/8T bass plays 12 even triplets per bar (swing of the scene does not move them)");
+        bool kickOk = ha.kick.size() == 8;
+        for (int k = 0; k < 8 && kickOk; ++k) kickOk = near(ha.kick, k * 0.5) == 1;
+        check(kickOk, "own grid: the 1/16 kick under it plays on the beats as before");
+
+        // a 1/16T hat with a ratchet of 2: 24 cells per bar, the roll inside each cell
+        Project r; r.patterns[0].bpm = 120; r.patterns[0].masterLength = 16;
+        Track& rh = r.patterns[0].tracks[static_cast<size_t>(hat)];
+        rh.grid = 6;
+        rh.steps[1].active = true; rh.steps[1].ratchet = 2;
+        rh.steps[5].active = true;
+        Hits hr = run(r, 2.0 - 0.02);
+        check(hr.hat.size() == 3 && near(hr.hat, 1 / 12.0) == 1 && near(hr.hat, 1 / 12.0 + 1 / 24.0) == 1 && near(hr.hat, 5 / 12.0) == 1,
+              "own grid: a 1/16T hat with a ratchet rolls inside its own cell (also across the scene's ticks)");
+
+        // a 1/16 track with its own swing on a 1/16T scene: its off-beat 16ths are swung (the triplet scene alone would not swing)
+        Project w; w.patterns[0].bpm = 120; w.patterns[0].stepsPerBeat = 6; w.patterns[0].masterLength = 24;
+        Track& wh = w.patterns[0].tracks[static_cast<size_t>(hat)];
+        wh.grid = 4; wh.swing = 0.5f;
+        wh.steps[0].active = true; wh.steps[1].active = true;
+        Hits hw = run(w, 2.0 - 0.02);
+        check(hw.hat.size() == 2 && near(hw.hat, 0.0) == 1 && near(hw.hat, 0.125 + 0.25 * 0.125) == 1, "own grid: a 1/16 track keeps its own swing on a triplet scene");
+
+        // a 1/32 drum on a 1/8T scene
+        Project t32; t32.patterns[0].bpm = 120; t32.patterns[0].stepsPerBeat = 3; t32.patterns[0].masterLength = 12;
+        Track& th = t32.patterns[0].tracks[static_cast<size_t>(hat)];
+        th.grid = 8;
+        check(TrackLoopSteps(th, t32.patterns[0]) == 32, "own grid: a 12-step 1/8T scene is 32 steps of 1/32");
+        for (int i = 0; i < 32; i += 3) th.steps[static_cast<size_t>(i)].active = true;
+        Hits h32 = run(t32, 2.0 - 0.02);
+        bool ok32 = h32.hat.size() == 11;
+        for (int i = 0; i < 32 && ok32; i += 3) ok32 = near(h32.hat, i / 16.0) == 1;
+        check(ok32, "own grid: a 1/32 hat on a 1/8T scene lands on its own 32nds");
+
+        // own length (5 triplets) counts its own loops for step conditions: ONLY 2:2 sounds on loops 2 and 4
+        Project o; o.patterns[0].bpm = 120; o.patterns[0].masterLength = 16;
+        Track& ob = o.patterns[0].tracks[0];
+        ob.grid = 3; ob.useOwnLength = true; ob.length = 5;
+        { Step& st = ob.steps[0]; st.active = true; st.cond = static_cast<uint8_t>(StepCond::Only); st.condA = 2; st.condB = 2; }
+        Hits ho = run(o, 20 / 6.0 - 0.02);
+        check(ho.kick.size() == 2 && near(ho.kick, 5 / 6.0) == 1 && near(ho.kick, 15 / 6.0) == 1, "own grid: a 5-step 1/8T track counts its own loops (ONLY 2:2)");
+
+        // a SCENE-length track restarts with the scene even when the scene is not a whole number of its steps (17 x 1/16 = 12.75 x 1/8T)
+        Project sl; sl.patterns[0].bpm = 120; sl.patterns[0].masterLength = 17;
+        Track& sk = sl.patterns[0].tracks[0];
+        sk.grid = 3;
+        check(TrackLoopSteps(sk, sl.patterns[0]) == 13, "own grid: 17 sixteenths round up to 13 triplets");
+        sk.steps[0].active = true; sk.steps[12].active = true;
+        Hits hs = run(sl, 2 * 17 * 0.125 - 0.02);
+        check(hs.kick.size() == 4 && near(hs.kick, 0.0) == 1 && near(hs.kick, 2.0) == 1 && near(hs.kick, 17 * 0.125) == 1 && near(hs.kick, 17 * 0.125 + 2.0) == 1,
+              "own grid: a SCENE-length track starts again with the scene");
+
+        // a SCENE-length track whose scene grew past what its grid holds rests after its last step (it never replays its start)
+        Project lg; lg.patterns[0].bpm = 120; lg.patterns[0].masterLength = 64;
+        Track& lh = lg.patterns[0].tracks[static_cast<size_t>(hat)];
+        lh.grid = 8;   // 64 steps of 1/32 = 2 bars of a 4-bar scene
+        lh.steps[0].active = true; lh.steps[32].active = true;
+        Hits hl = run(lg, 4 * 2.0 - 0.02);
+        check(hl.hat.size() == 2 && near(hl.hat, 0.0) == 1 && near(hl.hat, 2.0) == 1, "own grid: a track that holds only 2 of 4 bars rests in bars 3-4");
+
+        // converting a track: notes stay in time, an own length keeps its bars; back and forth is exact for beats and 8ths
+        Track c; c.useOwnLength = true; c.length = 16;
+        for (int i : {0, 4, 6, 8, 12}) { c.steps[static_cast<size_t>(i)].active = true; c.steps[static_cast<size_t>(i)].lengthSteps = 4; }
+        const int merged = ConvertTrackGrid(c, 4, 3);
+        check(merged == 0 && c.length == 12 && c.steps[0].active && c.steps[3].active && c.steps[6].active && c.steps[9].active && c.steps[3].lengthSteps == 3,
+              "own grid: 1/16 -> 1/8T moves the beats onto the triplet beats, length 16 -> 12, note lengths scale");
+        int act = 0; for (const Step& st : c.steps) act += st.active ? 1 : 0;
+        check(act == 5, "own grid: the 16th between the beats goes to a free neighbour instead of being lost");
+        ConvertTrackGrid(c, 3, 4);
+        check(c.length == 16 && c.steps[0].active && c.steps[4].active && c.steps[8].active && c.steps[12].active, "own grid: back to 1/16 the beats are where they were");
+
+        // the app: SetTrackGrid converts one track (one undo step); the scene's GRID converts only the tracks that follow it
+        {
+            AppState ga; ga.engine.Init(kSampleRate); ga.sequencer.Init(&ga.engine, &ga.project);
+            Pattern& pat = ga.CurrentPattern();
+            pat.masterLength = 16; pat.stepsPerBeat = 4;
+            Track& bt = pat.tracks[kNumDrumTracks];
+            for (int i = 0; i < kMaxSteps; ++i) bt.steps[static_cast<size_t>(i)] = Step{};
+            for (int i : {0, 4, 8, 12}) bt.steps[static_cast<size_t>(i)].active = true;
+            for (int i = 0; i < kMaxSteps; ++i) pat.tracks[0].steps[static_cast<size_t>(i)] = Step{};
+            pat.tracks[0].steps[4].active = true;
+            check(ga.SetTrackGrid(kNumDrumTracks, 3) == 0 && bt.grid == 3 && bt.steps[3].active && bt.steps[9].active && !bt.steps[4].active, "own grid: SetTrackGrid moves the notes onto the triplet grid");
+            check(ga.SetTrackGrid(kChordTrackIndex, 3) == -1 && pat.tracks[kChordTrackIndex].grid == 0, "own grid: the chord track refuses an own grid");
+            ga.SetPatternResolution(8);
+            check(pat.stepsPerBeat == 8 && bt.grid == 3 && bt.steps[3].active && bt.steps[9].active && pat.tracks[0].steps[8].active, "own grid: the scene GRID converts the other tracks and leaves the own-grid one alone");
+            ga.Undo();
+            check(pat.stepsPerBeat == 4 && bt.grid == 3, "own grid: undo of the scene GRID");
+            ga.Undo();
+            check(bt.grid == 0 && bt.steps[4].active && bt.steps[12].active && !bt.steps[3].active, "own grid: undo puts the track back on the scene grid with its notes");
+            // review of #95: a grid that cannot hold the whole loop is refused (it would drop notes)
+            pat.masterLength = 64;   // 4 bars of 1/16: 96 steps of 1/16T, 128 of 1/32
+            check(ga.SetTrackGrid(kNumDrumTracks, 8) == -1 && ga.SetTrackGrid(kNumDrumTracks, 6) == -1 && bt.grid == 0, "own grid: 1/32 and 1/16T are refused on a 4-bar 1/16 scene");
+            check(ga.SetTrackGrid(kNumDrumTracks, 3) == 0 && bt.grid == 3, "own grid: 1/8T fits a 4-bar 1/16 scene (48 steps)");
+            // copying the SOUND of a track never carries its grid (it belongs to the notes)
+            Pattern other = pat; other.tracks[kNumDrumTracks].grid = 0;
+            CopyPart(other, pat, kNumDrumTracks);
+            check(other.tracks[kNumDrumTracks].grid == 0, "own grid: copying the sound of a track keeps the destination's grid");
+            CopyAllParts(pat, other);
+            check(bt.grid == 3, "own grid: copying all parts keeps the destination's grid too");
+        }
+
+        // save / load: written only when set, never for the chord track; the sound of a track does not carry it
+        Project sv; sv.patterns[0].tracks[kNumDrumTracks].grid = 3; sv.patterns[0].tracks[static_cast<size_t>(hat)].grid = 8;
+        sv.patterns[0].tracks[kChordTrackIndex].grid = 6;
+        check(SaveProject(sv, "selftest_grid.t8proj"), "own grid: save");
+        Project ld; check(LoadProject(ld, "selftest_grid.t8proj"), "own grid: load");
+        check(ld.patterns[0].tracks[kNumDrumTracks].grid == 3 && ld.patterns[0].tracks[static_cast<size_t>(hat)].grid == 8 && ld.patterns[0].tracks[0].grid == 0
+              && ld.patterns[0].tracks[kChordTrackIndex].grid == 0, "own grid: survives a round trip (the chord track stays on the scene grid)");
+        check(!TrackOnOwnGrid(sv.patterns[0].tracks[kChordTrackIndex], sv.patterns[0]), "own grid: the chord track always follows the scene");
+        check(SoundPartText(sv.patterns[0], kNumDrumTracks).find("grid=") == std::string::npos, "own grid: the sound of a track does not carry its grid");
+        Project plainG; check(SaveProject(plainG, "selftest_grid2.t8proj"), "own grid: save a project without own grids");
+        { std::ifstream in("selftest_grid2.t8proj"); std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+          check(all.find("\ngrid=") == std::string::npos, "own grid: a project without own grids has no grid= line"); }
+        std::remove("selftest_grid.t8proj"); std::remove("selftest_grid.t8proj.bak"); std::remove("selftest_grid2.t8proj"); std::remove("selftest_grid2.t8proj.bak");
     }
 
     // ---- Free step velocity (v40) ----------------------------------------------------------------------------

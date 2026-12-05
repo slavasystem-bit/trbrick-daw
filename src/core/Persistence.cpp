@@ -306,6 +306,7 @@ void WriteTrackBody(std::ostream& f, const Track& t) {
     f << "name=" << t.name << "\n";
     f << "length=" << t.length << "\n";
     f << "useOwnLength=" << (t.useOwnLength ? 1 : 0) << "\n";
+    if (t.grid != 0 && t.type != TrackType::Chord) f << "grid=" << static_cast<int>(t.grid) << "\n";   // format 23: own grid of the track, only when it has one
     WriteChannel(f, t, kChLevel | kChPan);   // C3 part 2: the channel values come from kChannelFields (ChannelMix.h)
     if (t.swing >= 0.0f) f << "trackSwing=" << t.swing << "\n";
     if (!t.kitFolder.empty()) f << "trackKit=" << t.kitFolder << "\n";   // v44.26: this drum has a kit of its own
@@ -432,7 +433,7 @@ std::string SoundPartText(const Pattern& pat, int part) {
     if (part < 0 || part >= kNumTracks) return o.str();
     Track t = pat.tracks[static_cast<size_t>(part)];
     t.steps.fill(Step{});
-    t.length = 16; t.useOwnLength = false; t.swing = -1.0f; t.grooveOn = true; t.mute = false; t.solo = false;
+    t.length = 16; t.useOwnLength = false; t.grid = 0; t.swing = -1.0f; t.grooveOn = true; t.mute = false; t.solo = false;
     t.euclidOn = false; t.euclidOrig.clear();   // v44.55: the sound of a track does not carry the Euclid state
     WriteTrackBody(o, t);
     if (part == static_cast<int>(DrumSlot::Kick)) {
@@ -843,6 +844,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
         else if (key == "name") t.name = val;
         else if (key == "length") t.length = std::atoi(val.c_str());
         else if (key == "useOwnLength") t.useOwnLength = std::atoi(val.c_str()) != 0;
+        else if (key == "grid") { const int g = std::atoi(val.c_str()); t.grid = static_cast<uint8_t>(g <= 0 ? 0 : ClampGrid(g)); }   // format 23
         else if (key == "trackKit") t.kitFolder = SafeKitFolder(val);
         else if (key == "defaultVariant") t.defaultVariant = static_cast<uint8_t>(std::clamp(std::atoi(val.c_str()), 0, 15));
         else if (key == "grooveOn") t.grooveOn = std::atoi(val.c_str()) != 0;
