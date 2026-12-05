@@ -2,6 +2,7 @@
 #include "ValueField.h"
 #include "LaneWidget.h"
 #include "ContextPanel.h"
+#include "TrackGridMenu.h"
 #include "Visual.h"
 #include "Scope.h"
 #include "SoundViz.h"
@@ -290,6 +291,10 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
         app.SetStatus("PARAMETERS OF " + TrackDisplayName(t) + " COPIED");
     }
     if (ImGui::IsItemHovered()) Hint("Copy every sound parameter of this instrument (and its steps and effects) as text,\nto paste into a question.");
+    if (t.type != TrackType::Chord) {   // format 23: the own grid of this instrument (the same choice as the right-click menu of its name)
+        ImGui::SameLine(0, 18);
+        DrawTrackGridField(app, ti);
+    }
 
     // C5: "LEFT / RIGHT select, UP / DOWN change, SHIFT finer" is said by every cell in the info line (ParamCell), not printed here
 }
@@ -318,21 +323,28 @@ void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
     ImGui::Dummy(ImVec2(1, 1));
     // STEPS: the lowest position is SCENE (follow the scene's length, what POLY OFF was); the first step up from SCENE gives the
     // instrument its own length equal to the scene's (nothing changes in the sound), then it counts from there.
-    const int trackLen = t.useOwnLength ? t.length : pat.masterLength;
+    const int trackLen = TrackLoopSteps(t, pat);   // format 23: in steps of the track's own grid
     if (t.useOwnLength) std::snprintf(buf, sizeof(buf), "%d", trackLen); else std::snprintf(buf, sizeof(buf), "SCENE");
     FloatCell(app, "len", "STEPS", t.useOwnLength ? static_cast<float>(trackLen) : 0.0f, 0.0f, static_cast<float>(kMaxSteps), 1.0f, buf,
               [&](float v) {
                   if (v < 0.5f) { t.useOwnLength = false; return; }
-                  if (!t.useOwnLength) { t.useOwnLength = true; t.length = pat.masterLength; return; }
+                  if (!t.useOwnLength) { const int sceneLen = TrackLoopSteps(t, pat); t.useOwnLength = true; t.length = sceneLen; return; }
                   t.length = std::clamp(static_cast<int>(v + 0.5f), 1, kMaxSteps);
               }, false, 0.0f, true);
-    if (ImGui::IsItemHovered()) Hint("STEPS: how long this instrument's loop is. SCENE = as long as the scene (%d). A number = its own length, so it can run against the others (polymeter). Option+click = SCENE.", pat.masterLength);
+    if (ImGui::IsItemHovered()) {
+        const int tspb = TrackGrid(t, pat);
+        Hint("STEPS: how long this instrument's loop is. SCENE = as long as the scene (%d %s steps). A number = its own length, so it can run against the others (polymeter). Option+click = SCENE.\nNow: %d steps of %s = %.4g bars.",
+             GridStepsIn(pat.masterLength, ClampGrid(pat.stepsPerBeat), tspb), GridLabel(tspb), trackLen, GridLabel(tspb), trackLen / (4.0 * tspb));
+    }
     ImGui::SameLine(0, 6);
     // v39: this track's own swing; the lowest position means "follow the scene swing" (shown as SCENE)
-    if (t.swing < 0.0f) std::snprintf(buf, sizeof(buf), "SCENE");
+    const bool tripletGrid = TrackGrid(t, pat) == 3 || TrackGrid(t, pat) == 6;   // format 23: a triplet grid takes no swing
+    if (tripletGrid) std::snprintf(buf, sizeof(buf), "-");
+    else if (t.swing < 0.0f) std::snprintf(buf, sizeof(buf), "SCENE");
     else std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(t.swing * 100.0f + 0.5f));
     FloatCell(app, "tsw", "SWING", t.swing < 0.0f ? -0.01f : t.swing, -0.01f, 0.75f, 0.01f, buf,
-              [&](float v) { t.swing = v < 0.0f ? -1.0f : std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 0.75f); }, false, -0.01f, true);
+              [&](float v) { if (!tripletGrid) t.swing = v < 0.0f ? -1.0f : std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 0.75f); }, tripletGrid, -0.01f, true);
+    if (tripletGrid && ImGui::IsItemHovered()) Hint("SWING is not used on the %s grid of this instrument: triplets have their own shuffle. It comes back on a 1/16 or 1/32 grid.", GridLabel(TrackGrid(t, pat)));
     BlockEnd(true);
 }
 
@@ -1126,7 +1138,7 @@ void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
     FloatCell(app, "sfdec", "F.DECAY", sp.filterDecay, 0.01f, 2.0f, 0.02f, buf, [&](float v) { sp.filterDecay = v; push(); }, false, 0.2f);
     if (ImGui::IsItemHovered()) Hint("How fast the filter closes again after a hit (with ENV AMT above 0).");
     ImGui::SameLine(0, 8);
-    const viz::NoteClock note = sp.mode != 2 && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern().masterLength, viz::MakeBeatClock(app.sequencer, app.project))
+    const viz::NoteClock note = sp.mode != 2 && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
                                                                     : viz::NoteClock{};   // a LOOP has no notes to follow
     DrawSamplerFilterCurve(sp, ImVec2(150.0f, cellSize_.y > 10.0f ? cellSize_.y : 44.0f), TrackColor(kSamplerTrackIndex), note);
     if (ImGui::IsItemHovered()) Hint("The sound after the filter: low frequencies on the left, high on the right. With ENV AMT the coloured curve and the dot show where it is now; grey = where the knobs stand.");
@@ -1147,7 +1159,7 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
         view.lfoTarget = sp.lfoTarget == 1 ? LfoTarget::Cutoff : sp.lfoTarget == 2 ? LfoTarget::Pitch : sp.lfoTarget == 3 ? LfoTarget::Volume : LfoTarget::Off;
         view.lfoRateHz = sp.lfoRate; view.lfoDepth = sp.lfoDepth; view.lfoShape = static_cast<Waveform>(std::clamp<int>(sp.lfoShape, 0, 3));
         BlockBegin("ENVELOPE");
-        const viz::NoteClock note = !loop && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern().masterLength, viz::MakeBeatClock(app.sequencer, app.project))
+        const viz::NoteClock note = !loop && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
                                                                  : viz::NoteClock{};
         DrawEnvelope(view, ImVec2(96.0f, previewH), loop ? vis::kLineHi : vis::kAccent, note.on, note.since, note.gate);
         if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: only ATTACK fades it in, the rest of the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
@@ -1327,7 +1339,7 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
         cellSize_.x = std::clamp(cw, 40.0f, 70.0f);
     };
     // sound views: where this track's newest note is while its scene plays on LIVE (no dot otherwise)
-    const viz::NoteClock note = app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern().masterLength, viz::MakeBeatClock(app.sequencer, app.project))
+    const viz::NoteClock note = app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
                                                     : viz::NoteClock{};
     auto group = [&](const char* title, const std::vector<int>& list, bool sep, float previewW = 0.0f) {
         if (list.empty()) return;

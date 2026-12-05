@@ -322,7 +322,7 @@ void HeaderPanel::Draw(AppState& app) {
         }
         ChoiceEnd();
     }
-    if (ImGui::IsItemHovered()) Hint("Step grid of this scene: 1/16 (default), 1/32, 1/16 triplets, 1/8 triplets.\nSwitching the grid converts the scene (notes stay where they are in time).\nThe triplet grids move every note to the nearest step in time\n(tempo and feel stay put; 16ths between the triplet steps snap). The length keeps its number of bars. Undoable.");
+    if (ImGui::IsItemHovered()) Hint("Step grid of this scene: 1/16 (default), 1/32, 1/16 triplets, 1/8 triplets.\nSwitching the grid converts the scene (notes stay where they are in time).\nThe triplet grids move every note to the nearest step in time\n(tempo and feel stay put; 16ths between the triplet steps snap). The length keeps its number of bars. Undoable.\nInstruments with a GRID of their own (in their title strip) keep it.");
 
     // C1 (UI-9): no MASTER button here any more: the chain switch is CHAIN ON / OFF in MASTER FX (key F), and the MASTER FX
     // button in the tab row shows a dot while the chain is on.

@@ -188,7 +188,7 @@ inline bool DrawStepLane(AppState& app, int ti, LaneKind kind, LaneState& st, co
 inline void HumanizeLane(AppState& app, int ti, LaneKind kind, float amountPct) {
     using namespace lane_detail;
     Track& t = app.StepTrack(app.CurrentPattern(), ti);
-    const int len = std::min(kMaxSteps, std::max(1, t.useOwnLength ? t.length : app.CurrentPattern().masterLength));
+    const int len = std::min(kMaxSteps, TrackLoopSteps(t, app.CurrentPattern()));
     static std::mt19937 rng{std::random_device{}()};
     const float range = kind == LaneKind::Velocity ? 127.0f : 40.0f;
     std::uniform_real_distribution<float> d(-1.0f, 1.0f);

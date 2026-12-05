@@ -86,11 +86,11 @@ void GroovePanel::Draw(AppState& app, const LiveLayout& layout) {
     if (ImGui::Button("SAVE FROM TRACK")) { std::snprintf(grooveName_, sizeof(grooveName_), "%s GROOVE", TrackDisplayName(cur).c_str()); ImGui::OpenPopup("GrooveSaveName"); }
     if (ImGui::IsItemHovered()) Hint("Capture the timing and velocity of the steps of the selected track (%s) as a new groove in the list.", TrackDisplayName(cur).c_str());
     if (NamePrompt("GrooveSaveName", grooveName_, sizeof(grooveName_), "GROOVE NAME")) {
-        Groove g = GrooveFromTrack(cur, pat, cur.useOwnLength ? cur.length : pat.masterLength, SanitizeGrooveName(grooveName_));
+        Groove g = GrooveFromTrack(cur, pat, TrackLoopSteps(cur, pat), SanitizeGrooveName(grooveName_));
         if (SaveCustomGroove(g)) { app.StageGroove(g); lastScan = -10.0; app.SetStatus("GROOVE SAVED: " + g.name); }
     }
     ImGui::SameLine(0, 4);
-    if (ImGui::Button("USE TRACK'S FEEL")) app.StageGroove(GrooveFromTrack(cur, pat, cur.useOwnLength ? cur.length : pat.masterLength, "FROM " + TrackDisplayName(cur)));
+    if (ImGui::Button("USE TRACK'S FEEL")) app.StageGroove(GrooveFromTrack(cur, pat, TrackLoopSteps(cur, pat), "FROM " + TrackDisplayName(cur)));
     if (ImGui::IsItemHovered()) Hint("Choose the feel of the selected track (%s) as the groove (without saving it to the list). BAKE applies it.", TrackDisplayName(cur).c_str());
 
     // ---- row 3: which tracks the bake writes into ---------------------------------------------------

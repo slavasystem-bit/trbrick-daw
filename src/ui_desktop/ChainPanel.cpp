@@ -100,7 +100,7 @@ bool DrawFillRuleEditor(FillRule& r) {
 
 bool PatternHasContent(const Pattern& p) {
     for (const Track& t : p.tracks) {
-        int len = t.useOwnLength ? t.length : p.masterLength;
+        const int len = TrackLoopSteps(t, p);   // format 23: in the track's own steps
         for (int i = 0; i < len; ++i) {
             if (t.steps[i].active) return true;
         }

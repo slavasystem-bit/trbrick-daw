@@ -26,6 +26,15 @@ inline float CellWidthFor(float availW, float labelW, float gap, float groupGap,
     return (availW - labelW - (pageSteps - 1) * gap - (pageSteps / groupSteps - 1) * groupGap) / pageSteps;
 }
 
+// The page of an editor that shows ONE track (piano roll, lanes): on the scene grid the usual page; on an own grid (format 23) the
+// same time as the sequencer's page (its beats) in the track's own steps, grouped by beat.
+struct PageSpec { int pageSteps = 16; int groupSteps = 4; int spb = 4; };
+inline PageSpec RowPageSpec(int sceneSpb, int rowSpb) {
+    sceneSpb = ClampGrid(sceneSpb); rowSpb = ClampGrid(rowSpb);
+    if (sceneSpb == rowSpb) return {PageStepsFor(sceneSpb), GroupStepsFor(sceneSpb), sceneSpb};
+    return {PageStepsFor(sceneSpb) / sceneSpb * rowSpb, rowSpb, rowSpb};
+}
+
 struct PageGeom {
     float x0 = 0.0f, cellW = 10.0f, gap = 2.0f, group = 6.0f;
     int base = 0;
@@ -39,6 +48,37 @@ struct PageGeom {
             if (x < edge) return c;
         }
         return pageSteps - 1;
+    }
+};
+
+// The cells of ONE row on a page (own grid, format 23). A row on the scene grid has the page's columns (PageGeom). A row on its own
+// grid shows the steps of ITS grid that fall in the page's time: every beat of the page (the same span as on the other rows, so the
+// beats line up) is divided evenly into its steps, 3, 4, 6 or 8 of them.
+struct RowGeom {
+    PageGeom g;
+    int spbS = 4, spbT = 4;   // steps per beat of the scene and of the row
+    bool Own() const { return spbS != spbT; }
+    int Count() const { return Own() ? g.pageSteps / spbS * spbT : g.pageSteps; }
+    int First() const { return Own() ? g.base / spbS * spbT : g.base; }
+    float W() const {
+        if (!Own()) return g.cellW;
+        const float span = g.X(spbS - 1) + g.cellW - g.X(0);
+        return std::max(2.0f, (span - (spbT - 1) * g.gap) / spbT);
+    }
+    float X(int c) const {
+        if (!Own()) return g.X(c);
+        const int beat = c / spbT, k = c % spbT;
+        return g.X(beat * spbS) + k * (W() + g.gap);
+    }
+    bool Shaded(int c) const { return Own() ? (((c * spbS / spbT) / g.groupSteps) % 2) == 1 : ((c / g.groupSteps) % 2) == 1; }   // the same time groups as the scene rows
+    int ColAtX(float x) const {
+        if (!Own()) return g.ColAtX(x);
+        const int n = Count();
+        for (int c = 0; c < n - 1; ++c) {
+            const float edge = X(c) + W() + (X(c + 1) - X(c) - W()) * 0.5f;
+            if (x < edge) return c;
+        }
+        return n - 1;
     }
 };
 

@@ -136,7 +136,7 @@ bool DeckPanel::DrawPicture(AppState& app, int scene, bool deckA, const LiveLayo
     const bool playing = deckA && app.sequencer.IsPlaying();
     // the page: deck A follows the playhead, deck B shows its start
     int page = 0;
-    if (playing) page = std::max(0, app.sequencer.StepForTrack(0)) / kPageSteps;
+    if (playing) page = (std::max(0, app.sequencer.GlobalTick()) % std::max(1, pat.masterLength)) / kPageSteps;   // the scene's step (the kick may have its own grid)
     const int base = page * kPageSteps;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
@@ -151,14 +151,14 @@ bool DeckPanel::DrawPicture(AppState& app, int scene, bool deckA, const LiveLayo
         std::snprintf(nameBuf, sizeof(nameBuf), "%.8s", TrackDisplayName(t).c_str());
         dl->AddText(ImVec2(wp.x + origin.x + 28.0f, ry + (rowH - 1.0f - ImGui::GetTextLineHeight()) * 0.5f), muted ? IM_COL32(110, 114, 130, 255) : vis::kText, nameBuf);
         if (muted) dl->AddText(ImVec2(wp.x + origin.x + kLabelW - 40.0f, ry + (rowH - 1.0f - ImGui::GetTextLineHeight()) * 0.5f), vis::kRed, "M");
-        const int trackLen = std::max(1, t.useOwnLength ? t.length : pat.masterLength);
+        const int trackLen = TrackLoopSteps(t, pat);   // format 23: an own grid shows its own steps in the page's time
         const int playStep = playing ? app.sequencer.StepForTrack(row) : -1;
-        const PageGeom geom{origin.x + kLabelW, cellW, kCellGap, kGroupGap, base, kPageSteps, kGroup};
-        for (int c = 0; c < kPageSteps; ++c) {
-            const int col = base + c;
-            const ImVec2 p0(wp.x + geom.X(c), ry + 1.0f), p1(p0.x + cellW, p0.y + rowH - 4.0f);
+        RowGeom rg; rg.g = PageGeom{origin.x + kLabelW, cellW, kCellGap, kGroupGap, base, kPageSteps, kGroup}; rg.spbS = spb; rg.spbT = TrackGrid(t, pat);
+        for (int c = 0; c < rg.Count(); ++c) {
+            const int col = rg.First() + c;
+            const ImVec2 p0(wp.x + rg.X(c), ry + 1.0f), p1(p0.x + rg.W(), p0.y + rowH - 4.0f);
             const bool inRange = col < trackLen && col < kMaxSteps;
-            const bool shaded = ((c / kGroup) % 2) == 1;
+            const bool shaded = rg.Shaded(c);
             if (inRange && t.steps[static_cast<size_t>(col)].active) dl->AddRectFilled(p0, p1, deckA ? TrackColor(row) : ColorAlpha(TrackColor(row), 190), 4.0f);
             else dl->AddRectFilled(p0, p1, inRange ? (shaded ? vis::kLine : vis::kCellHover) : vis::kInset, 4.0f);
             if (inRange && playStep == col) vis::DrawPlayhead(dl, p0, p1, false);   // C5: the same playhead as the sequencer

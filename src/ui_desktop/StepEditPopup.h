@@ -248,7 +248,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         // glide from the previous note) -- meaningless for a drum hit, so
         // only shown for pitched tracks.
         ImGui::TextDisabled("NOTE LENGTH (steps)");
-        int trackLen = t.useOwnLength ? t.length : app.CurrentPattern().masterLength;
+        int trackLen = TrackLoopSteps(t, app.CurrentPattern());
         int maxLen = std::clamp(trackLen - stepIndex, 1, kMaxSteps);
         int len = std::clamp(static_cast<int>(s.lengthSteps), 1, maxLen);
         // 1..8 one by one, then the long holds a chord pad wants (12/16/24/32).

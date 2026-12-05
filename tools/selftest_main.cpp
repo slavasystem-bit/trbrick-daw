@@ -3652,12 +3652,48 @@ int main(int argc, char** argv) {
             pat.masterLength = 64;   // 4 bars of 1/16: 96 steps of 1/16T, 128 of 1/32
             check(ga.SetTrackGrid(kNumDrumTracks, 8) == -1 && ga.SetTrackGrid(kNumDrumTracks, 6) == -1 && bt.grid == 0, "own grid: 1/32 and 1/16T are refused on a 4-bar 1/16 scene");
             check(ga.SetTrackGrid(kNumDrumTracks, 3) == 0 && bt.grid == 3, "own grid: 1/8T fits a 4-bar 1/16 scene (48 steps)");
+            // part 2: the melodic randomizers keep the grid and write in its steps; the drum rhythms put the drums back on SCENE
+            pat.masterLength = 16;
+            ga.SetTrackGrid(kNumDrumTracks, 0); ga.SetTrackGrid(kNumDrumTracks, 3);
+            ga.project.rndRhythm[0].minNotes = 6; ga.project.rndRhythm[0].maxNotes = 6;
+            ga.RandomizeRhythm(0);
+            int past = 0, inLoop = 0;
+            for (int i = 0; i < kMaxSteps; ++i) if (bt.steps[static_cast<size_t>(i)].active) { if (i >= 12) ++past; else ++inLoop; }
+            check(bt.grid == 3 && past == 0 && inLoop == 6, "own grid: RHYTHM random keeps 1/8T and writes 6 notes in its 12 steps");
+            ga.RandomizeMelodicOctaves(0, true);
+            past = 0; for (int i = 12; i < kMaxSteps; ++i) past += bt.steps[static_cast<size_t>(i)].active ? 1 : 0;
+            check(bt.grid == 3 && past == 0 && bt.steps[0].active, "own grid: SIMPLE / COMPLEX keep 1/8T and stay in its 12 steps (first note on the one)");
+            ga.SetTrackGrid(0, 6);
+            ga.RandomizeDrums();
+            check(pat.tracks[0].grid == 0 && bt.grid == 3, "own grid: the drum RANDOM puts the drums back on the scene grid, the bass keeps its own");
+            ga.SetTrackGrid(0, 6);
+            ga.ApplyGenrePattern(0);
+            check(pat.tracks[0].grid == 0, "own grid: a library beat puts the drums back on the scene grid");
+            ga.Undo();
+            check(pat.tracks[0].grid == 6, "own grid: undo of the beat brings the own grid back");
+            ga.SetTrackGrid(0, 0);
             // copying the SOUND of a track never carries its grid (it belongs to the notes)
             Pattern other = pat; other.tracks[kNumDrumTracks].grid = 0;
             CopyPart(other, pat, kNumDrumTracks);
             check(other.tracks[kNumDrumTracks].grid == 0, "own grid: copying the sound of a track keeps the destination's grid");
             CopyAllParts(pat, other);
             check(bt.grid == 3, "own grid: copying all parts keeps the destination's grid too");
+        }
+
+        // BAKE writes what an own-grid track plays: the groove is read at the track's own positions (review of part 2)
+        {
+            Pattern gp; gp.stepsPerBeat = 4; gp.masterLength = 16; gp.grooveAmount = 1.0f;
+            for (int i = 0; i < 16; ++i) { gp.groove.steps[static_cast<size_t>(i)].nudge = static_cast<int8_t>(i * 3); gp.groove.steps[static_cast<size_t>(i)].vel = static_cast<int8_t>(i * 4); }
+            Track& gt = gp.tracks[kNumDrumTracks];
+            gt.grid = 3;
+            for (int i = 0; i < 12; ++i) gt.steps[static_cast<size_t>(i)].active = true;
+            double before[12]; float vb[12];
+            for (int i = 0; i < 12; ++i) { before[i] = StepHitOffset(gt, gp, i, gt.steps[static_cast<size_t>(i)]); vb[i] = StepPlayVelocity(gt, gp, i, gt.steps[static_cast<size_t>(i)]); }
+            BakeGroove(gp);
+            bool same = true;
+            for (int i = 0; i < 12; ++i) same = same && std::fabs(StepHitOffset(gt, gp, i, gt.steps[static_cast<size_t>(i)]) - before[i]) < 0.011
+                                                    && std::fabs(StepPlayVelocity(gt, gp, i, gt.steps[static_cast<size_t>(i)]) - vb[i]) < 0.01f;
+            check(same, "own grid: BAKE of a 1/8T track keeps what it plays (timing and velocity)");
         }
 
         // save / load: written only when set, never for the chord track; the sound of a track does not carry it
@@ -6735,7 +6771,7 @@ int main(int argc, char** argv) {
                   "c3 keys: in the instrument block Up / Down change the cell under the mouse only while the mouse is on it (review of #57)");
             check(cx.find("keys_.coarse ? 4") == std::string::npos && cx.find("keys_.coarse && norm >= 0.0f) ? 5") == std::string::npos &&
                   cx.find("fine ? interaction::kFineFactor : 1.0f") != std::string::npos && cx.find("keys_.coarse && step < 1.0f && !wholeSteps") != std::string::npos &&
-                  cx.find("false, -0.01f, true);") != std::string::npos,
+                  (cx.find("false, -0.01f, true);") != std::string::npos || cx.find("tripletGrid, -0.01f, true);") != std::string::npos),
                   "c3 keys: Shift + arrows is finer on instrument cells too, never bigger (review of #57)");
             bool noOwnDrag = true; std::string who;
             for (const auto& e : std::filesystem::directory_iterator("src/ui_desktop")) {

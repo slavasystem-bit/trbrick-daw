@@ -43,12 +43,13 @@ struct NoteClock {
     bool on = false;
     float since = 0.0f, gate = 0.0f;
 };
-inline NoteClock LastNote(const Track& t, int masterLength, const BeatClock& clk) {
+inline NoteClock LastNote(const Track& t, const Pattern& p, const BeatClock& clk) {
     NoteClock n;
     if (!clk.on) return n;
-    const int len = std::clamp(t.useOwnLength ? t.length : masterLength, 1, kMaxSteps);
-    const float stepSec = clk.BeatSec() / static_cast<float>(clk.stepsPerBeat);
-    const double pos = std::fmod(clk.steps, static_cast<double>(len));
+    const int len = TrackLoopSteps(t, p);   // format 23: counted in the track's own grid
+    const int tspb = TrackGrid(t, p);
+    const float stepSec = clk.BeatSec() / static_cast<float>(tspb);
+    const double pos = std::fmod(clk.steps * tspb / std::max(1, clk.stepsPerBeat), static_cast<double>(len));
     const int cur = std::clamp(static_cast<int>(pos), 0, len - 1);
     for (int back = 0; back < len; ++back) {
         const int s = ((cur - back) % len + len) % len;

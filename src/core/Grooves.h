@@ -117,7 +117,7 @@ inline Groove GrooveFromTrack(const Track& t, const Pattern& pat, int trackLen, 
     for (int i = 0; i < std::min(trackLen, kMaxSteps); ++i) {
         const Step& s = t.steps[i];
         if (!s.active) continue;
-        const int p = static_cast<int>(GroovePos(pat, i));
+        const int p = static_cast<int>(GroovePosOn(TrackGrid(t, pat), i));   // format 23: the track's own grid
         nSum[p] += s.nudge;
         vSum[p] += static_cast<int>(std::lround((StepVelocity(s) - kDefaultVelocity) * 127.0f));
         ++cnt[p];
@@ -138,7 +138,7 @@ inline void BakeGroove(Pattern& p) {
             Step& s = t.steps[i];
             if (!s.active) continue;
             const float v = StepPlayVelocity(t, p, i, s);
-            const double off = static_cast<double>(s.nudge) / 100.0 + p.grooveAmount * p.groove.steps[GroovePos(p, i)].nudge / 100.0;
+            const double off = static_cast<double>(s.nudge) / 100.0 + p.grooveAmount * p.groove.steps[GroovePosOn(TrackGrid(t, p), i)].nudge / 100.0;   // format 23
             s.vel = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v * 127.0f)), 1, 127));
             s.accent = false; s.ghost = false;
             s.nudge = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(off * 100.0)), t.type == TrackType::Drum ? -50 : 0, 50));
