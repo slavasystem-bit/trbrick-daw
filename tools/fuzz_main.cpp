@@ -25,7 +25,7 @@ static const char* kOpNames[] = {"ToggleStep","RandomizeDrums","RandomizeMelodic
     "LoopAll","ToStart","Undo","Redo","CopyPastePattern","CopyPasteTrack","CopyInstrument","MatchLevelPanEq","ClearInstrument","ClearPattern","Genre","Drop","Mutes",
     "AdjustToScale","SnapToScale","KeyScale","LaunchScene","SynthPreset","LiveChord","ChordSettings","EditScene","BrickLevels","ParamRow","MatchLevel","SelectBrick",
     "Starter","SaveLoad","Style","Sampler","SynthSample","NextBar","EuclidKeep",
-    "Link","OpenGo","ArmScope","Pitch","RiserBreakRepeat","MasterFx","ReopenDamaged","FillSample","DrumSample","ChordPlay","LabLiveChord","StepCond"};
+    "Link","OpenGo","ArmScope","Pitch","RiserBreakRepeat","MasterFx","ReopenDamaged","FillSample","DrumSample","ChordPlay","LabLiveChord","StepCond","TrackGrid"};
 constexpr int kNumOps = sizeof(kOpNames) / sizeof(kOpNames[0]);
 
 static int Check(AppState& a, const char* op, unsigned seed, int n) {
@@ -380,6 +380,14 @@ int main(int argc, char** argv) {
                 Step& s2 = st.steps[static_cast<size_t>(R(kMaxSteps))];
                 if (R(4) == 0) s2.active = true;
                 s2.cond = static_cast<uint8_t>(R(kNumStepConds)); s2.condB = kStepCondBs[R(4)]; s2.condA = static_cast<uint8_t>(1 + R(s2.condB));
+                break; }
+            case 77: {   // format 23: an own grid for any track (SCENE or any grid; the chord track refuses), sometimes a ratchet / nudge / own length on it
+                static const int G[] = {0, 3, 4, 6, 8};
+                a.SetTrackGrid(tr, G[R(5)]);
+                Track& gt = a.StepTrack(a.CurrentPattern(), tr);
+                Step& s2 = gt.steps[static_cast<size_t>(R(kMaxSteps))];
+                if (R(2) == 0) { s2.active = true; s2.ratchet = static_cast<uint8_t>(1 + R(4)); s2.nudge = static_cast<int8_t>(R(101) - 50); s2.lengthSteps = static_cast<uint8_t>(1 + R(64)); }
+                if (R(3) == 0) { gt.useOwnLength = R(2) == 0; gt.length = 1 + R(kMaxSteps); }
                 break; }
             case 60:   // v44.49: a style with a random set of parts, on whatever grid, length and key the scene has
                 a.styleBeat = R(4) != 0; a.styleSound = R(2) != 0; a.styleNotes = R(4) != 0; a.styleTempo = R(4) == 0;

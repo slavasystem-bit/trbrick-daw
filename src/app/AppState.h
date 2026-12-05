@@ -2341,36 +2341,36 @@ struct AppState {
         PushUndo();
         const double ratio = static_cast<double>(newSpb) / oldSpb;
         int merged = 0;
-        auto convertTrack = [&](Track& t) {
-            const auto old = t.steps;
-            for (auto& st : t.steps) st = Step{};
-            for (int i = 0; i < kMaxSteps; ++i) {
-                const Step& src = old[static_cast<size_t>(i)];
-                const bool carries = src.active || src.chordSize > 0 || src.nudge != 0 || src.vel != 0 || src.ghost || src.accent;
-                if (!carries) continue;
-                const double exact = i * ratio;
-                const int lo = static_cast<int>(std::floor(exact)), hi = lo + 1;
-                const int near = (exact - lo < 0.5) ? lo : hi, other = (near == lo) ? hi : lo;
-                int target = -1;
-                for (int c : {near, other}) {
-                    if (c < 0 || c >= kMaxSteps) continue;
-                    const Step& d = t.steps[static_cast<size_t>(c)];
-                    if (!d.active && d.chordSize == 0 && d.nudge == 0 && d.vel == 0 && !d.ghost && !d.accent) { target = c; break; }
-                }
-                if (target < 0) { if (src.active) ++merged; continue; }
-                Step& dst = t.steps[static_cast<size_t>(target)];
-                dst = src;
-                dst.lengthSteps = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(src.lengthSteps * ratio)), 1, 255));
-                dst.nudge = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(src.nudge * ratio)), -50, 50));
-            }
-            t.length = std::clamp(static_cast<int>(std::lround(static_cast<double>(t.length) * ratio)), 1, kMaxSteps);
-        };
-        for (Track& t : pat.tracks) convertTrack(t);
+        // format 23: a track with its own grid keeps it (and its steps); only the tracks that follow the scene are converted
+        for (Track& t : pat.tracks) if (t.grid == 0 || t.type == TrackType::Chord) merged += ConvertTrackGrid(t, oldSpb, newSpb);
         pat.masterLength = std::clamp(static_cast<int>(std::lround(static_cast<double>(pat.masterLength) * ratio)), 1, kMaxSteps);
         pat.stepsPerBeat = newSpb;
         deskStepPage = 0; seqCursorStep = 0;
         SyncMixer(pat);
         SetStatus(std::string("GRID ") + GridLabel(newSpb) + (merged > 0 ? " (" + std::to_string(merged) + " NOTES MERGED)" : std::string()));
+        return merged;
+    }
+
+    // Own grid of one track (format 23): `grid` 0 = SCENE (follow the scene's grid), else one of kGridChoices. The track's steps are
+    // converted in time like a scene's (ConvertTrackGrid): notes stay where they sound, an own length keeps its bars. The chord track
+    // always follows the scene. One undo step; returns the number of merged notes, -1 when nothing changed.
+    int SetTrackGrid(int ti, int grid) {
+        if (ti < 0 || ti >= kNumTracks || ti == kChordTrackIndex) return -1;
+        SceneLock lock(sequencer.PatternMutex(), "SetTrackGrid");
+        Pattern& pat = CurrentPattern();
+        Track& t = StepTrack(pat, ti);
+        if (t.type == TrackType::Chord) return -1;
+        const int g = grid <= 0 ? 0 : ClampGrid(grid);
+        if (g == t.grid) return -1;
+        PushUndo();
+        const int oldSpb = TrackGrid(t, pat);
+        Track probe = t; probe.grid = static_cast<uint8_t>(g);
+        const int newSpb = TrackGrid(probe, pat);
+        const int merged = ConvertTrackGrid(t, oldSpb, newSpb);
+        t.grid = static_cast<uint8_t>(g);
+        std::string msg = std::string(t.type == TrackType::Synth && t.slotIndex == 0 ? "BASS" : t.name) + " GRID " + (g == 0 ? std::string("SCENE (") + GridLabel(newSpb) + ")" : std::string(GridLabel(g)));
+        if (merged > 0) msg += " (" + std::to_string(merged) + " NOTES MERGED)";
+        SetStatus(msg);
         return merged;
     }
 

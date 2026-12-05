@@ -788,6 +788,24 @@ private:
     int StepsPerBar() const;
     void FireTick(int tick);
     int StepPass(const Track& t, int tick, int len) const;   // the pass of `t` at `tick` (see PassForTrack)
+    // Own grid of a track (format 23): a track whose steps are counted in another grid than its scene's is placed in time. At every
+    // tick (a step of the SCENE grid) FireOwnGrid fires the hits of the track's steps that fall inside this tick, each at its exact
+    // place (the same sub-step scheduling as swing and nudge). The probability / condition of a step is decided once, when its first
+    // hit is due, and remembered for the ratchets that land in later ticks (ownRoll_).
+    struct OwnFrame {
+        int spbS = 4, spbT = 4;   // steps per beat of the scene and of the track
+        int lenT = 16;            // the track's loop, in its own steps
+        int lenS = 16;            // the scene's length in scene steps (a SCENE-length track restarts with it)
+        bool sceneLen = true;     // the track follows the scene's length
+        int lt = 0, base = 0;     // tick inside the frame, and the tick the frame starts on
+    };
+    OwnFrame OwnGridFrame(const Track& t, const Pattern& p, int tick) const;
+    int OwnGridPass(const Track& t, const OwnFrame& f, int k) const;   // the pass of own-grid step k (frame position) for step conditions
+    bool OwnGridDecide(int ti, const Track& t, const OwnFrame& f, int k, const Step& st, int tick, bool fillActive);
+    bool OwnGridTies(const Track& t, const Pattern& p, int tick) const;   // a step starting in this tick ties to the note before (synths)
+    void FireOwnGrid(int ti, const Track& t, const Pattern& p, int tick, bool fillActive, bool tied);
+    struct OwnRoll { int pattern = -1; int base = 0; int k = -1; int tick = -1; bool play = false; };
+    std::array<std::array<OwnRoll, 4>, kNumTracks> ownRoll_{};
     void FireRatchetEvent(const RatchetEvent& ev);
     // Called from RenderAndAdvance right after the tick that just wrapped
     // past the pattern's own length -- moves to the next chain step (or
