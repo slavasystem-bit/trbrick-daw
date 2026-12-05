@@ -515,7 +515,7 @@ void BottomPanel::DrawRandomKit(AppState& app) {
         ImGui::PopID();
     };
     column("drums", "DRUMS", -1, nullptr,
-           [&] { app.RandomizeDrums(); app.SetStatus("RANDOMIZED DRUMS"); },
+           [&] { app.RandomizeDrums(); app.SetStatus("RANDOMIZED DRUMS" + app.lastGridBack); },
            [&] { app.ClearAllDrums(); app.SetStatus("ALL DRUMS CLEARED"); });
     static const char* kMel[3] = {"BASS", "SYNTH 2", "SYNTH 3"};
     for (int i = 0; i < 3; ++i) {

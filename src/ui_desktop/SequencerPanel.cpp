@@ -10,7 +10,10 @@
 #include "BrickGlyphs.h"
 #include "imgui.h"
 #include "InfoLine.h"
+#include "TrackGridMenu.h"
 #include <algorithm>
+#include <cfloat>
+#include <cstring>
 #include <cstdio>
 #include <mutex>
 
@@ -62,7 +65,10 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
     const float rowsTop = origin.y + layout.headerH;
 
     int maxLen = pat.masterLength;
-    for (int ti = 0; ti < kNumTracks; ++ti) { const Track& t = app.StepTrack(pat, ti); if (t.useOwnLength) maxLen = std::max(maxLen, t.length); }
+    for (int ti = 0; ti < kNumTracks; ++ti) {   // an own length on an own grid (format 23) is counted in the scene's steps here
+        const Track& t = app.StepTrack(pat, ti);
+        if (t.useOwnLength) maxLen = std::max(maxLen, std::min(kMaxSteps, GridStepsIn(t.length, TrackGrid(t, pat), gridSpb)));
+    }
     int numPages = std::max(1, (maxLen + kPageSteps - 1) / kPageSteps);
     app.deskStepPage = std::clamp(app.deskStepPage, 0, numPages - 1);
     const int base = app.deskStepPage * kPageSteps;
@@ -109,6 +115,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
     // end of a note's bar and moving sideways snaps to whole steps; the list in
     // the right-click popup stays as a quick way to enter long values.
     const PageGeom geom{origin.x + kLabelW, cellW, kCellGap, kGroupGap, base, kPageSteps, kGroup};
+    auto rowGeom = [&](const Track& t) { RowGeom rg; rg.g = geom; rg.spbS = gridSpb; rg.spbT = TrackGrid(t, pat); return rg; };   // format 23
     const float gripW = std::min(9.0f, cellW * 0.4f);
     bool gripPressed = false;
     {
@@ -118,8 +125,9 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && resizeTrack_ >= 0) {
                 Track& rt = app.StepTrack(pat, resizeTrack_);
                 Step& rs = rt.steps[resizeStep_];
-                int rLen = rt.useOwnLength ? rt.length : pat.masterLength;
-                int endCol = base + geom.ColAtX(io.MousePos.x - win.x + sx);
+                int rLen = TrackLoopSteps(rt, pat);
+                const RowGeom rrg = rowGeom(rt);
+                int endCol = rrg.First() + rrg.ColAtX(io.MousePos.x - win.x + sx);
                 int len = std::clamp(endCol - resizeStep_ + 1, 1, std::max(1, rLen - resizeStep_));
                 if (len != rs.lengthSteps) {
                     if (!resizeUndone_) { app.PushUndo(); resizeUndone_ = true; }
@@ -135,17 +143,19 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             for (int row = 0; row < kNumTracks && !gripPressed; ++row) {
                 const Track& t = app.StepTrack(pat, row);
                 if (t.type == TrackType::Drum) continue;
-                int trackLen = t.useOwnLength ? t.length : pat.masterLength;
+                int trackLen = TrackLoopSteps(t, pat);
+                const RowGeom rg = rowGeom(t);
+                const float rGripW = std::min(gripW, rg.W() * 0.4f);
                 float y0 = win.y + rowsTop + row * rowH - sy + 1.0f, y1 = y0 + rowH - 4.0f;
                 if (io.MousePos.y < y0 || io.MousePos.y > y1) continue;
-                for (int c = 0; c < kPageSteps; ++c) {
-                    int col = base + c;
+                for (int c = 0; c < rg.Count(); ++c) {
+                    int col = rg.First() + c;
                     if (col >= trackLen || col >= kMaxSteps) break;
                     const Step& st = t.steps[col];
                     if (!st.active) continue;
                     int ec = c + StepSpan(st, col, trackLen) - 1;
-                    if (ec > kPageSteps - 1) continue;                       // end is on a later page
-                    float x1 = win.x + geom.X(ec) + cellW - sx, x0 = x1 - gripW;
+                    if (ec > rg.Count() - 1) continue;                       // end is on a later page
+                    float x1 = win.x + rg.X(ec) + rg.W() - sx, x0 = x1 - rGripW;
                     if (io.MousePos.x >= x0 && io.MousePos.x <= x1 + 1.0f) {
                         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
                         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -192,6 +202,8 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             if (ImGui::MenuItem("Copy track", "Cmd+C")) app.CopyTrack(row);
             if (ImGui::MenuItem("Paste track", "Cmd+V", false, app.hasTrackClipboard)) app.pasteRequest = {1, row};   // C4b (e): done next frame, before the lock (it may copy kit files)
             ImGui::Separator();
+            DrawTrackGridMenu(app, row);   // format 23: the own grid of this track
+            ImGui::Separator();
             DrawInstrumentItems(app, app.project.currentPattern, row);
             ImGui::Separator();
             if (ImGui::MenuItem("Copy whole scene", "Cmd+Shift+C")) { app.CopyPattern(); app.SetStatus("SCENE COPIED"); }
@@ -217,6 +229,18 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             }
             char nameBuf[16];
             std::snprintf(nameBuf, sizeof(nameBuf), "%.8s", TrackDisplayName(t).c_str());
+            if (TrackOnOwnGrid(t, pat)) {   // format 23: a small tag with the own grid before M; a long name gives up a letter or two
+                const char* tag = GridLabel(TrackGrid(t, pat));
+                const float tagSize = 11.0f;
+                const ImVec2 tsz = ImGui::GetFont()->CalcTextSizeA(tagSize, FLT_MAX, 0.0f, tag);
+                const float tx1 = a.x + nameW - 2.0f, tx0 = tx1 - tsz.x - 6.0f;
+                const float ty0 = a.y + (rowH - 1.0f - tsz.y) * 0.5f - 1.0f;
+                const ImU32 tc = rowMuted ? ColorAlpha(TrackColor(row), 90) : TrackColor(row);
+                dl->AddRect(ImVec2(tx0, ty0), ImVec2(tx1, ty0 + tsz.y + 2.0f), tc, 3.0f);
+                dl->AddText(ImGui::GetFont(), tagSize, ImVec2(tx0 + 3.0f, ty0 + 1.0f), tc, tag);
+                const float room = tx0 - (a.x + 28.0f) - 3.0f;
+                for (size_t n = std::strlen(nameBuf); n > 1 && ImGui::CalcTextSize(nameBuf).x > room; --n) nameBuf[n - 1] = '\0';
+            }
             ImVec2 ts = ImGui::CalcTextSize(nameBuf);
             bool sel = app.seqCursorTrack == row;
             DrawInstrumentGlyph(dl, row, ImVec2(a.x + 16.0f, a.y + (rowH - 1.0f) * 0.5f), std::clamp(rowH - 8.0f, 11.0f, 15.0f), rowMuted ? ColorAlpha(TrackColor(row), 90) : TrackColor(row));   // v44.37: the instrument's pictogram
@@ -233,23 +257,22 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         if (ImGui::IsItemHovered()) Hint(onBrick ? "S: only this instrument plays in this brick (all the others go off in WHO PLAYS). Press again to bring back what was playing." : "S: solo this instrument in this scene.");
         ImGui::PopStyleVar();
 
-        // ---- 16 step cells of the current page ------------------------
-        int trackLen = t.useOwnLength ? t.length : pat.masterLength;
+        // ---- 16 step cells of the current page (an own-grid row: its own steps in the page's time) ----
+        int trackLen = TrackLoopSteps(t, pat);
+        const RowGeom rg = rowGeom(t);
         int playStep = app.sequencer.StepForTrack(row);
         bool playing = app.sequencer.IsPlaying() && app.EditIsPlaying();
         const int playPass = playing ? app.sequencer.PassForTrack(row) : 0;   // step conditions: which loop plays now
         const bool fillNow = playing && app.sequencer.StepFillNow();
-        float cx = origin.x + kLabelW;
-        for (int c = 0; c < kPageSteps; ++c) {
-            int col = base + c;
-            if (c > 0) cx += kCellGap + ((c % kGroup == 0) ? kGroupGap : 0.0f);
-            if (col >= kMaxSteps) { cx += cellW; continue; }
+        for (int c = 0; c < rg.Count(); ++c) {
+            int col = rg.First() + c;
+            if (col >= kMaxSteps) continue;
             bool inRange = col < trackLen;
             Step& s = t.steps[col];
-            bool shadedGroup = ((c / kGroup) % 2) == 1;
+            bool shadedGroup = rg.Shaded(c);
 
-            ImGui::SetCursorPos(ImVec2(cx, ry + 1.0f));
-            ImVec2 size(cellW, rowH - 4.0f);
+            ImGui::SetCursorPos(ImVec2(rg.X(c), ry + 1.0f));
+            ImVec2 size(rg.W(), rowH - 4.0f);
             ImVec2 p0 = ImGui::GetCursorScreenPos();
             ImGui::PushID(c);
             ImGui::InvisibleButton("cell", size);
@@ -320,7 +343,6 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             if (moveActive_ && row == moveSrcTrack_ && col == moveSrcStep_) {
                 dl->AddRect(p0, p1, IM_COL32(242, 163, 61, 200), 4.0f, 0, 2.0f);
             }
-            cx += cellW;
         }
         // ---- note-length bars (pitched tracks): translucent tail across the
         //      cells a held note covers, a grip at its end, a link where tied
@@ -329,17 +351,19 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             const float ty1 = ty0 + rowH - 4.0f;
             const float sx = ImGui::GetScrollX();
             const ImU32 base32 = TrackColor(row);
-            for (int col = 0; col < std::min(trackLen, base + kPageSteps); ++col) {
+            const int rBase = rg.First(), rPage = rg.Count();
+            const float rW = rg.W();
+            for (int col = 0; col < std::min(trackLen, rBase + rPage); ++col) {
                 const Step& st = t.steps[col];
                 if (!st.active) continue;
                 int span = StepSpan(st, col, trackLen);
-                int sc = col - base, ec = col + span - 1 - base;
+                int sc = col - rBase, ec = col + span - 1 - rBase;
                 if (ec < 0) continue;
                 const bool tied = StepIsTied(t, st, trackLen);
                 if (span > 1) {
-                    int from = std::max(sc, 0), to = std::min(ec, kPageSteps - 1);
-                    float fx = (sc >= 0) ? geom.X(sc) + cellW : geom.X(0);
-                    float tx = geom.X(to) + cellW;
+                    int from = std::max(sc, 0), to = std::min(ec, rPage - 1);
+                    float fx = (sc >= 0) ? rg.X(sc) + rW : rg.X(0);
+                    float tx = rg.X(to) + rW;
                     if (tx > fx + 0.5f) {
                         float a = (st.probability < 100) ? 60.0f : 105.0f;
                         dl->AddRectFilled(ImVec2(win.x + fx - sx - 1.0f, ty0 + 3.0f), ImVec2(win.x + tx - sx, ty1 - 3.0f),
@@ -347,9 +371,9 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
                     }
                     (void)from;
                 }
-                if (ec <= kPageSteps - 1) {
+                if (ec <= rPage - 1) {
                     // grip: light bar at the very end of the note
-                    float gx = win.x + geom.X(ec) + cellW - sx;
+                    float gx = win.x + rg.X(ec) + rW - sx;
                     bool hot = resizing_ && resizeTrack_ == row && resizeStep_ == col;
                     dl->AddRectFilled(ImVec2(gx - 3.0f, ty0 + 5.0f), ImVec2(gx - 1.0f, ty1 - 5.0f),
                                       hot ? IM_COL32(255, 255, 255, 255) : ColorAlpha(ColorLighten(base32, 0.6f), 230), 1.0f);
@@ -357,7 +381,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
                         DrawTieGlyph(dl, ImVec2(gx - 10.0f, ty1 - 6.0f), IM_COL32(18, 20, 26, 230));
                     }
                 } else {
-                    float gx = win.x + geom.X(kPageSteps - 1) + cellW - sx;
+                    float gx = win.x + rg.X(rPage - 1) + rW - sx;
                     dl->AddTriangleFilled(ImVec2(gx - 6.0f, ty0 + 6.0f), ImVec2(gx - 6.0f, ty1 - 6.0f), ImVec2(gx - 1.0f, (ty0 + ty1) * 0.5f),
                                           ColorAlpha(ColorLighten(base32, 0.6f), 220));
                 }
@@ -397,7 +421,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
                 Pattern& mp = app.CurrentPattern();
                 Track& st = app.StepTrack(mp, moveSrcTrack_);
                 Track& dt = app.StepTrack(mp, hoverTrack_);
-                int dLen = dt.useOwnLength ? dt.length : mp.masterLength;
+                int dLen = TrackLoopSteps(dt, mp);
                 if (st.type == dt.type && hoverStep_ < dLen) {
                     app.PushUndo();
                     Step tmp = st.steps[moveSrcStep_];

@@ -3652,6 +3652,26 @@ int main(int argc, char** argv) {
             pat.masterLength = 64;   // 4 bars of 1/16: 96 steps of 1/16T, 128 of 1/32
             check(ga.SetTrackGrid(kNumDrumTracks, 8) == -1 && ga.SetTrackGrid(kNumDrumTracks, 6) == -1 && bt.grid == 0, "own grid: 1/32 and 1/16T are refused on a 4-bar 1/16 scene");
             check(ga.SetTrackGrid(kNumDrumTracks, 3) == 0 && bt.grid == 3, "own grid: 1/8T fits a 4-bar 1/16 scene (48 steps)");
+            // part 2: the melodic randomizers keep the grid and write in its steps; the drum rhythms put the drums back on SCENE
+            pat.masterLength = 16;
+            ga.SetTrackGrid(kNumDrumTracks, 0); ga.SetTrackGrid(kNumDrumTracks, 3);
+            ga.project.rndRhythm[0].minNotes = 6; ga.project.rndRhythm[0].maxNotes = 6;
+            ga.RandomizeRhythm(0);
+            int past = 0, inLoop = 0;
+            for (int i = 0; i < kMaxSteps; ++i) if (bt.steps[static_cast<size_t>(i)].active) { if (i >= 12) ++past; else ++inLoop; }
+            check(bt.grid == 3 && past == 0 && inLoop == 6, "own grid: RHYTHM random keeps 1/8T and writes 6 notes in its 12 steps");
+            ga.RandomizeMelodicOctaves(0, true);
+            past = 0; for (int i = 12; i < kMaxSteps; ++i) past += bt.steps[static_cast<size_t>(i)].active ? 1 : 0;
+            check(bt.grid == 3 && past == 0 && bt.steps[0].active, "own grid: SIMPLE / COMPLEX keep 1/8T and stay in its 12 steps (first note on the one)");
+            ga.SetTrackGrid(0, 6);
+            ga.RandomizeDrums();
+            check(pat.tracks[0].grid == 0 && bt.grid == 3, "own grid: the drum RANDOM puts the drums back on the scene grid, the bass keeps its own");
+            ga.SetTrackGrid(0, 6);
+            ga.ApplyGenrePattern(0);
+            check(pat.tracks[0].grid == 0, "own grid: a library beat puts the drums back on the scene grid");
+            ga.Undo();
+            check(pat.tracks[0].grid == 6, "own grid: undo of the beat brings the own grid back");
+            ga.SetTrackGrid(0, 0);
             // copying the SOUND of a track never carries its grid (it belongs to the notes)
             Pattern other = pat; other.tracks[kNumDrumTracks].grid = 0;
             CopyPart(other, pat, kNumDrumTracks);

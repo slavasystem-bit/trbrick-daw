@@ -1582,12 +1582,23 @@ struct AppState {
     // hand-tuned density profile (strong beat vs. weak/off-beat hit chance)
     // so the result reads as "a plausible drum pattern" rather than pure
     // noise -- kick/snare favor the beat, hats fill in, perc is sparse.
+    // Format 23: the drum rhythms (library beats, saved beats, the drum RANDOM, styles) are written on the scene's grid, so a drum
+    // with a grid of its own goes back to SCENE first (undo brings both back). Returns how many tracks changed.
+    static int GridsToSceneNoUndo(Pattern& pat, int first, int count) {
+        int n = 0;
+        for (int i = std::max(0, first); i < std::min(kNumTracks, first + count); ++i) if (pat.tracks[static_cast<size_t>(i)].grid != 0) { pat.tracks[static_cast<size_t>(i)].grid = 0; ++n; }
+        return n;
+    }
+    static const char* GridBackWords(int n) { return n > 0 ? " (BACK ON THE SCENE GRID)" : ""; }
+    std::string lastGridBack;   // set by the writers above for the status line of their caller
+
     void RandomizeDrums() {
         PushUndo();
         std::mt19937& rng = RngEngine();
         std::uniform_real_distribution<float> chance(0.0f, 1.0f);
         Pattern& pat = CurrentPattern();
         int len = pat.masterLength;
+        lastGridBack = GridBackWords(GridsToSceneNoUndo(pat, 0, kNumDrumTracks));
 
         struct SlotProfile { int strongMod; int strongRemainder; float strongP; float weakP; float accentP; };
         static const SlotProfile profiles[kNumDrumTracks] = {
@@ -1640,8 +1651,12 @@ struct AppState {
         std::mt19937& rng = RngEngine();
         std::uniform_real_distribution<float> chance(0.0f, 1.0f);
         Pattern& pat = CurrentPattern();
-        int len = pat.masterLength;
         Track& t = pat.tracks[kNumDrumTracks + synthIndex];
+        // format 23: on an own grid the walk is written in the track's own steps (a bar = 4 x its steps per beat); the chords are read
+        // at the same moment on the scene's grid
+        const int tSpb = TrackGrid(t, pat), sSpb = ClampGrid(pat.stepsPerBeat);
+        int len = TrackLoopSteps(t, pat);
+        auto sceneStepOf = [&](int i) { return i * sSpb / tSpb; };
         for (auto& s : t.steps) s = Step{};
 
         std::vector<int> scaleNotes = BuildScaleNotesMask(project.randomizerKeyRoot, project.randomizerScale, octaveMask);
@@ -1664,10 +1679,10 @@ struct AppState {
 
         // Chord awareness: the chord (of the edited chord scene / the scene's own chords) that sounds at a step.
         const Track& chordTr = StepTrack(pat, kChordTrackIndex);
-        const int chordLen = std::clamp<int>(chordTr.useOwnLength ? chordTr.length : len, 1, kMaxSteps);
+        const int chordLen = std::clamp<int>(chordTr.useOwnLength ? chordTr.length : pat.masterLength, 1, kMaxSteps);
         bool anyChord = false;
         if (rndChordAware) for (int k = 0; k < chordLen; ++k) if (chordTr.steps[k].active && chordTr.steps[k].chordSize > 0) { anyChord = true; break; }
-        auto chordAt = [&](int step, unsigned& pcMask, int& rootPc) { return anyChord && ChordSoundingAt(chordTr, chordLen, step, pcMask, rootPc); };
+        auto chordAt = [&](int step, unsigned& pcMask, int& rootPc) { return anyChord && ChordSoundingAt(chordTr, chordLen, sceneStepOf(step), pcMask, rootPc); };
         // nearest scale index (to `from`) whose pitch class is in `mask`; -1 when the scale has none of them
         auto nearestIn = [&](int from, unsigned mask) {
             int best = -1, bd = 1 << 20;
@@ -1682,7 +1697,7 @@ struct AppState {
         int prevNote = -1; int prevEnd = -1;                       // prev note and the step where it ends
         int i = 0;
         while (i < len) {
-            const bool strong = (i % 4 == 0), mid = (i % 2 == 0);
+            const bool strong = (i % tSpb == 0), mid = (tSpb % 2 == 0) && (i % (tSpb / 2) == 0);   // the beat; the 8th between (none on 1/8T)
             float p = noteProb * (strong ? 1.55f : mid ? 1.0f : 0.7f);
             if (i == 0) p = 1.0f;                                  // the phrase starts on the one
             if (chance(rng) < std::min(0.95f, p)) {
@@ -1704,7 +1719,7 @@ struct AppState {
                     const bool bassPart = synthIndex == 0;
                     if (strong || (bassPart && mid && chance(rng) < 0.5f)) {
                         int hit = -1;
-                        if (bassPart && crp >= 0 && chance(rng) < (i % 8 == 0 ? 0.85f : 0.55f)) hit = nearestIn(nxt, 1u << crp);
+                        if (bassPart && crp >= 0 && chance(rng) < (i % (2 * tSpb) == 0 ? 0.85f : 0.55f)) hit = nearestIn(nxt, 1u << crp);
                         if (hit < 0) hit = nearestIn(nxt, cm);
                         if (hit >= 0) nxt = hit;
                     }
@@ -1770,8 +1785,9 @@ struct AppState {
         Pattern& pat = CurrentPattern();
         Track& t = pat.tracks[kNumDrumTracks + synthIndex];
         const RhythmRnd cfg = NormalizeRhythm(project.rndRhythm[static_cast<size_t>(synthIndex)]);
-        const int len = std::clamp(t.useOwnLength ? t.length : pat.masterLength, 1, kMaxSteps);
-        const int beat = ClampGrid(pat.stepsPerBeat), bar = 4 * beat;
+        const int len = TrackLoopSteps(t, pat);   // format 23: in the track's own steps
+        const int beat = TrackGrid(t, pat), bar = 4 * beat;   // format 23: the track's own grid
+        const int sSpb = ClampGrid(pat.stepsPerBeat);
         for (auto& s : t.steps) s = Step{};
 
         const std::vector<int> scaleNotes = BuildScaleNotesMask(project.randomizerKeyRoot, project.randomizerScale, project.rndOctaves[static_cast<size_t>(synthIndex)]);
@@ -1801,7 +1817,7 @@ struct AppState {
             case RhythmPitch::RootFifth: return scaleNotes[static_cast<size_t>(chance(rng) < 0.7f ? pickLowBiased(roots) : pickLowBiased(fifths))];
             case RhythmPitch::Chord: {
                 unsigned cm; int crp;
-                if (anyChord && ChordSoundingAt(chordTr, chordLen, step, cm, crp)) {
+                if (anyChord && ChordSoundingAt(chordTr, chordLen, step * sSpb / beat, cm, crp)) {
                     if (synthIndex == 0 && crp >= 0) { const auto v = idxWithPc(crp); if (!v.empty()) return scaleNotes[static_cast<size_t>(pickLowBiased(v))]; }
                     std::vector<int> v; for (int i = 0; i < nScale; ++i) if (cm & (1u << pcOf(i))) v.push_back(i);
                     if (!v.empty()) return scaleNotes[static_cast<size_t>(v[std::uniform_int_distribution<size_t>(0, v.size() - 1)(rng)])];
@@ -1877,7 +1893,7 @@ struct AppState {
         Pattern& pat = CurrentPattern();
         Track& t = StepTrack(pat, ti);
         if (t.type == TrackType::Chord) { SetStatus("EUCLID: NOT FOR THE CHORD TRACK (ROTATE WORKS)"); return 0; }
-        const int len = std::clamp(t.useOwnLength ? t.length : pat.masterLength, 1, kMaxSteps);
+        const int len = TrackLoopSteps(t, pat);   // format 23: in the track's own steps
         Step hit; bool found = false;
         for (int i = 0; i < len; ++i) if (t.steps[static_cast<size_t>(i)].active) { hit = t.steps[static_cast<size_t>(i)]; found = true; break; }
         if (!found) hit = DefaultEuclidHit(ti, t);
@@ -1906,7 +1922,7 @@ struct AppState {
         Pattern& pat = CurrentPattern();
         Track& t = StepTrack(pat, ti);
         if (t.type == TrackType::Chord) { SetStatus("EUCLID: NOT FOR THE CHORD TRACK (ROTATE WORKS)"); return 0; }
-        const int len = std::clamp(t.useOwnLength ? t.length : pat.masterLength, 1, kMaxSteps);
+        const int len = TrackLoopSteps(t, pat);   // format 23: in the track's own steps
         steps = std::clamp(steps, 1, kMaxSteps);
         hits = std::clamp(hits, 0, steps);
         rotate = std::clamp(rotate, -(steps - 1), steps - 1);
@@ -1931,7 +1947,7 @@ struct AppState {
         Pattern& pat = CurrentPattern();
         Track& t = StepTrack(pat, ti);
         if (!t.euclidOn) return;
-        const int len = std::clamp(t.useOwnLength ? t.length : pat.masterLength, 1, kMaxSteps);
+        const int len = TrackLoopSteps(t, pat);   // format 23: in the track's own steps
         const std::vector<Step> melody = EuclidMelodyOf(ti, t);
         const bool intact = EuclidDerivedIntact(t, len, melody);
         PushUndo();
@@ -1951,7 +1967,7 @@ struct AppState {
         SceneLock lock(sequencer.PatternMutex(), "RotateTrack");
         Pattern& pat = CurrentPattern();
         Track& t = StepTrack(pat, ti);
-        const int len = std::clamp(t.useOwnLength ? t.length : pat.masterLength, 1, kMaxSteps);
+        const int len = TrackLoopSteps(t, pat);   // format 23: in the track's own steps
         if (((shift % len) + len) % len == 0) return;
         PushUndo();
         RotateSteps(t, len, shift);
@@ -2235,10 +2251,11 @@ struct AppState {
         // what they have, as with LEN); a scene that is already as long or longer is never shortened.
         if (typical > oldLen) ResizeSceneNoUndo(pat, typical);
         const int len = pat.masterLength;
+        const int gridBack = GridsToSceneNoUndo(pat, 0, kNumDrumTracks);   // format 23
         for (int slot = 0; slot < kNumDrumTracks; ++slot) WriteGenreSlot(pat.tracks[static_cast<size_t>(slot)], gp, slot, spb, len, barsUsed);
         pat.swing = gp.swing;
         SyncMixer(pat);
-        std::string msg = std::string(gp.name) + " BEAT";
+        std::string msg = std::string(gp.name) + " BEAT" + GridBackWords(gridBack);
         if (len != oldLen) msg += ", SCENE LENGTH " + std::to_string(oldLen) + " -> " + std::to_string(len) + " (" + std::to_string(barsUsed) + " BARS)";
         else if (gp.bars > 1) msg += " (" + std::to_string(barsUsed) + " BARS)";
         if (barsUsed < gp.bars) msg += ", ONLY THE FIRST " + std::to_string(barsUsed) + " OF " + std::to_string(gp.bars) + " BARS FIT THE " + GridLabel(spb) + " GRID";
@@ -2271,6 +2288,7 @@ struct AppState {
                 const int barsUsed = GenreBarsFit(gp, spb);
                 const int typical = barsUsed * 4 * spb;
                 if (typical > pat.masterLength) ResizeSceneNoUndo(pat, typical);
+                if (GridsToSceneNoUndo(pat, 0, kNumDrumTracks) > 0) say("DRUMS ON THE SCENE GRID");   // format 23
                 for (int slot = 0; slot < kNumDrumTracks; ++slot) WriteGenreSlot(pat.tracks[static_cast<size_t>(slot)], gp, slot, spb, pat.masterLength, barsUsed);
                 pat.swing = gp.swing;
                 say("BEAT");
@@ -2290,6 +2308,7 @@ struct AppState {
             // bass line: the one-bar line repeated over the scene, every note snapped into the scale
             Track& bt = pat.tracks[static_cast<size_t>(kNumDrumTracks)];
             for (auto& st : bt.steps) st = Step{};
+            if (GridsToSceneNoUndo(pat, kNumDrumTracks, 1) > 0) say("BASS ON THE SCENE GRID");   // format 23: the line is written in 16ths
             const int barLen = 4 * spb, len = std::clamp(pat.masterLength, 1, kMaxSteps);
             const int root = BuildRootNotes(project.randomizerKeyRoot, sd.bassOctave, sd.bassOctave).front();
             for (int bar0 = 0; bar0 < len; bar0 += barLen) {
@@ -2500,6 +2519,7 @@ struct AppState {
         // v44.47: a swap never changes the scene length (only ApplyGenrePattern does): a long pattern shows as much of itself as
         // the scene holds.
         const int spb = ClampGrid(pat.stepsPerBeat);
+        lastGridBack = GridBackWords(GridsToSceneNoUndo(pat, slot, 1));   // format 23
         WriteGenreSlot(pat.tracks[static_cast<size_t>(slot)], gp, slot, spb, pat.masterLength, GenreBarsFit(gp, spb));
         // Deliberately NOT touching pat.swing here -- that's the whole
         // point of a per-slot swap over the full ApplyGenrePattern above.
@@ -2513,7 +2533,7 @@ struct AppState {
         PushUndo();
         RewriteDrumSlotFromGenreNoUndo(slot, genreIndex);
         SyncMixer(CurrentPattern());
-        SetStatus(std::string(DrumSlotName(static_cast<DrumSlot>(slot))) + " SWAPPED: " + all[genreIndex].name);
+        SetStatus(std::string(DrumSlotName(static_cast<DrumSlot>(slot))) + " SWAPPED: " + all[genreIndex].name + lastGridBack);
     }
 
     void SwapDrumSlotRandom(int slot) {
@@ -3867,6 +3887,7 @@ struct AppState {
         PushUndo();
         Track& t = pat.tracks[static_cast<size_t>(destTrack)];
         t.steps.fill(Step{});
+        t.grid = 0;   // format 23: the slices are laid out on the scene's grid
         int placed = 0, dropped = 0;
         std::array<int, 33> atOf{}; std::array<bool, 33> okOf{};
         for (int i = 0; i < n; ++i) {   // a slice sits where it starts in the loop (equal parts: evenly; HITS: where the hit really is)
@@ -4640,6 +4661,7 @@ struct AppState {
         const int fromGrid = ClampGrid(data.grid), toGrid = ClampGrid(pat.stepsPerBeat);
         auto mapStep = [&](int s) { return (s * toGrid + fromGrid / 2) / fromGrid; };
         int stride = std::max(1, (data.storedLength * toGrid + fromGrid / 2) / fromGrid);
+        lastGridBack = GridBackWords(GridsToSceneNoUndo(pat, 0, kNumDrumTracks));   // format 23
         for (int slot = 0; slot < kNumDrumTracks; ++slot) {
             Track& t = pat.tracks[slot];
             for (auto& s : t.steps) s = Step{};
@@ -4664,7 +4686,7 @@ struct AppState {
         }
         pat.swing = data.swing;
         SyncMixer(pat);
-        SetStatus(name + " BEAT (SAVED)");
+        SetStatus(name + " BEAT (SAVED)" + lastGridBack);
     }
     void SaveCurrentAsCustomPattern(const std::string& name) {
         // Nothing to save if the 6 drum tracks are empty (a silent "beat" would

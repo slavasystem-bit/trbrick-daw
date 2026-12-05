@@ -986,10 +986,12 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
     {   // Kick (shown, not edited here)
         const Track& kt = app.StepTrack(pat, 0);
         rowLabel(kickTop, kickH, TrackDisplayName(kt), vis::kTextDim);
-        const int klen = std::max(1, kt.useOwnLength ? kt.length : pat.masterLength);
+        const int klen = TrackLoopSteps(kt, pat);
+        const int ktspb = TrackGrid(kt, pat), sspb = ClampGrid(pat.stepsPerBeat);   // format 23: an own grid is shown at the scene step it falls in
         for (int c = 0; c < pageSteps; ++c) {
             const int st = base + c;
-            const bool hit = st < kMaxSteps && kt.steps[static_cast<size_t>(st)].active && st < klen;
+            bool hit = false;
+            for (int k = (st * ktspb + sspb - 1) / sspb; k * sspb < (st + 1) * ktspb && !hit; ++k) hit = k < klen && k < kMaxSteps && kt.steps[static_cast<size_t>(k)].active;
             dl->AddRectFilled(ImVec2(geom.X(c), kickTop), ImVec2(geom.X(c) + cellW, kickTop + kickH), hit ? TrackColor(0) : cellCol(st), 3.0f);
         }
     }
@@ -1000,13 +1002,15 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
         const bool used = (srcMask_ & (1 << r)) != 0;
         rowLabel(y, noteH, TrackDisplayName(t), used ? vis::kTextDim : IM_COL32(90, 90, 104, 255));
         for (int c = 0; c < pageSteps; ++c) dl->AddRectFilled(ImVec2(geom.X(c), y), ImVec2(geom.X(c) + cellW, y + noteH), cellCol(base + c), 2.0f);
-        const int tlen = std::max(1, t.useOwnLength ? t.length : pat.masterLength);
+        const int tlen = TrackLoopSteps(t, pat);
+        const int tspb = TrackGrid(t, pat), sspb2 = ClampGrid(pat.stepsPerBeat);   // format 23: own steps drawn at their scene steps
         const ImU32 col = (TrackColor(ti) & ~IM_COL32_A_MASK) | (static_cast<ImU32>(used ? 230 : 90) << IM_COL32_A_SHIFT);
         for (int j = 0; j < std::min(tlen, kMaxSteps); ++j) {
             const Step& st = t.steps[static_cast<size_t>(j)];
             if (!st.active) continue;
             float x0, x1;
-            if (spanX(j, j + StepSpan(st, j, tlen), x0, x1)) dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(x1, y + noteH - 1), col, 2.0f);
+            const int sFrom = j * sspb2 / tspb, sTo = std::max(sFrom + 1, (j + StepSpan(st, j, tlen)) * sspb2 / tspb);
+            if (spanX(sFrom, sTo, x0, x1)) dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(x1, y + noteH - 1), col, 2.0f);
         }
     }
     rowLabel(blkTop, blkBot - blkTop, "Chord", IM_COL32(201, 184, 255, 255));

@@ -72,13 +72,14 @@ void LanePanel::Draw(AppState& app, const LiveLayout& layout) {
     }
 
     // ---- geometry: the same 16-step page as the sequencer ------------------------
-    const int gridSpb = ClampGrid(pat.stepsPerBeat);
-    const int kPageSteps = PageStepsFor(gridSpb), kGroup = GroupStepsFor(gridSpb);
+    const PageSpec ps = RowPageSpec(pat.stepsPerBeat, TrackGrid(t, pat));   // format 23: an own grid shows its own steps
+    const int gridSpb = ps.spb;
+    const int kPageSteps = ps.pageSteps, kGroup = ps.groupSteps;
     const float kLabelW = 6.0f, kCellGap = 2.0f, kGroupGap = 6.0f;
     const float cellW = std::max(8.0f, CellWidthFor(innerW - 6.0f, kLabelW, kCellGap, kGroupGap, kPageSteps, kGroup));
     const int base = std::clamp(app.deskStepPage, 0, std::max(0, (kMaxSteps / kPageSteps) - 1)) * kPageSteps;
     const PageGeom geom{origin.x + kLabelW, cellW, kCellGap, kGroupGap, base, kPageSteps, kGroup};
-    const int trackLen = t.useOwnLength ? t.length : pat.masterLength;
+    const int trackLen = TrackLoopSteps(t, pat);
     const int playStep = app.sequencer.IsPlaying() && app.EditIsPlaying() ? app.sequencer.StepForTrack(ti) : -1;
     const float totalW = geom.X(kPageSteps - 1) + cellW - geom.x0;
 
@@ -154,7 +155,7 @@ void LanePanel::DrawSwingTab(AppState& app, int ti, float top, float height, flo
     }
     ImGui::EndDisabled();
 
-    if (pat.stepsPerBeat == 3 || pat.stepsPerBeat == 6) {
+    if (TrackGrid(t, pat) == 3 || TrackGrid(t, pat) == 6) {   // format 23: the track's own grid counts
         ImGui::SetCursorPosX(x0);
         ImGui::TextColored(vis::kTextV, "Swing is not used on the triplet grids (they have their own shuffle).");
     }
@@ -170,7 +171,7 @@ void LanePanel::DrawSwingTab(AppState& app, int ti, float top, float height, flo
 
     for (int c = 0; c < geom.pageSteps; ++c) {
         const float gx = cx0 + (geom.X(c) - geom.X(0));
-        const bool beat = c % std::max(1, ClampGrid(pat.stepsPerBeat)) == 0;
+        const bool beat = c % std::max(1, TrackGrid(t, pat)) == 0;
         dl->AddLine(ImVec2(gx, T + 16.0f), ImVec2(gx, B - 6.0f), beat ? vis::kLineHi : vis::kCellHover, 1.0f);
         char b[16]; std::snprintf(b, sizeof(b), "%d", geom.base + c + 1);
         ImVec2 ts = ImGui::CalcTextSize(b);

@@ -154,17 +154,19 @@ struct LabMelody {
 // Notes of the given tracks (bass / synths) in bars [barFrom, barTo] (0-based) of the scene. A track that is shorter than the range repeats.
 inline LabMelody LabMelodyFromPattern(const Pattern& pat, const std::vector<int>& tracks, int barFrom, int barTo) {
     LabMelody m;
-    const int perBar = std::max(1, 4 * pat.stepsPerBeat);
+    const int perBar = std::max(1, 4 * ClampGrid(pat.stepsPerBeat));
     for (int ti : tracks) {
         if (ti < 0 || ti >= kNumTracks) continue;
         const Track& t = pat.tracks[static_cast<size_t>(ti)];
         if (t.type == TrackType::Chord || t.type == TrackType::Drum || t.type == TrackType::Sampler) continue;
-        const int len = std::max(1, t.useOwnLength ? t.length : pat.masterLength);
+        // format 23: a track on its own grid is read in its own steps over the same time
+        const int len = TrackLoopSteps(t, pat), tspb = TrackGrid(t, pat), sspb = ClampGrid(pat.stepsPerBeat);
         const bool bass = ti == kNumDrumTracks;
-        for (int i = barFrom * perBar; i < (barTo + 1) * perBar; ++i) {
+        const int k0 = (barFrom * perBar * tspb + sspb - 1) / sspb, k1 = ((barTo + 1) * perBar * tspb + sspb - 1) / sspb;
+        for (int i = k0; i < k1; ++i) {
             const Step& s = t.steps[static_cast<size_t>((i % len) % kMaxSteps)];
             if (!s.active || s.chordSize > 0) continue;
-            const bool onBeat = (i % std::max(1, pat.stepsPerBeat)) == 0;
+            const bool onBeat = (i % tspb) == 0;
             m.Add(s.note, (bass && onBeat) ? 2.0 : 1.0);
         }
     }
@@ -179,12 +181,13 @@ inline LabMelody LabMelodyFromRange(const Pattern& pat, const std::vector<int>& 
         if (ti < 0 || ti >= kNumTracks) continue;
         const Track& t = pat.tracks[static_cast<size_t>(ti)];
         if (t.type == TrackType::Chord || t.type == TrackType::Drum || t.type == TrackType::Sampler) continue;
-        const int len = std::max(1, t.useOwnLength ? t.length : pat.masterLength);
+        const int len = TrackLoopSteps(t, pat), tspb = TrackGrid(t, pat), sspb = ClampGrid(pat.stepsPerBeat);   // format 23
         const bool bass = ti == kNumDrumTracks;
-        for (int i = std::max(0, stepFrom); i < stepTo; ++i) {
+        const int k0 = (std::max(0, stepFrom) * tspb + sspb - 1) / sspb, k1 = (std::max(0, stepTo) * tspb + sspb - 1) / sspb;
+        for (int i = k0; i < k1; ++i) {
             const Step& s = t.steps[static_cast<size_t>((i % len) % kMaxSteps)];
             if (!s.active || s.chordSize > 0) continue;
-            const bool onBeat = (i % std::max(1, pat.stepsPerBeat)) == 0;
+            const bool onBeat = (i % tspb) == 0;
             m.Add(s.note, (bass && onBeat) ? 2.0 : 1.0);
         }
     }

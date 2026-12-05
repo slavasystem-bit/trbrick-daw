@@ -143,7 +143,7 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
         return;
     }
 
-    int trackLen = t.useOwnLength ? t.length : pat.masterLength;
+    int trackLen = TrackLoopSteps(t, pat);
     const int keyRoot = std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1);
     const int scaleIdx = std::clamp(app.project.randomizerScale, 0, kNumScales - 1);
 
@@ -327,8 +327,8 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
     if (static_cast<int>(rows.size()) > maxRows) rows.resize(maxRows);
     float rh = rows.empty() ? layout.rowH : std::clamp(bodyH / std::max<int>(rows.size(), 5), scaleUsed_ ? 13.0f : 9.0f, layout.rowH);
 
-    const int gridSpb = ClampGrid(pat.stepsPerBeat);
-    const int kPageSteps = PageStepsFor(gridSpb), kGroup = GroupStepsFor(gridSpb);
+    const PageSpec ps = RowPageSpec(pat.stepsPerBeat, TrackGrid(t, pat));   // format 23: an own grid shows its own steps
+    const int kPageSteps = ps.pageSteps, kGroup = ps.groupSteps;
     const float kLabelW = 44.0f, kCellGap = 2.0f, kGroupGap = 6.0f;
     float cellW = std::max(8.0f, CellWidthFor(innerW, kLabelW, kCellGap, kGroupGap, kPageSteps, kGroup));
     const int base = std::clamp(app.deskStepPage, 0, std::max(0, (kMaxSteps / kPageSteps) - 1)) * kPageSteps;
@@ -380,8 +380,8 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
             if (!cmdKey) {
                 if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) dp = shiftKey ? 12 : 1;
                 if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) dp = shiftKey ? -12 : -1;
-                if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) dc = shiftKey ? ClampGrid(pat.stepsPerBeat) : 1;
-                if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) dc = shiftKey ? -ClampGrid(pat.stepsPerBeat) : -1;
+                if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) dc = shiftKey ? TrackGrid(t, pat) : 1;
+                if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) dc = shiftKey ? -TrackGrid(t, pat) : -1;
             }
             if (dc != 0 || dp != 0) {
                 ClampNoteDelta(sel_, trackLen, &dc, &dp);
