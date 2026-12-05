@@ -802,9 +802,10 @@ private:
     OwnFrame OwnGridFrame(const Track& t, const Pattern& p, int tick) const;
     int OwnGridPass(const Track& t, const OwnFrame& f, int k) const;   // the pass of own-grid step k (frame position) for step conditions
     bool OwnGridDecide(int ti, const Track& t, const OwnFrame& f, int k, const Step& st, int tick, bool fillActive);
-    bool OwnGridTies(const Track& t, const Pattern& p, int tick) const;   // a step starting in this tick ties to the note before (synths)
+    bool OwnGridTies(const Track& t, const Pattern& p, int tick) const;   // the first step starting in this tick ties to the note before (synths)
+    bool OwnEarlyCertain(int tick) const;   // the next tick surely plays on in this scene (pulled-ahead hits may sound now)
     void FireOwnGrid(int ti, const Track& t, const Pattern& p, int tick, bool fillActive, bool tied);
-    struct OwnRoll { int pattern = -1; int base = 0; int k = -1; int tick = -1; bool play = false; };
+    struct OwnRoll { int pattern = -1; int base = 0; int k = -1; int tick = -1; bool play = false; bool earlyFired = false; };   // earlyFired: its pulled-ahead hits sounded in an earlier tick
     std::array<std::array<OwnRoll, 4>, kNumTracks> ownRoll_{};
     void FireRatchetEvent(const RatchetEvent& ev);
     // Called from RenderAndAdvance right after the tick that just wrapped

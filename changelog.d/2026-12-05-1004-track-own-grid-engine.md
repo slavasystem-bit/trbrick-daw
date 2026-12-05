@@ -11,6 +11,12 @@
   track's own steps (polymeter as before). Step conditions count the track's own loops.
 - `AppState::SetTrackGrid` converts one track in time (the same rule as the scene GRID, now shared as `ConvertTrackGrid`; one
   undo step). The scene GRID converts only the tracks that follow the scene. The kept Euclid melody moves with the steps.
+- A grid that cannot hold the whole loop (kMaxSteps = 64: a 4-bar 1/16 scene would need 96 steps of 1/16T, 128 of 1/32) is
+  refused with a word in the status line instead of dropping notes; a SCENE-length track whose scene later grows past what it
+  holds rests after its last step. Copying the sound of a track (sound parts, brick sound sync, sound undo) keeps the
+  destination's grid. A tie belongs to the first step of a tick only. A pulled-ahead drum hit on an own grid waits for the line
+  when the next tick is not certain (queued scene, break, fill, chain wrap), like on the scene grid. A straight own grid on a
+  triplet scene takes only its own swing.
 - Project format 23: `grid=` in a track, written only when the track has its own grid. Older projects open unchanged.
 - Self-test: 25 new checks (timing of 1/8T, 1/16T with ratchets, 1/32, own swing on a triplet scene, own length and step
   conditions, SCENE-length restart, conversion, undo, save / load). Fuzz: a new TrackGrid operation.

@@ -64,6 +64,7 @@
 #include <chrono>
 #include "core/ChordSpec.h"
 #include "core/SampleLibrary.h"
+#include "core/SoundParts.h"
 #include <fstream>
 #include <iterator>
 #include <thread>
@@ -3610,6 +3611,14 @@ int main(int argc, char** argv) {
         check(hs.kick.size() == 4 && near(hs.kick, 0.0) == 1 && near(hs.kick, 2.0) == 1 && near(hs.kick, 17 * 0.125) == 1 && near(hs.kick, 17 * 0.125 + 2.0) == 1,
               "own grid: a SCENE-length track starts again with the scene");
 
+        // a SCENE-length track whose scene grew past what its grid holds rests after its last step (it never replays its start)
+        Project lg; lg.patterns[0].bpm = 120; lg.patterns[0].masterLength = 64;
+        Track& lh = lg.patterns[0].tracks[static_cast<size_t>(hat)];
+        lh.grid = 8;   // 64 steps of 1/32 = 2 bars of a 4-bar scene
+        lh.steps[0].active = true; lh.steps[32].active = true;
+        Hits hl = run(lg, 4 * 2.0 - 0.02);
+        check(hl.hat.size() == 2 && near(hl.hat, 0.0) == 1 && near(hl.hat, 2.0) == 1, "own grid: a track that holds only 2 of 4 bars rests in bars 3-4");
+
         // converting a track: notes stay in time, an own length keeps its bars; back and forth is exact for beats and 8ths
         Track c; c.useOwnLength = true; c.length = 16;
         for (int i : {0, 4, 6, 8, 12}) { c.steps[static_cast<size_t>(i)].active = true; c.steps[static_cast<size_t>(i)].lengthSteps = 4; }
@@ -3639,6 +3648,16 @@ int main(int argc, char** argv) {
             check(pat.stepsPerBeat == 4 && bt.grid == 3, "own grid: undo of the scene GRID");
             ga.Undo();
             check(bt.grid == 0 && bt.steps[4].active && bt.steps[12].active && !bt.steps[3].active, "own grid: undo puts the track back on the scene grid with its notes");
+            // review of #95: a grid that cannot hold the whole loop is refused (it would drop notes)
+            pat.masterLength = 64;   // 4 bars of 1/16: 96 steps of 1/16T, 128 of 1/32
+            check(ga.SetTrackGrid(kNumDrumTracks, 8) == -1 && ga.SetTrackGrid(kNumDrumTracks, 6) == -1 && bt.grid == 0, "own grid: 1/32 and 1/16T are refused on a 4-bar 1/16 scene");
+            check(ga.SetTrackGrid(kNumDrumTracks, 3) == 0 && bt.grid == 3, "own grid: 1/8T fits a 4-bar 1/16 scene (48 steps)");
+            // copying the SOUND of a track never carries its grid (it belongs to the notes)
+            Pattern other = pat; other.tracks[kNumDrumTracks].grid = 0;
+            CopyPart(other, pat, kNumDrumTracks);
+            check(other.tracks[kNumDrumTracks].grid == 0, "own grid: copying the sound of a track keeps the destination's grid");
+            CopyAllParts(pat, other);
+            check(bt.grid == 3, "own grid: copying all parts keeps the destination's grid too");
         }
 
         // save / load: written only when set, never for the chord track; the sound of a track does not carry it

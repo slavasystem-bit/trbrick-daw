@@ -2362,10 +2362,19 @@ struct AppState {
         if (t.type == TrackType::Chord) return -1;
         const int g = grid <= 0 ? 0 : ClampGrid(grid);
         if (g == t.grid) return -1;
-        PushUndo();
         const int oldSpb = TrackGrid(t, pat);
         Track probe = t; probe.grid = static_cast<uint8_t>(g);
         const int newSpb = TrackGrid(probe, pat);
+        // a track holds at most kMaxSteps steps: a grid that cannot hold the whole loop is refused (it would drop notes)
+        const int need = t.useOwnLength ? static_cast<int>(std::lround(static_cast<double>(t.length) * newSpb / std::max(1, oldSpb)))
+                                        : GridStepsIn(pat.masterLength, ClampGrid(pat.stepsPerBeat), newSpb);
+        if (need > kMaxSteps) {
+            char b[160];
+            std::snprintf(b, sizeof b, "GRID %s HOLDS AT MOST %d STEPS (%.3g BARS): THIS LOOP NEEDS %d. SHORTEN IT FIRST", GridLabel(newSpb), kMaxSteps, kMaxSteps / (4.0 * newSpb), need);
+            SetStatus(b);
+            return -1;
+        }
+        PushUndo();
         const int merged = ConvertTrackGrid(t, oldSpb, newSpb);
         t.grid = static_cast<uint8_t>(g);
         std::string msg = std::string(t.type == TrackType::Synth && t.slotIndex == 0 ? "BASS" : t.name) + " GRID " + (g == 0 ? std::string("SCENE (") + GridLabel(newSpb) + ")" : std::string(GridLabel(g)));

@@ -863,7 +863,9 @@ inline int TrackLoopSteps(const Track& t, const Pattern& p) {
 // sequencer and the editor previews so they can never disagree.
 // `spb` = the grid the step is counted in (TrackGrid), `pos` = its position on that grid; the result is a fraction of one of ITS steps.
 inline double StepHitOffsetOn(const Track& t, const Pattern& p, int spb, int pos, const Step& s) {
-    const float sw = std::clamp(t.swing >= 0.0f ? t.swing : p.swing, 0.0f, 0.75f);
+    // a straight own grid on a triplet scene (format 23) takes only its own swing: the triplet scene hides its swing control
+    const bool sceneTriplet = ClampGrid(p.stepsPerBeat) == 3 || ClampGrid(p.stepsPerBeat) == 6;
+    const float sw = std::clamp(t.swing >= 0.0f ? t.swing : (sceneTriplet && spb != ClampGrid(p.stepsPerBeat) ? 0.0f : p.swing), 0.0f, 0.75f);
     // swing delays every second 16th note: on the 1/16 grid that is every odd step (half of the swing, in steps), on the
     // 1/32 grid every odd pair of steps (twice as many steps long). Triplet grids have their own shuffle and take no swing.
     double off = 0.0;
