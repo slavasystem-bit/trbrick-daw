@@ -12,6 +12,8 @@
 #include "core/SampleLibrary.h"
 #include "app/AppState.h"
 #include "app/AudioSettings.h"
+#include "app/MidiKeyTarget.h"
+#include "platform/MidiInput.h"
 #include "ui_desktop/DesktopTheme.h"
 #include "ui_desktop/Shell.h"
 #include "ui_desktop/HeaderPanel.h"
@@ -48,6 +50,21 @@
 
 using namespace t8;
 using namespace t8::desktop;
+
+namespace {
+// Launchkey part 1: the keys play the selected instrument (app/MidiKeys.h). Everything here is used on CoreMIDI's thread.
+struct MidiContext {
+    MidiKeyPlayer keys;
+    MidiParser keysParser;     // only CoreMIDI's thread touches it
+    AudioEngine* engine = nullptr;
+    SceneMutex* scene = nullptr;
+};
+void OnMidiBytes(void* ctx, midi::PortKind kind, const uint8_t* bytes, int len) {
+    MidiContext* m = static_cast<MidiContext*>(ctx);
+    if (kind != midi::PortKind::Keys) return;   // the DAW port (pads, knobs, buttons) is not used yet
+    m->keysParser.Feed(bytes, len, [m](const MidiMsg& msg) { m->keys.OnMessage(msg, *m->engine, *m->scene); });
+}
+} // namespace
 
 int main(int argc, char** argv) {
     ChdirToProjectRoot(argv[0]);
@@ -346,6 +363,16 @@ int main(int argc, char** argv) {
 
     ShellPanels shell;   // every panel of the screen (src/ui_desktop/Shell.h)
 
+    // Launchkey part 1: MIDI keys. Started after the sound, so the first key always finds an engine and a scene.
+    MidiContext midiCtx;
+    midiCtx.engine = &app.engine;
+    midiCtx.scene = &app.sequencer.PatternMutex();
+    KeyTargetBuilder keyTargetBuilder;
+    midiCtx.keys.SetTarget(keyTargetBuilder.Build(app));
+    midi::MidiInput midiIn;
+    const bool midiOn = midiIn.Start(&OnMidiBytes, &midiCtx);
+    double midiRescanTimer = 2.0;   // the first frame looks for devices at once
+
     bool running = true;
     Uint64 prevCounter = SDL_GetPerformanceCounter();
     double autosaveTimer = 0.0;
@@ -413,6 +440,16 @@ int main(int argc, char** argv) {
         app.drumShifter.Poll();
         app.loader.Poll();      // N1: files read on the loader thread are put in place here (outside every panel's scene lock)
         app.PollSamplePick();   // v44.50: a file chosen in the native window (takes the scene lock itself, after the file is read)
+        if (midiOn) {   // Launchkey part 1: what the keys play, and devices that come and go (no scene lock held here)
+            midiCtx.keys.SetTarget(keyTargetBuilder.Build(app));
+            midiRescanTimer += dt;
+            const bool force = midiRescanTimer >= 2.0;
+            if (force) midiRescanTimer = 0.0;
+            if (midiIn.Poll(force)) {
+                if (!midiIn.HasKeys()) midiCtx.keys.Panic(app.engine, app.sequencer.PatternMutex());   // a note held while unplugged stops
+                app.SetStatus(midiIn.HasKeys() ? "LAUNCHKEY CONNECTED: ITS KEYS PLAY THE SELECTED INSTRUMENT" : "LAUNCHKEY DISCONNECTED");
+            }
+        }
         if (app.statusMessageTimer > 0.0f) app.statusMessageTimer -= static_cast<float>(dt);
         {
             Mixer& mixer = app.engine.GetMixer();
@@ -528,6 +565,8 @@ int main(int argc, char** argv) {
     }
     // (no save at exit: the window close / Cmd+Q asked "Save / Don't Save / Cancel" when something was unsaved)
 
+    midiIn.Stop();   // no MIDI callback after this
+    midiCtx.keys.Panic(app.engine, app.sequencer.PatternMutex());
     if (audioDev != 0) SDL_CloseAudioDevice(audioDev);
     app.recorder.Shutdown();               // N1: a take still running at quit is closed properly (the file is already on disk)
     app.engine.Multitrack().Shutdown();
