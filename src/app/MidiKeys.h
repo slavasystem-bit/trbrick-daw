@@ -111,7 +111,7 @@ public:
             return;
         }
         std::lock_guard<std::mutex> order(runMu_);                    // the bookkeeping and the sound happen in the same order
-        Action a = on ? PressLocked(m.d1, m.d2) : ReleaseLocked(m.d1);
+        const Actions a = on ? PressLocked(m.d1, m.d2) : ReleaseLocked(m.d1);
         Run(a, engine, scene);
     }
 
@@ -133,22 +133,6 @@ public:
 
 private:
     struct Held { int8_t note = 0; int8_t track = -1; };
-    void PanicOrdered(AudioEngine& engine, SceneMutex& scene) {
-        bool synthOn[kNumSynthTracks] = {}, chordOn = false;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            for (int i = 0; i < heldN_; ++i) {
-                const Held& h = held_[i];
-                if (h.track >= kNumDrumTracks && h.track < kChordTrackIndex) synthOn[h.track - kNumDrumTracks] = true;
-                if (h.track == kChordTrackIndex) chordOn = true;
-            }
-            heldN_ = 0; chordKey_ = -1;
-        }
-        SceneLock lock(scene, "MIDI KEYS");
-        for (int s = 0; s < kNumSynthTracks; ++s) if (synthOn[s]) engine.SynthNoteOff(s);
-        if (chordOn) engine.ChordAuditionOff();
-    }
-
     enum class Kind { None, Drum, SynthOn, SynthOff, ChordOn, ChordOff, Sampler };
     struct Action {
         Kind kind = Kind::None;
@@ -157,71 +141,112 @@ private:
         DrumVoiceParams drum; int variant = 0;
         int8_t notes[kMaxChordVoices] = {}; int count = 0;
     };
+    // One key can mean up to: the forgotten oldest key's release + the key's own sound (press), or one sound per instrument (release).
+    struct Actions {
+        static constexpr int kMax = kNumSynthTracks + 2;
+        Action a[kMax]; int n = 0;
+        Action& Add() { return a[n < kMax ? n++ : kMax - 1]; }
+    };
+
+    // What sounds is kept apart from which keys are down, so nothing can sound that a release or a panic does not know about:
+    // soundNote_[s] = the note synth s plays because of a key (-1 = none), chordKey_ = the key whose chord sounds (-1 = none).
+    void PanicOrdered(AudioEngine& engine, SceneMutex& scene) {
+        bool synthOn[kNumSynthTracks] = {}, chordOn = false;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            for (int s = 0; s < kNumSynthTracks; ++s) { synthOn[s] = soundNote_[s] >= 0; soundNote_[s] = -1; }
+            chordOn = chordKey_ >= 0;
+            heldN_ = 0; chordKey_ = -1;
+        }
+        SceneLock lock(scene, "MIDI KEYS");
+        for (int s = 0; s < kNumSynthTracks; ++s) if (synthOn[s]) engine.SynthNoteOff(s);
+        if (chordOn) engine.ChordAuditionOff();
+    }
 
     // Under mu_: what a key press means now, with the bookkeeping done.
-    Action PressLocked(int note, int velocity) {
+    Actions PressLocked(int note, int velocity) {
         std::lock_guard<std::mutex> lk(mu_);
-        Action a;
+        Actions out;
         const int t = target_.track;
-        a.track = t; a.note = note; a.vel = static_cast<float>(velocity) / 127.0f;
-        if (t < 0 || t >= kNumTracks) return a;
-        if (t < kNumDrumTracks) { a.kind = Kind::Drum; a.drum = target_.drum; a.variant = target_.drumVariant; return a; }
-        if (t == kSamplerTrackIndex) { a.kind = Kind::Sampler; return a; }
+        const float vel = static_cast<float>(velocity) / 127.0f;
+        if (t < 0 || t >= kNumTracks) return out;
+        if (t < kNumDrumTracks) { Action& a = out.Add(); a.kind = Kind::Drum; a.track = t; a.vel = vel; a.drum = target_.drum; a.variant = target_.drumVariant; return out; }
+        if (t == kSamplerTrackIndex) { Action& a = out.Add(); a.kind = Kind::Sampler; a.track = t; a.note = note; a.vel = vel; return out; }
         if (t == kChordTrackIndex) {
             const int deg = WhiteDegree(note);
-            if (deg < 0) return a;                                   // black keys: nothing on the chord track
+            if (deg < 0) return out;                                 // black keys: nothing on the chord track
             const int o = ChordOctaveOf(note) - KeyTarget::kChordOctLo;
-            a.count = target_.chordCount[o][deg];
-            if (a.count <= 0) return a;
+            const int count = target_.chordCount[o][deg];
+            if (count <= 0) return out;
+            Remember(note, t, out);
+            Action& a = out.Add();
+            a.kind = Kind::ChordOn; a.track = t; a.note = note; a.vel = vel; a.count = count;
             std::memcpy(a.notes, target_.chordNotes[o][deg], sizeof a.notes);
-            Remember(note, t);
             chordKey_ = note;
-            a.kind = Kind::ChordOn;
-            return a;
+            return out;
         }
-        Remember(note, t);                                           // a synth: the newest key sounds
-        lastVel_[t - kNumDrumTracks] = a.vel;
-        a.kind = Kind::SynthOn;
-        return a;
+        Remember(note, t, out);                                      // a synth: the newest key sounds
+        const int s = t - kNumDrumTracks;
+        lastVel_[s] = vel;
+        soundNote_[s] = note;
+        Action& a = out.Add();
+        a.kind = Kind::SynthOn; a.track = t; a.note = note; a.vel = vel;
+        return out;
     }
-    Action ReleaseLocked(int note) {
+    // A key up releases every entry of that note (on whatever instrument each started).
+    Actions ReleaseLocked(int note) {
         std::lock_guard<std::mutex> lk(mu_);
-        Action a;
-        int idx = -1;
-        for (int i = heldN_ - 1; i >= 0; --i) if (held_[i].note == note) { idx = i; break; }
-        if (idx < 0) return a;                                       // a drum / sampler key, or one pressed before a panic
-        const int t = held_[idx].track;
-        for (int i = idx; i + 1 < heldN_; ++i) held_[i] = held_[i + 1];
-        --heldN_;
-        a.track = t;
-        if (t == kChordTrackIndex) {
-            if (chordKey_ != note) return a;                         // an older chord key: the newer chord keeps sounding
-            chordKey_ = -1;
-            a.kind = Kind::ChordOff;
-            return a;
+        Actions out;
+        bool touched[kNumTracks] = {};
+        int w = 0;
+        for (int i = 0; i < heldN_; ++i) {
+            if (held_[i].note == note) { if (held_[i].track >= 0 && held_[i].track < kNumTracks) touched[held_[i].track] = true; continue; }
+            held_[w++] = held_[i];
         }
-        if (t < kNumDrumTracks || t >= kChordTrackIndex) return a;
-        for (int i = heldN_ - 1; i >= 0; --i)                        // another key of the same synth is still down: back to it
-            if (held_[i].track == t) { a.kind = Kind::SynthOn; a.note = held_[i].note; a.vel = lastVel_[t - kNumDrumTracks]; return a; }
-        a.kind = Kind::SynthOff;
-        return a;
+        heldN_ = w;
+        if (touched[kChordTrackIndex] && chordKey_ == note) { chordKey_ = -1; Action& a = out.Add(); a.kind = Kind::ChordOff; a.track = kChordTrackIndex; }
+        for (int s = 0; s < kNumSynthTracks; ++s) if (touched[kNumDrumTracks + s]) AfterSynthKeyGone(s, note, out);
+        return out;
     }
-    void Remember(int note, int track) {
-        for (int i = 0; i < heldN_; ++i) if (held_[i].note == note) { for (int j = i; j + 1 < heldN_; ++j) held_[j] = held_[j + 1]; --heldN_; break; }
-        if (heldN_ >= kMaxHeld) { for (int j = 0; j + 1 < heldN_; ++j) held_[j] = held_[j + 1]; --heldN_; }   // the oldest is forgotten
+    // A key of synth s went away (released or forgotten): if it was the sounding one, go back to the newest key still down, else stop.
+    void AfterSynthKeyGone(int s, int note, Actions& out) {
+        if (soundNote_[s] != note) return;                           // an older key: the newer one keeps sounding
+        const int t = kNumDrumTracks + s;
+        for (int i = heldN_ - 1; i >= 0; --i)
+            if (held_[i].track == t) {
+                soundNote_[s] = held_[i].note;
+                Action& a = out.Add(); a.kind = Kind::SynthOn; a.track = t; a.note = held_[i].note; a.vel = lastVel_[s];
+                return;
+            }
+        soundNote_[s] = -1;
+        Action& a = out.Add(); a.kind = Kind::SynthOff; a.track = t;
+    }
+    void Remember(int note, int track, Actions& out) {
+        for (int i = 0; i < heldN_; ++i)                             // the same key on the same instrument again (no release seen)
+            if (held_[i].note == note && held_[i].track == track) { for (int j = i; j + 1 < heldN_; ++j) held_[j] = held_[j + 1]; --heldN_; break; }
+        if (heldN_ >= kMaxHeld) {                                    // full: the oldest key is forgotten, and released if it still sounds
+            const Held old = held_[0];
+            for (int j = 0; j + 1 < heldN_; ++j) held_[j] = held_[j + 1];
+            --heldN_;
+            if (old.track == kChordTrackIndex && chordKey_ == old.note) { chordKey_ = -1; Action& a = out.Add(); a.kind = Kind::ChordOff; a.track = kChordTrackIndex; }
+            else if (old.track >= kNumDrumTracks && old.track < kChordTrackIndex) AfterSynthKeyGone(old.track - kNumDrumTracks, old.note, out);
+        }
         held_[heldN_].note = static_cast<int8_t>(note); held_[heldN_].track = static_cast<int8_t>(track); ++heldN_;
     }
-    void Run(Action& a, AudioEngine& engine, SceneMutex& scene) {
-        if (a.kind == Kind::None) return;
+    void Run(const Actions& acts, AudioEngine& engine, SceneMutex& scene) {
+        if (acts.n == 0) return;
         SceneLock lock(scene, "MIDI KEYS");
-        switch (a.kind) {
-            case Kind::Drum:     engine.TriggerDrum(static_cast<DrumSlot>(a.track), a.vel, a.variant, a.drum); break;
-            case Kind::Sampler:  engine.SamplerNoteOn(a.note, a.vel); break;
-            case Kind::SynthOn:  engine.SynthNoteOn(a.track - kNumDrumTracks, a.note, a.vel, false); break;
-            case Kind::SynthOff: engine.SynthNoteOff(a.track - kNumDrumTracks); break;
-            case Kind::ChordOn:  engine.ChordAuditionOn(a.notes, a.count, a.vel); break;
-            case Kind::ChordOff: engine.ChordAuditionOff(); break;
-            case Kind::None: break;
+        for (int i = 0; i < acts.n; ++i) {
+            const Action& a = acts.a[i];
+            switch (a.kind) {
+                case Kind::Drum:     engine.TriggerDrum(static_cast<DrumSlot>(a.track), a.vel, a.variant, a.drum); break;
+                case Kind::Sampler:  engine.SamplerNoteOn(a.note, a.vel); break;
+                case Kind::SynthOn:  engine.SynthNoteOn(a.track - kNumDrumTracks, a.note, a.vel, false); break;
+                case Kind::SynthOff: engine.SynthNoteOff(a.track - kNumDrumTracks); break;
+                case Kind::ChordOn:  engine.ChordAuditionOn(a.notes, a.count, a.vel); break;
+                case Kind::ChordOff: engine.ChordAuditionOff(); break;
+                case Kind::None: break;
+            }
         }
     }
 
@@ -231,6 +256,7 @@ private:
     Held held_[kMaxHeld];
     int heldN_ = 0;
     int chordKey_ = -1;                       // the white key whose chord sounds now
+    int soundNote_[kNumSynthTracks] = {-1, -1, -1};
     float lastVel_[kNumSynthTracks] = {0.8f, 0.8f, 0.8f};
 };
 

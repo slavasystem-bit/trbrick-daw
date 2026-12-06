@@ -14,5 +14,5 @@
 - Not yet: knobs, pads, track buttons and the Launchkey's screen (part 2); recording played notes into a pattern is not part of
   this. Not tried with a real Launchkey yet: the port names are matched by the words "launchkey" and "daw".
 - Keys sound with the transport stopped too (checked: the stopped audio path renders them).
-- Tests: 26 new `midi-keys` checks in `t8_selftest` (MIDI byte parsing, port names, chord table, mono synth, chords, drums,
-  panic, keys from another thread while the audio renders).
+- Tests: 31 new `midi-keys` checks in `t8_selftest` (MIDI byte parsing, port names, chord table, mono synth, chords, drums,
+  panic, notes that could hang (same number on two instruments, more than 16 keys), keys from another thread while the audio renders, 6 rounds).

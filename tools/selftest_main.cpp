@@ -9351,10 +9351,32 @@ int main(int argc, char** argv) {
         energy(kSampleRate);
         check(keys.HeldCount() == 0 && !app.engine.Synth(2).IsActive(), "midi-keys: All Notes Off from the device releases the held note");
 
+        {   // review of #98: nothing may sound that a release or a panic does not know about
+            auto sel = [&](int t) { app.seqCursorTrack = t; keys.SetTarget(kb.Build(app)); };
+            sel(kNumDrumTracks); keys.OnMessage(msg(0x90, 50, 100), app.engine, sm);           // the same note number on two instruments
+            sel(kNumDrumTracks + 1); keys.OnMessage(msg(0x91, 50, 100), app.engine, sm);
+            keys.OnMessage(msg(0x80, 50, 0), app.engine, sm); energy(kSampleRate * 2);
+            check(!app.engine.Synth(0).IsActive() && !app.engine.Synth(1).IsActive() && keys.HeldCount() == 0, "midi-keys: one key up releases its note on every instrument it sounds on");
+            sel(kChordTrackIndex); keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);         // a chord, then the same number on a synth
+            sel(kNumDrumTracks); keys.OnMessage(msg(0x99, 60, 100), app.engine, sm);
+            keys.OnMessage(msg(0x80, 60, 0), app.engine, sm); energy(kSampleRate * 3);
+            check(energy(4096) < 1e-3, "midi-keys: the chord ends too when its note number was also played on a synth");
+            sel(kNumDrumTracks); keys.OnMessage(msg(0x90, 30, 100), app.engine, sm);           // 17 keys: the first is forgotten
+            sel(kNumDrumTracks + 1); for (int i = 0; i < 16; ++i) keys.OnMessage(msg(0x90, 40 + i, 100), app.engine, sm);
+            energy(kSampleRate * 2);
+            check(!app.engine.Synth(0).IsActive(), "midi-keys: a key forgotten when more than 16 are held is released");
+            keys.Panic(app.engine, sm); energy(kSampleRate * 2);
+            check(!app.engine.Synth(1).IsActive() && keys.HeldCount() == 0, "midi-keys: a panic stops what sounds");
+            sel(kChordTrackIndex); keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);         // a sounding chord key forgotten
+            sel(kNumDrumTracks + 2); for (int i = 0; i < 16; ++i) keys.OnMessage(msg(0x90, 70 + i, 100), app.engine, sm);
+            keys.Panic(app.engine, sm); energy(kSampleRate * 3);
+            check(energy(4096) < 1e-3, "midi-keys: a forgotten chord key and a panic leave nothing sounding");
+        }
         // threads: keys from a MIDI thread while the screen changes the target and the audio thread renders under the scene lock
+        for (int round = 0; round < 6; ++round) {   // review of #98: the hang showed in 5 of 12 runs; several seeds per run
         std::atomic<bool> stop{false};
-        std::thread midiThread([&] {
-            uint32_t r = 12345;
+        std::thread midiThread([&, round] {
+            uint32_t r = 12345u + 7919u * static_cast<uint32_t>(round);
             for (int i = 0; i < 20000; ++i) {
                 r = r * 1664525u + 1013904223u;
                 const int note = 36 + static_cast<int>((r >> 8) % 36);
@@ -9375,7 +9397,8 @@ int main(int argc, char** argv) {
         energy(kSampleRate * 3);
         bool anySynth = false;
         for (int s2 = 0; s2 < kNumSynthTracks; ++s2) if (app.engine.Synth(s2).IsActive()) anySynth = true;
-        check(keys.HeldCount() == 0 && !anySynth && energy(4096) < 1e-3, "midi-keys: after keys from another thread and a panic nothing hangs");
+        check(keys.HeldCount() == 0 && !anySynth && energy(4096) < 1e-3, "midi-keys: after keys from another thread and a panic nothing hangs (round " + std::to_string(round + 1) + ")");
+        }
     }
     std::cout << "\n" << (failures == 0 ? "ALL CHECKS PASSED" : "FAILURES: " + std::to_string(failures)) << "\n";
     return failures == 0 ? 0 : 1;
