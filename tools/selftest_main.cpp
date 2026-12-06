@@ -38,6 +38,9 @@
 #include "SynthVoice.h"
 #include "app/AppState.h"
 #include "app/AudioSettings.h"
+#include "app/MidiKeyTarget.h"
+#include "platform/MidiPorts.h"
+#include <thread>
 #include <sstream>
 #include "app/MixLab.h"
 #include "core/ChordLab.h"
@@ -9234,6 +9237,133 @@ int main(int argc, char** argv) {
         check(a.ChordLabOpen() && !a.ToolOpen(AppState::Tool::MixLab), "c1: one tool at a time (opening another replaces it)");
         a.ToggleTool(AppState::Tool::ChordLab);
         check(a.tool == AppState::Tool::None, "c1: the same key closes the tool");
+    }
+
+    {   // Launchkey part 1: MIDI keys play the selected instrument (app/MidiKeys.h, platform/MidiPorts.h)
+        std::vector<MidiMsg> got;
+        MidiParser mp;
+        auto feed = [&](std::initializer_list<int> bytes) { std::vector<uint8_t> b; for (int x : bytes) b.push_back(static_cast<uint8_t>(x)); mp.Feed(b.data(), static_cast<int>(b.size()), [&](const MidiMsg& m) { got.push_back(m); }); };
+        feed({0x90, 60, 100, 62, 90});                                  // running status
+        check(got.size() == 2 && got[1].status == 0x90 && got[1].d1 == 62 && got[1].d2 == 90, "midi-keys: running status gives the second note");
+        got.clear(); feed({0x90, 64, 0xF8, 70});                         // a clock byte inside a message
+        check(got.size() == 1 && got[0].d1 == 64 && got[0].d2 == 70, "midi-keys: a clock byte inside a message is skipped");
+        got.clear(); feed({0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x06, 0x41, 0xF7, 0x80, 60, 0});
+        check(got.size() == 1 && got[0].Type() == 0x80 && got[0].d1 == 60, "midi-keys: a SysEx is skipped whole and the next message is read");
+        got.clear(); feed({0xF0, 0x01, 0x02, 0x90, 61, 50});             // an unterminated SysEx ends at the next status byte
+        check(got.size() == 1 && got[0].d1 == 61, "midi-keys: a status byte ends an unterminated SysEx");
+        got.clear(); feed({0xC0, 5, 0xB0, 74});
+        check(got.size() == 1 && got[0].Type() == 0xC0 && got[0].d1 == 5, "midi-keys: a program change has one data byte, a half message waits");
+        feed({20});
+        check(got.size() == 2 && got[1].Type() == 0xB0 && got[1].d1 == 74 && got[1].d2 == 20, "midi-keys: the rest of a message in the next packet completes it");
+
+        using midi::ClassifyPort; using midi::PortKind;
+        check(ClassifyPort("Launchkey Mini MK4 25 MIDI Out") == PortKind::Keys && ClassifyPort("Launchkey Mini MK4 25 DAW Out") == PortKind::Daw,
+              "midi-keys: the Launchkey's MIDI port is the keys, its DAW port the controls");
+        check(ClassifyPort("LAUNCHKEY MINI MK4 25 daw") == PortKind::Daw && ClassifyPort("APC mini mk2") == PortKind::None && ClassifyPort("IAC Driver Bus 1") == PortKind::None,
+              "midi-keys: names in any case; other devices are not listened to");
+
+        check(MidiKeyPlayer::WhiteDegree(60) == 0 && MidiKeyPlayer::WhiteDegree(62) == 1 && MidiKeyPlayer::WhiteDegree(71) == 6 && MidiKeyPlayer::WhiteDegree(61) < 0,
+              "midi-keys: C = I, D = II ... B = VII, black keys none");
+        check(MidiKeyPlayer::ChordOctaveOf(60) == 3 && MidiKeyPlayer::ChordOctaveOf(48) == 2 && MidiKeyPlayer::ChordOctaveOf(0) == 1 && MidiKeyPlayer::ChordOctaveOf(127) == 6,
+              "midi-keys: middle C plays the chords in CHORD LAB's octave, the octave follows the key, clamped");
+
+        AppState app; app.engine.Init(kSampleRate); app.sequencer.Init(&app.engine, &app.project);
+        app.SyncMixer(app.CurrentPattern());
+        SceneMutex& sm = app.sequencer.PatternMutex();
+        KeyTargetBuilder kb;
+        MidiKeyPlayer keys;
+        auto msg = [](int st, int d1, int d2) { MidiMsg m; m.status = static_cast<uint8_t>(st); m.d1 = static_cast<uint8_t>(d1); m.d2 = static_cast<uint8_t>(d2); return m; };
+        auto energy = [&](int frames) { std::vector<float> b(512 * 2); double e = 0; for (int f = 0; f < frames; f += 512) { app.engine.Render(b.data(), 512); for (float v : b) e += std::fabs(v); } return e; };
+
+        app.project.randomizerKeyRoot = 0; app.project.randomizerScale = 1;
+        KeyTarget kt = kb.Build(app);
+        const Chord c1 = BuildChord(0, 1, 1, false, 3), c5 = BuildChord(0, 1, 5, false, 3);
+        check(kt.chordCount[3 - KeyTarget::kChordOctLo][0] == c1.notes.size() && kt.chordNotes[3 - KeyTarget::kChordOctLo][0][0] == c1.notes[0] &&
+              kt.chordNotes[3 - KeyTarget::kChordOctLo][4][0] == c5.notes[0], "midi-keys: the chord table is CHORD LAB's diatonic triads of the project key");
+        app.project.randomizerKeyRoot = 9;
+        check(kb.Build(app).chordNotes[3 - KeyTarget::kChordOctLo][0][0] == BuildChord(9, 1, 1, false, 3).notes[0], "midi-keys: a new project key rebuilds the chords");
+        app.project.randomizerKeyRoot = 0;
+
+        // a synth: monophonic, the newest key sounds, releasing goes back to the key still held
+        app.seqCursorTrack = kNumDrumTracks;   // BASS
+        keys.SetTarget(kb.Build(app));
+        app.engine.Capture().Start();
+        keys.OnMessage(msg(0x90, 48, 100), app.engine, sm);
+        keys.OnMessage(msg(0x90, 55, 100), app.engine, sm);
+        check(app.engine.Synth(0).IsActive() && keys.HeldCount() == 2, "midi-keys: BASS sounds while keys are held");
+        keys.OnMessage(msg(0x80, 55, 0), app.engine, sm);
+        check(app.engine.Synth(0).IsActive() && keys.HeldCount() == 1, "midi-keys: releasing the newer key goes back to the one still held");
+        keys.OnMessage(msg(0x90, 48, 0), app.engine, sm);                // note on with velocity 0 = note off
+        energy(kSampleRate);
+        check(!app.engine.Synth(0).IsActive() && keys.HeldCount() == 0, "midi-keys: the last release stops the bass (no hanging note)");
+        bool bassLogged = false;
+        for (const auto& ev : app.engine.Capture().Events()) if (!ev.isDrum && !ev.isChord && ev.synthIndex == 0) bassLogged = true;
+        check(bassLogged, "midi-keys: played notes go through the engine like any note (a MIDI capture sees them)");
+
+        // a key held while the selection moves is released on the instrument it started on
+        app.seqCursorTrack = kNumDrumTracks + 1; keys.SetTarget(kb.Build(app));
+        keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);
+        app.seqCursorTrack = kChordTrackIndex; keys.SetTarget(kb.Build(app));
+        keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);
+        energy(kSampleRate);
+        check(!app.engine.Synth(1).IsActive(), "midi-keys: a key held across a change of instrument is released where it started");
+
+        // the chord track: white keys chords, black keys nothing
+        energy(kSampleRate * 2);
+        keys.OnMessage(msg(0x90, 61, 100), app.engine, sm);
+        check(keys.HeldCount() == 0 && energy(4096) < 1e-3, "midi-keys: a black key plays nothing on the chord track");
+        keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);
+        const double chordOn = energy(8192);
+        check(keys.HeldCount() == 1 && chordOn > 1.0, "midi-keys: a white key plays a chord on the chord track");
+        keys.OnMessage(msg(0x90, 67, 100), app.engine, sm);              // G = V replaces it
+        keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);                // the older key does not stop the newer chord
+        check(energy(8192) > 1.0, "midi-keys: releasing an older chord key keeps the newer chord");
+        keys.OnMessage(msg(0x80, 67, 0), app.engine, sm);
+        energy(kSampleRate * 3);
+        check(energy(4096) < 1e-3, "midi-keys: releasing the chord's key ends the chord");
+
+        // a drum: any key strikes it
+        app.engine.Capture().Start();
+        app.seqCursorTrack = static_cast<int>(DrumSlot::Snare); keys.SetTarget(kb.Build(app));
+        keys.OnMessage(msg(0x90, 40, 127), app.engine, sm);
+        keys.OnMessage(msg(0x90, 72, 60), app.engine, sm);
+        int snares = 0;
+        for (const auto& ev : app.engine.Capture().Events()) if (ev.isDrum && ev.drumSlot == DrumSlot::Snare) ++snares;
+        check(snares == 2 && keys.HeldCount() == 0, "midi-keys: every key strikes the selected drum");
+        app.engine.Capture().Stop();
+
+        // All Notes Off and Panic release everything
+        app.seqCursorTrack = kNumDrumTracks + 2; keys.SetTarget(kb.Build(app));
+        keys.OnMessage(msg(0x90, 50, 100), app.engine, sm);
+        keys.OnMessage(msg(0xB0, 123, 0), app.engine, sm);
+        energy(kSampleRate);
+        check(keys.HeldCount() == 0 && !app.engine.Synth(2).IsActive(), "midi-keys: All Notes Off from the device releases the held note");
+
+        // threads: keys from a MIDI thread while the screen changes the target and the audio thread renders under the scene lock
+        std::atomic<bool> stop{false};
+        std::thread midiThread([&] {
+            uint32_t r = 12345;
+            for (int i = 0; i < 20000; ++i) {
+                r = r * 1664525u + 1013904223u;
+                const int note = 36 + static_cast<int>((r >> 8) % 36);
+                keys.OnMessage(msg((r >> 20) & 1 ? 0x90 : 0x80, note, 1 + static_cast<int>((r >> 12) % 126)), app.engine, sm);
+            }
+            stop = true;
+        });
+        std::vector<float> ab(256 * 2);
+        int frame = 0;
+        while (!stop) {
+            app.seqCursorTrack = (frame++ / 3) % kNumTracks;
+            keys.SetTarget(kb.Build(app));
+            app.sequencer.RenderAndAdvance(ab.data(), 256, kSampleRate);
+            if (frame % 97 == 0) keys.Panic(app.engine, sm);
+        }
+        midiThread.join();
+        keys.Panic(app.engine, sm);
+        energy(kSampleRate * 3);
+        bool anySynth = false;
+        for (int s2 = 0; s2 < kNumSynthTracks; ++s2) if (app.engine.Synth(s2).IsActive()) anySynth = true;
+        check(keys.HeldCount() == 0 && !anySynth && energy(4096) < 1e-3, "midi-keys: after keys from another thread and a panic nothing hangs");
     }
     std::cout << "\n" << (failures == 0 ? "ALL CHECKS PASSED" : "FAILURES: " + std::to_string(failures)) << "\n";
     return failures == 0 ? 0 : 1;

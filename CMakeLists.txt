@@ -164,10 +164,14 @@ set(T8_UI_SOURCES
 add_executable(trbrick_daw
     src/main.cpp
     src/app/SynthParams.cpp
+    src/platform/MidiInput.cpp
     ${T8_UI_SOURCES}
 )
 target_include_directories(trbrick_daw PRIVATE src)
 target_link_libraries(trbrick_daw PRIVATE t8imgui)
+if(APPLE)   # MIDI input from the Launchkey (src/platform/MidiInput.cpp); other systems build an empty shell
+    target_link_libraries(trbrick_daw PRIVATE "-framework CoreMIDI" "-framework CoreFoundation")
+endif()
 t8_first_party(trbrick_daw)
 # imgui's SDL backends need the SDL2 headers; the app links SDL itself below
 if(TARGET SDL2::SDL2-static)
