@@ -9373,11 +9373,16 @@ int main(int argc, char** argv) {
             check(energy(4096) < 1e-3, "midi-keys: a forgotten chord key and a panic leave nothing sounding");
         }
         // threads: keys from a MIDI thread while the screen changes the target and the audio thread renders under the scene lock
-        for (int round = 0; round < 6; ++round) {   // review of #98: the hang showed in 5 of 12 runs; several seeds per run
+#ifdef T8_SANITIZED
+        const int kKeyRounds = 2, kKeyMsgs = 4000;    // the sanitizer job has a 45-minute limit; the Linux / macOS / TSan jobs run the full count
+#else
+        const int kKeyRounds = 6, kKeyMsgs = 20000;
+#endif
+        for (int round = 0; round < kKeyRounds; ++round) {   // review of #98: the hang showed in 5 of 12 runs; several seeds per run
         std::atomic<bool> stop{false};
         std::thread midiThread([&, round] {
             uint32_t r = 12345u + 7919u * static_cast<uint32_t>(round);
-            for (int i = 0; i < 20000; ++i) {
+            for (int i = 0; i < kKeyMsgs; ++i) {
                 r = r * 1664525u + 1013904223u;
                 const int note = 36 + static_cast<int>((r >> 8) % 36);
                 keys.OnMessage(msg((r >> 20) & 1 ? 0x90 : 0x80, note, 1 + static_cast<int>((r >> 12) % 126)), app.engine, sm);
