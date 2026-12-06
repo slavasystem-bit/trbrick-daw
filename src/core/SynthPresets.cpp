@@ -180,6 +180,9 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"TALKING BASS", "BASS", Drv(SubL(MakeWtPatch(2, 0.5f, 2500.0f, 0.35f, 0.1f, 0.2f, 0.004f, 0.2f, 0.9f, 0.1f, 1.0f, Wtp, 2.0f, 0.9f, Tri), 0.5f), 0.35f)});
         // LO-FI BASS (lo-fi hip-hop): soft triangle under a low filter with a lot of analog drift -- warm, muffled, slightly wobbly like an old tape
         e.push_back({"LO-FI BASS", "BASS", Drift(SubL(MakePatch(Tri, 300.0f, 0.1f, 0.2f, 0.006f, 0.4f, 0.6f, 0.15f, 0.3f, 0.03f, 1.0f, Pit, 0.4f, 0.006f, Sin), 0.45f), 0.6f)});
+        // 80s analog-soundtrack pack (dark synthwave film scores, Prophet / Mono-Poly / SH style): same engines, new voicings
+        // DARK SUB: two slightly detuned saws under a low 24 dB filter with a full sub octave -- the warm, heavy analog bass under a slow arpeggio
+        e.push_back({"DARK SUB", "BASS", Drift(SubL(F24(Osc2(MakePatch(Saw, 220.0f, 0.25f, 0.3f, 0.005f, 0.4f, 0.8f, 0.2f, 0.3f, 0.04f, 1.0f), Saw, 0, 8, 0.6f)), 0.6f), 0.25f)});
         // ============================== LEAD ==============================
         e.push_back({"SUPER SAW", "LEAD", Drift(Drv(Uni(MakePatch(Saw, 5500.0f, 0.15f, 0.25f, 0.01f, 0.3f, 0.8f, 0.25f, 0.4f, 0.0f, 0.8f), 5, 0.45f, 0.85f), 0.1f), 0.15f)});
         e.push_back({"DETUNED LEAD", "LEAD", Drv(Uni(F24(Osc2(MakePatch(Saw, 2600.0f, 0.25f, 0.4f, 0.005f, 0.3f, 0.75f, 0.2f, 0.3f, 0.0f, 0.9f), Saw, 0, 12, 0.7f)), 3, 0.3f, 0.6f), 0.1f)});
@@ -213,6 +216,12 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"LO-FI PAD", "PAD", Drift(Lfo(Uni(Osc2(MakePatch(Saw, 1100.0f, 0.1f, 0.15f, 0.6f, 1.0f, 0.75f, 1.2f, 0.8f, 0.0f, 0.7f), Tri, 0, 9, 0.5f), 2, 0.2f, 0.7f), Pit, 0.5f, 0.008f, Sin), 0.6f)});
         // SYNTHWAVE PAD: big bright five-voice saw pad with a fast-ish swell -- the 80s brass-pad wall of sound
         e.push_back({"SYNTHWAVE PAD", "PAD", Drift(Lfo(Osc2(Uni(MakePatch(Saw, 3800.0f, 0.15f, 0.2f, 0.35f, 1.0f, 0.8f, 1.2f, 0.8f, 0.0f, 0.75f), 5, 0.35f, 1.0f), Sq, -12, 0, 0.3f), Cut, 0.15f, 0.15f, Sin), 0.25f)});
+        // UPSIDE PAD (80s analog soundtrack): wide dark saws behind a low 24 dB filter, a sub-octave square, a very slow filter LFO -- an uneasy, breathing pad
+        e.push_back({"UPSIDE PAD", "PAD", Drift(Osc2(Uni(F24(MakePatch(Saw, 700.0f, 0.3f, 0.2f, 1.8f, 1.5f, 0.8f, 2.5f, 1.5f, 0.0f, 0.75f, Cut, 0.08f, 0.35f, Tri)), 3, 0.25f, 1.0f), Sq, -12, 6, 0.35f), 0.35f)});
+        // CHOIR TAPE (tape-replay choir): the FORMANT wavetable with a quick-ish attack, a slow pitch wow and strong drift -- a slightly unsteady "aah" from an old tape machine
+        e.push_back({"CHOIR TAPE", "PAD", Drift(Uni(MakeWtPatch(2, 0.25f, 3000.0f, 0.1f, 0.0f, 1.0f, 0.25f, 0.5f, 0.9f, 0.6f, 0.75f, Pit, 0.7f, 0.004f, Sin), 3, 0.12f, 0.8f), 0.4f)});
+        // BRASS 84 (soft synth brass): two saws with a gentle swell, the filter envelope giving the brassy "bwah" and a light vibrato -- for held chords
+        e.push_back({"BRASS 84", "PAD", Drift(Lfo(Uni(Osc2(MakePatch(Saw, 600.0f, 0.15f, 0.7f, 0.06f, 0.3f, 0.85f, 0.35f, 0.6f, 0.0f, 0.8f), Saw, 0, 8, 0.6f), 2, 0.15f, 0.7f), Pit, 5.0f, 0.004f, Sin), 0.25f)});
         // ============================== KEYS ==============================
         e.push_back({"FM EPIANO", "KEYS", ModEnv(MakeFmPatch(1, {{ FMOperator{1.0f, 0.55f}, FMOperator{1.0f, 0.35f}, FMOperator{1.0f, 0.3f}, FMOperator{14.0f, 0.1f} }}, 0.001f, 1.1f, 0.2f, 0.4f, 0.85f), 0.9f)});
         e.push_back({"FM BELL", "KEYS", ModEnv(MakeFmPatch(0, {{ FMOperator{1.0f, 0.5f}, FMOperator{3.5f, 0.5f}, FMOperator{1.0f, 0.25f}, FMOperator{7.0f, 0.12f} }}, 0.001f, 1.6f, 0.0f, 1.2f, 0.8f), 1.0f)});
@@ -243,6 +252,8 @@ const std::vector<SynthPresetData>& AllSynthPresets() {
         e.push_back({"DUB CHORD", "PLUCK", Key(Uni(F24(MakePatch(Saw, 900.0f, 0.3f, 0.5f, 0.003f, 0.6f, 0.0f, 0.3f, 0.5f, 0.0f, 0.9f)), 3, 0.12f, 0.45f), 0.3f)});
         // FUTURE CHORD (future bass): wide supersaw stab with a long-ish decay -- best with PUMP on the chord track
         e.push_back({"FUTURE CHORD", "PLUCK", Key(Drv(Uni(Osc2(MakePatch(Saw, 2400.0f, 0.2f, 0.55f, 0.003f, 0.6f, 0.0f, 0.3f, 0.45f, 0.0f, 0.85f), Saw, 12, 7, 0.35f), 5, 0.45f, 1.0f), 0.1f), 0.3f)});
+        // ARP 80s (80s analog soundtrack): saw + square with a little resonance; a very slow free-running filter LFO opens and closes the arpeggio over many bars
+        e.push_back({"ARP 80s", "PLUCK", Key(Drift(Osc2(MakePatch(Saw, 900.0f, 0.45f, 0.35f, 0.002f, 0.25f, 0.35f, 0.15f, 0.2f, 0.0f, 0.9f, Cut, 0.06f, 0.5f, Tri), Sq, 0, 7, 0.5f), 0.2f), 0.4f)});
         // ============================== FX ==============================
         e.push_back({"NOISE SWEEP", "FX", Nz(Lfo(MakePatch(Sin, 1500.0f, 0.5f, 0.0f, 0.5f, 0.5f, 1.0f, 0.8f, 0.5f, 0.0f, 0.8f), Cut, 0.25f, 0.9f, Saw), 0.9f)});
         e.push_back({"WIND", "FX", Nz(Lfo(MakePatch(Sin, 1200.0f, 0.6f, 0.0f, 1.2f, 0.5f, 1.0f, 1.5f, 0.5f, 0.0f, 0.7f), Cut, 0.12f, 0.6f, Sin), 1.0f)});
