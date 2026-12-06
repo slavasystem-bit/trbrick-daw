@@ -8,7 +8,8 @@
 //   Shift held + top pads = LIVE scenes 1-8 (a press = a click on the scene pad: launch on the LAUNCH grid, or what CLICK / DECKS say)
 //   Shift held + low pads = chord bank 1-8 (a press = a click on the chord slot); the lights follow the mode
 //   < >       = the previous / next instrument (like Cmd+Left / Right)
-//   screen    = while a knob turns: its name and value; else the instrument, its sound engine, the scene and the tempo.
+//   screen    = while a knob turns: its name and value; while Shift is held: what the pads mean and what plays; else the
+//               instrument, its sound engine, the scene and the tempo (mockup launchkey_oled, approved 2026-12-06).
 //
 // Protocol (Novation's Launchkey MK4 programmer's reference v2; the button / pad / knob numbers come from Ardour's Launchkey 4
 // driver because the reference prints those tables as pictures). Not yet checked against a real device.
@@ -267,7 +268,14 @@ public:
             ShowKnob(lk::ReadKnob(app, track, k), k);
             return;
         }
-        if (type == 0xB0 && (m.d1 == lk::kShiftCc || m.d1 == lk::kShiftCcAlt)) { shift_ = m.d2 > 0; return; }
+        if (type == 0xB0 && (m.d1 == lk::kShiftCc || m.d1 == lk::kShiftCcAlt)) {
+            const bool down = m.d2 > 0;
+            if (down == shift_) return;
+            shift_ = down;
+            if (down) { shiftText_.clear(); ShowShift(app); }   // approved mockup launchkey_oled: a hint while Shift is held
+            else Out(lk::ConfigureDisplay(0x21, 0x00));         // 00h cancels the global temporary display: back to the screen at rest
+            return;
+        }
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {
             const int dir = m.d1 == lk::kTrackRightCc ? 1 : -1;
             app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
@@ -330,6 +338,7 @@ public:
             Light(8 + c, lk::kPadLow0 + c, col, flash);
         }
         }
+        if (shift_) ShowShift(app);   // what plays can change while Shift is held
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const Pattern& pat = app.CurrentPattern();
         const Track& tr = pat.tracks[static_cast<size_t>(t)];
@@ -366,6 +375,23 @@ private:
         Out(lk::PadLight(note, colour, false));
         if (flash) Out(lk::PadLight(note, lk::kOff, true));   // flashes between the steady colour and off
     }
+    // While Shift is held (approved mockup launchkey_oled): what the pads mean now and what plays. Sent only when it changes.
+    void ShowShift(AppState& app) {
+        const Sequencer& sq = app.sequencer;
+        char l2[32], l3[32];
+        const int scene = sq.IsPlaying() ? sq.PlayPatternIndex() : app.project.currentPattern;
+        if (scene >= 0 && scene < kNumLiveScenes) std::snprintf(l2, sizeof l2, "TOP  SCENE > %02d", scene + 1); else std::snprintf(l2, sizeof l2, "TOP  SCENES 1-8");
+        if (app.project.chordBankOn) std::snprintf(l3, sizeof l3, "LOW  CHORD > %d", std::clamp(sq.ChordSceneCur(), 0, kNumChordScenes - 1) + 1);
+        else std::snprintf(l3, sizeof l3, "LOW  CHORDS 1-8");
+        const std::string all = std::string(l2) + "\n" + l3;
+        if (all == shiftText_) return;
+        const bool first = shiftText_.empty();
+        shiftText_ = all;
+        if (first) Out(lk::ConfigureDisplay(0x21, 0x02));
+        Out(lk::DisplayText(0x21, 0, "SHIFT: PADS", false));
+        Out(lk::DisplayText(0x21, 1, l2, false));
+        Out(lk::DisplayText(0x21, 2, l3, true));
+    }
     void ShowKnob(const lk::Knob& kn, int k) {
         Out(lk::DisplayText(0x15 + k, 0, kn.name, false));
         Out(lk::DisplayText(0x15 + k, 1, kn.text, true));
@@ -374,6 +400,7 @@ private:
     Send send_;
     bool connected_ = false;
     bool shift_ = false;          // Shift is held: the pads are scenes (top) and chords (bottom)
+    std::string shiftText_;       // the Shift hint as last sent ("" = not shown)
     std::array<int, 16> padSent_{};
     std::string restText_;
     int undoKnob_ = -1, undoTrack_ = -1;

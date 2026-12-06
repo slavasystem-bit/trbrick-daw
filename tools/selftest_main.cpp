@@ -9494,8 +9494,10 @@ int main(int argc, char** argv) {
         dk.Handle(note(lk::kPadTop0 + 7, 100), app, 85.2);
         check(app.seqCursorTrack == kChordTrackIndex && app.project.currentPattern == curScene, "launchkey: a pad with no instrument does nothing");
         app.sequencer.Stop();
+        sent.clear();
         dk.Handle(cc(lk::kShiftCc, 127), app, 89.0);
-        check(dk.ShiftHeld(), "launchkey: Shift down is seen");
+        bool hint = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x21 && (b[8] & 0x40)) hint = true;
+        check(dk.ShiftHeld() && hint, "launchkey: Shift down is seen and the screen shows what the pads mean now");
         dk.Handle(note(lk::kPadTop0 + 2, 100), app, 90.0);
         check((app.sequencer.PlayPatternIndex() == 2 || app.project.currentPattern == 2) && app.seqCursorTrack == kChordTrackIndex, "launchkey: Shift + top pad 3 = a click on scene 3 (the instrument stays)");
         dk.Handle(note(lk::kPadLow0 + 4, 100), app, 91.0);
@@ -9512,7 +9514,9 @@ int main(int argc, char** argv) {
         check(amber, "launchkey: with Shift the edited chord slot is amber like on the screen");
         sent.clear(); dk.Update(app);
         check(sent.empty(), "launchkey: nothing is sent again while nothing changes");
+        sent.clear();
         dk.Handle(cc(lk::kShiftCc, 0), app, 93.0);
+        check(!sent.empty() && sent.back() == lk::ConfigureDisplay(0x21, 0x00), "launchkey: Shift up takes the hint away");
         sent.clear(); dk.Update(app);
         bool selLit = false, otherDim = false;
         for (const Bytes& b : sent) {
