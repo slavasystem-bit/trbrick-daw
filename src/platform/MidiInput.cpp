@@ -32,6 +32,9 @@ struct MidiInput::Impl {
     struct Conn { MIDIUniqueID id = 0; MIDIEndpointRef ep = 0; PortKind kind = PortKind::None; std::string name; };
     MIDIClientRef client = 0;
     MIDIPortRef port = 0;
+    MIDIPortRef outPort = 0;
+    MIDIEndpointRef dawOut = 0;      // the Launchkey's DAW destination (0 = none)
+    MIDIUniqueID dawOutId = 0;
     Handler handler = nullptr;
     void* ctx = nullptr;
     std::vector<Conn> conns;
@@ -67,6 +70,7 @@ bool MidiInput::Start(Handler handler, void* ctx) {
         MIDIClientDispose(impl_->client); impl_->client = 0; impl_->port = 0;
         return false;
     }
+    if (MIDIOutputPortCreate(impl_->client, CFSTR("TR-Brick Out"), &impl_->outPort) != noErr) impl_->outPort = 0;   // input still works
     impl_->setupChanged.store(true);
     return true;
 }
@@ -74,10 +78,12 @@ bool MidiInput::Start(Handler handler, void* ctx) {
 void MidiInput::Stop() {
     if (!impl_ || !impl_->client) return;
     if (impl_->port) MIDIPortDispose(impl_->port);   // no Read call after this returns
+    if (impl_->outPort) MIDIPortDispose(impl_->outPort);
     MIDIClientDispose(impl_->client);
-    impl_->port = 0; impl_->client = 0;
+    impl_->port = 0; impl_->outPort = 0; impl_->client = 0;
+    impl_->dawOut = 0; impl_->dawOutId = 0;
     impl_->conns.clear();
-    connected_.clear(); hasKeys_ = hasDaw_ = false;
+    connected_.clear(); hasKeys_ = hasDaw_ = hasDawOut_ = false;
 }
 
 bool MidiInput::Poll(bool force) {
@@ -116,6 +122,25 @@ bool MidiInput::Poll(bool force) {
         now.push_back(w);
     }
     impl_->conns = now;
+    {   // the DAW destination (for DAW mode, pad lights, the screen)
+        MIDIEndpointRef found = 0; MIDIUniqueID foundId = 0;
+        const ItemCount nd = MIDIGetNumberOfDestinations();
+        for (ItemCount i = 0; i < nd && !found; ++i) {
+            MIDIEndpointRef ep = MIDIGetDestination(i);
+            if (!ep) continue;
+            SInt32 offline = 0;
+            if (MIDIObjectGetIntegerProperty(ep, kMIDIPropertyOffline, &offline) == noErr && offline) continue;
+            if (ClassifyPort(EndpointName(ep)) != PortKind::Daw) continue;
+            MIDIUniqueID id = 0;
+            if (MIDIObjectGetIntegerProperty(ep, kMIDIPropertyUniqueID, &id) != noErr) continue;
+            found = ep; foundId = id;
+        }
+        if (found != impl_->dawOut || foundId != impl_->dawOutId) {
+            impl_->dawOut = found; impl_->dawOutId = foundId; changed = true;
+            if (found) std::fprintf(stderr, "MIDI: sending to \"%s\"\n", EndpointName(found).c_str());
+        }
+        hasDawOut_ = impl_->dawOut != 0 && impl_->outPort != 0;
+    }
     if (!changed) return false;
     hasKeys_ = hasDaw_ = false;
     connected_.clear();
@@ -125,6 +150,16 @@ bool MidiInput::Poll(bool force) {
         if (connected_.empty()) connected_ = c.name;
     }
     return true;
+}
+
+bool MidiInput::SendDaw(const uint8_t* bytes, int len) {
+    if (!impl_->outPort || !impl_->dawOut || !bytes || len <= 0 || len > 1024) return false;
+    Byte buf[1100];
+    MIDIPacketList* list = reinterpret_cast<MIDIPacketList*>(buf);
+    MIDIPacket* pkt = MIDIPacketListInit(list);
+    pkt = MIDIPacketListAdd(list, sizeof buf, pkt, 0, static_cast<ByteCount>(len), bytes);
+    if (!pkt) return false;
+    return MIDISend(impl_->outPort, impl_->dawOut, list) == noErr;
 }
 
 } // namespace t8::midi
@@ -140,6 +175,7 @@ MidiInput::~MidiInput() { Stop(); }
 bool MidiInput::Start(Handler, void*) { return false; }
 void MidiInput::Stop() {}
 bool MidiInput::Poll(bool) { return false; }
+bool MidiInput::SendDaw(const uint8_t*, int) { return false; }
 } // namespace t8::midi
 
 #endif

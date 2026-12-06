@@ -13,6 +13,7 @@
 #include "app/AppState.h"
 #include "app/AudioSettings.h"
 #include "app/MidiKeyTarget.h"
+#include "app/LaunchkeyDaw.h"
 #include "platform/MidiInput.h"
 #include "ui_desktop/DesktopTheme.h"
 #include "ui_desktop/Shell.h"
@@ -52,16 +53,20 @@ using namespace t8;
 using namespace t8::desktop;
 
 namespace {
-// Launchkey part 1: the keys play the selected instrument (app/MidiKeys.h). Everything here is used on CoreMIDI's thread.
+// Launchkey: the keys play the selected instrument on CoreMIDI's thread (app/MidiKeys.h, part 1); the pads, knobs and buttons of
+// the DAW port wait in a ring for the screen thread (app/LaunchkeyDaw.h, part 2).
 struct MidiContext {
     MidiKeyPlayer keys;
-    MidiParser keysParser;     // only CoreMIDI's thread touches it
+    MidiParser keysParser;     // only CoreMIDI's thread touches the two parsers
+    MidiParser dawParser;
+    MidiMsgRing dawRing;       // CoreMIDI's thread writes, the screen reads
     AudioEngine* engine = nullptr;
     SceneMutex* scene = nullptr;
 };
 void OnMidiBytes(void* ctx, midi::PortKind kind, const uint8_t* bytes, int len) {
     MidiContext* m = static_cast<MidiContext*>(ctx);
-    if (kind != midi::PortKind::Keys) return;   // the DAW port (pads, knobs, buttons) is not used yet
+    if (kind == midi::PortKind::Daw) { m->dawParser.Feed(bytes, len, [m](const MidiMsg& msg) { m->dawRing.Push(msg); }); return; }
+    if (kind != midi::PortKind::Keys) return;
     m->keysParser.Feed(bytes, len, [m](const MidiMsg& msg) { m->keys.OnMessage(msg, *m->engine, *m->scene); });
 }
 } // namespace
@@ -370,6 +375,7 @@ int main(int argc, char** argv) {
     KeyTargetBuilder keyTargetBuilder;
     midiCtx.keys.SetTarget(keyTargetBuilder.Build(app));
     midi::MidiInput midiIn;
+    LaunchkeyDaw launchkey;
     const bool midiOn = midiIn.Start(&OnMidiBytes, &midiCtx);
     double midiRescanTimer = 2.0;   // the first frame looks for devices at once
 
@@ -447,8 +453,15 @@ int main(int argc, char** argv) {
             if (force) midiRescanTimer = 0.0;
             if (midiIn.Poll(force)) {
                 if (!midiIn.HasKeys()) midiCtx.keys.Panic(app.engine, app.sequencer.PatternMutex());   // a note held while unplugged stops
-                app.SetStatus(midiIn.HasKeys() ? "LAUNCHKEY CONNECTED: ITS KEYS PLAY THE SELECTED INSTRUMENT" : "LAUNCHKEY DISCONNECTED");
+                if (midiIn.HasDawOut() && !launchkey.Connected()) launchkey.Connect([&midiIn](const uint8_t* b, int n) { midiIn.SendDaw(b, n); });
+                else if (!midiIn.HasDawOut() && launchkey.Connected()) launchkey.Disconnect();
+                const bool any = midiIn.HasKeys() || midiIn.HasDaw();
+                app.SetStatus(!any ? "LAUNCHKEY DISCONNECTED" : launchkey.Connected() ? "LAUNCHKEY CONNECTED: KEYS, KNOBS, PADS AND < > WORK" : "LAUNCHKEY CONNECTED: ITS KEYS PLAY THE SELECTED INSTRUMENT");
             }
+            MidiMsg dm;   // part 2: pads, knobs, buttons (each takes the scene lock itself)
+            const double nowSec = static_cast<double>(SDL_GetTicks64()) / 1000.0;
+            while (midiCtx.dawRing.Pop(dm)) launchkey.Handle(dm, app, nowSec);
+            launchkey.Update(app);   // pad lights and the screen at rest, sent only when they change
         }
         if (app.statusMessageTimer > 0.0f) app.statusMessageTimer -= static_cast<float>(dt);
         {
@@ -565,6 +578,7 @@ int main(int argc, char** argv) {
     }
     // (no save at exit: the window close / Cmd+Q asked "Save / Don't Save / Cancel" when something was unsaved)
 
+    launchkey.Release();   // the Launchkey back to its own mode
     midiIn.Stop();   // no MIDI callback after this
     midiCtx.keys.Panic(app.engine, app.sequencer.PatternMutex());
     if (audioDev != 0) SDL_CloseAudioDevice(audioDev);

@@ -1,0 +1,410 @@
+#pragma once
+// Launchkey Mini MK4, part 2: the knobs, pads, track buttons and screen, in the Launchkey's DAW mode (map approved by the person,
+// December 2026):
+//   8 knobs   = FILTER, RESO, REVERB, DELAY, ATTACK, DECAY, SUSTAIN, RELEASE of the selected instrument
+//               (a drum: TUNE, DECAY, REVERB, DELAY; a knob with nothing to turn shows "-" on the screen)
+//   pads      = select an instrument: top row KICK SNARE CLAP CLOSED HH OPEN HH PERC, bottom row BASS SYNTH 2 SYNTH 3 CHORD SAMPLER
+//               (changed by the person on 2026-12-06; each lit in its own colour, the selected one bright)
+//   pad page  = the pad bank buttons: UP = the instruments (above), DOWN = scenes and chords (review of #99: the firmware keeps
+//               Shift + pad for its own knob / pad modes, so Shift is not used):
+//                 top pads = LIVE scenes 1-8 (a press = a click on the scene pad: launch on the LAUNCH grid, or what CLICK / DECKS say)
+//                 low pads = chord bank 1-8 (a press = a click on the chord slot); the lights and the screen follow the page
+//   < >       = the previous / next instrument (like Cmd+Left / Right)
+//   screen    = while a knob turns: its name and value; else the instrument, its sound engine, the scene and the tempo, or on the
+//               scenes page what the pads mean and what plays (mockup launchkey_oled, approved 2026-12-06).
+//
+// Protocol (Novation's Launchkey MK4 programmer's reference v2; the button / pad / knob numbers come from Ardour's Launchkey 4
+// driver because the reference prints those tables as pictures). Not yet checked against a real device.
+//
+// Threads: the pad / knob / button messages arrive on CoreMIDI's thread and wait in a MidiMsgRing (one writer, one reader, no lock);
+// everything else here runs on the screen thread, under the scene lock while it changes the project.
+#include "app/AppState.h"
+#include "app/MidiKeys.h"
+#include "ui_desktop/MixerSync.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace t8 {
+
+// One writer (CoreMIDI's thread), one reader (the screen). A full ring drops the newest message (256 is ~1 s of fast knob turns).
+class MidiMsgRing {
+public:
+    bool Push(const MidiMsg& m) {
+        const unsigned h = head_.load(std::memory_order_relaxed), t = tail_.load(std::memory_order_acquire);
+        if (h - t >= kSize) return false;
+        buf_[h & (kSize - 1)] = m;
+        head_.store(h + 1, std::memory_order_release);
+        return true;
+    }
+    bool Pop(MidiMsg& m) {
+        const unsigned t = tail_.load(std::memory_order_relaxed), h = head_.load(std::memory_order_acquire);
+        if (t == h) return false;
+        m = buf_[t & (kSize - 1)];
+        tail_.store(t + 1, std::memory_order_release);
+        return true;
+    }
+private:
+    static constexpr unsigned kSize = 256;   // a power of two
+    std::array<MidiMsg, kSize> buf_{};
+    std::atomic<unsigned> head_{0}, tail_{0};
+};
+
+namespace lk {
+
+using Bytes = std::vector<uint8_t>;
+constexpr uint8_t kSysex[] = {0xF0, 0x00, 0x20, 0x29, 0x02, 0x13};   // Novation, Launchkey Mini MK4 (0x14 = the full-size MK4)
+
+// Incoming, DAW port
+constexpr int kKnobCc0 = 0x55;        // knobs 1-8: CC 55h-5Ch (relative: 64 = no move, 65 = one step clockwise, 63 = one back)
+constexpr int kPadTop0 = 0x60;        // top pads: notes 60h-67h
+constexpr int kPadLow0 = 0x70;        // bottom pads: notes 70h-77h
+constexpr int kTrackLeftCc = 0x67, kTrackRightCc = 0x66;
+constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;   // the pad bank buttons (Ardour's Up / Down)
+// The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
+inline int PadTrack(int pad) {
+    if (pad >= 0 && pad < kNumDrumTracks) return pad;
+    if (pad >= 8 && pad < 8 + kNumSynthTracks + 2) return kNumDrumTracks + (pad - 8);
+    return -1;
+}
+
+// Novation palette (velocity of a pad note). Unchecked on the MK4's pads.
+constexpr int kOff = 0, kDimWhite = 1, kWhite = 3, kAmber = 9, kAmberDim = 11, kGreen = 21, kGreenDim = 23, kPurple = 53, kPurpleDim = 55;
+// Each instrument's pad colour (bright when selected; the palette's darker shade of the same colour, +2, when not).
+constexpr int kTrackColour[kNumTracks] = {5, 9, 13, 17, 21, 37, 45, 49, 53, 57, 3};
+inline int TrackPadColour(int track, bool selected) {
+    const int c = kTrackColour[std::clamp(track, 0, kNumTracks - 1)];
+    return c == kWhite ? (selected ? kWhite : kDimWhite) : (selected ? c : c + 2);
+}
+
+inline Bytes DawMode(bool on) { return {0x9F, 0x0C, static_cast<uint8_t>(on ? 0x7F : 0x00)}; }
+inline Bytes PadLayoutDaw() { return {0xB6, 0x1D, 0x02}; }
+inline Bytes KnobModePlugin() { return {0xB6, 0x1E, 0x02}; }
+inline Bytes KnobsRelative() { return {0xB6, 0x45, 0x7F}; }
+// Display layout of a target (20h = the screen at rest, 15h-1Ch = the knobs): 1 = two lines (name, value), 2 = three lines.
+inline Bytes ConfigureDisplay(int target, int config) {
+    Bytes b(std::begin(kSysex), std::end(kSysex));
+    b.push_back(0x04); b.push_back(static_cast<uint8_t>(target & 0x7F)); b.push_back(static_cast<uint8_t>(config & 0x7F)); b.push_back(0xF7);
+    return b;
+}
+// One text field of a target; `show` (bit 6 of the field byte) brings the target up on the screen with what it holds now.
+inline Bytes DisplayText(int target, int field, const std::string& text, bool show) {
+    Bytes b(std::begin(kSysex), std::end(kSysex));
+    b.push_back(0x06); b.push_back(static_cast<uint8_t>(target & 0x7F));
+    b.push_back(static_cast<uint8_t>((field & 0x3F) | (show ? 0x40 : 0)));
+    int n = 0;
+    for (char c : text) {
+        if (n >= 16) break;   // the reference gives no limit per line; 16 characters fit a 128-pixel line
+        const unsigned char u = static_cast<unsigned char>(c);
+        b.push_back(u >= 0x20 && u <= 0x7E ? u : static_cast<uint8_t>('?'));
+        ++n;
+    }
+    b.push_back(0xF7);
+    return b;
+}
+// A pad's light: channel 1 = steady, channel 2 = flashing (with the steady colour, one beat per period).
+inline Bytes PadLight(int note, int colour, bool flash) { return {static_cast<uint8_t>(flash ? 0x91 : 0x90), static_cast<uint8_t>(note & 0x7F), static_cast<uint8_t>(colour & 0x7F)}; }
+
+// ---- the 8 knobs of the selected instrument ----
+struct Knob {
+    const char* name = "-";
+    bool active = false;
+    float norm = 0.0f;      // where it stands, 0..1
+    std::string text = "-";
+};
+
+inline std::string TrackName(const Track& t) { return (t.type == TrackType::Synth && t.slotIndex == 0) ? std::string("Bass") : t.name; }
+inline bool AsciiOnly(const std::string& s) { for (char c : s) if (static_cast<unsigned char>(c) >= 0x80) return false; return true; }
+inline std::string Upper(std::string s) { for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return s; }
+
+inline float LogNorm(float v, float lo, float hi) { return std::clamp(std::log(std::max(v, lo) / lo) / std::log(hi / lo), 0.0f, 1.0f); }
+inline float LogFrom(float n, float lo, float hi) { return lo * std::pow(hi / lo, std::clamp(n, 0.0f, 1.0f)); }
+inline float SqrtNorm(float v, float hi) { return std::sqrt(std::clamp(v / hi, 0.0f, 1.0f)); }
+inline float SqrtFrom(float n, float hi) { const float c = std::clamp(n, 0.0f, 1.0f); return c * c * hi; }
+inline std::string Hz(float f) { char b[24]; if (f >= 1000.0f) std::snprintf(b, sizeof b, "%.1f kHz", f / 1000.0f); else std::snprintf(b, sizeof b, "%d Hz", static_cast<int>(f + 0.5f)); return b; }
+inline std::string Ms(float sec) { char b[24]; if (sec >= 1.0f) std::snprintf(b, sizeof b, "%.2f s", sec); else std::snprintf(b, sizeof b, "%d ms", static_cast<int>(sec * 1000.0f + 0.5f)); return b; }
+inline std::string Pct(float v) { char b[16]; std::snprintf(b, sizeof b, "%d%%", static_cast<int>(v * 100.0f + 0.5f)); return b; }
+
+enum class KnobOwner { Drum, Synth, Chord, Sampler };
+inline KnobOwner OwnerOf(int track) {
+    if (track < kNumDrumTracks) return KnobOwner::Drum;
+    if (track == kChordTrackIndex) return KnobOwner::Chord;
+    if (track == kSamplerTrackIndex) return KnobOwner::Sampler;
+    return KnobOwner::Synth;
+}
+
+// Synth / chord ranges are the ones of the sound panel (SynthParams.cpp): CUTOFF 100..18000 Hz, RESO 0..0.99, ATTACK 1 ms..2 s,
+// DECAY / RELEASE 10 ms..2 s; the sampler's are its own (CUTOFF 20 Hz..OPEN, ATTACK 0..2 s, DECAY / RELEASE up to 4 s, RELEASE top = END).
+inline Knob ReadKnob(AppState& app, int track, int k) {
+    Knob r;
+    static const char* kNames[8] = {"FILTER", "RESO", "REVERB", "DELAY", "ATTACK", "DECAY", "SUSTAIN", "RELEASE"};
+    r.name = kNames[std::clamp(k, 0, 7)];
+    Pattern& pat = app.CurrentPattern();
+    const Track& tr = pat.tracks[static_cast<size_t>(std::clamp(track, 0, kNumTracks - 1))];
+    if (k == 2 || k == 3) {
+        const float v = k == 2 ? tr.reverbSend : tr.delaySend;
+        r.active = true; r.norm = v; r.text = Pct(v);
+        return r;
+    }
+    const KnobOwner o = OwnerOf(track);
+    if (o == KnobOwner::Drum) {
+        if (k == 0) { r.name = "TUNE"; r.active = true; r.norm = (tr.drumTune + 24.0f) / 48.0f; char b[16]; std::snprintf(b, sizeof b, "%+d st", static_cast<int>(std::lround(tr.drumTune))); r.text = b; }
+        else if (k == 1) { r.name = "DECAY"; r.active = true; r.norm = (tr.drumDecay - 0.25f) / 1.75f; r.text = Pct(tr.drumDecay); }
+        return r;
+    }
+    if (o == KnobOwner::Sampler) {
+        const SamplerPatch& sp = pat.samplerPatch;
+        r.active = true;
+        switch (k) {
+            case 0: {   // the words of the panel's CutoffText: OPEN at the top for low-pass, OFF at the bottom for HIGH 12
+                const bool hp = sp.filterType == 3;
+                r.norm = LogNorm(sp.cutoffHz, 20.0f, kSamplerFilterOpenHz);
+                r.text = (!hp && sp.cutoffHz >= kSamplerFilterOpenHz) ? std::string("OPEN") : (hp && sp.cutoffHz <= 20.0f) ? std::string("OFF") : Hz(sp.cutoffHz);
+                break;
+            }
+            case 1: r.norm = sp.resonance / 0.99f; r.text = Pct(sp.resonance); break;
+            case 4: r.norm = SqrtNorm(sp.attackMs, 2000.0f); r.text = Ms(sp.attackMs / 1000.0f); break;
+            case 5: r.norm = SqrtNorm(sp.envDecay, 4.0f); r.text = Ms(sp.envDecay); break;
+            case 6: r.norm = sp.sustain; r.text = Pct(sp.sustain); break;
+            default:   // read with the scale TurnKnob writes with (review of #99: else up and down moved by different amounts)
+                r.norm = sp.ReleaseIsEnd() ? 1.0f : std::min(SqrtNorm(sp.release, kSamplerReleaseEnd * 0.98f), 0.99f);
+                r.text = sp.ReleaseIsEnd() ? std::string("END") : Ms(sp.release); break;
+        }
+        return r;
+    }
+    const SynthPatch& p = app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
+    if ((k == 0 || k == 1) && p.engineType == SynthEngineType::FM) return r;   // FM has no filter
+    r.active = true;
+    switch (k) {
+        case 0: r.norm = LogNorm(p.cutoffHz, 100.0f, 18000.0f); r.text = Hz(p.cutoffHz); break;
+        case 1: r.norm = p.resonance / 0.99f; r.text = Pct(p.resonance); break;
+        case 4: r.norm = SqrtNorm(p.attack, 2.0f); r.text = Ms(p.attack); break;
+        case 5: r.norm = SqrtNorm(p.decay, 2.0f); r.text = Ms(p.decay); break;
+        case 6: r.norm = p.sustain; r.text = Pct(p.sustain); break;
+        default: r.norm = SqrtNorm(p.release, 2.0f); r.text = Ms(p.release); break;
+    }
+    return r;
+}
+
+// Turns knob k of `track` by `delta` detents (one detent = 1/100 of the knob's travel; a drum's TUNE moves one semitone).
+// Returns false when the knob has nothing to turn. The caller holds the scene lock and pushes the undo step.
+inline bool TurnKnob(AppState& app, int track, int k, int delta) {
+    track = std::clamp(track, 0, kNumTracks - 1);
+    const Knob cur = ReadKnob(app, track, k);
+    if (!cur.active || delta == 0) return false;
+    const float n = std::clamp(cur.norm + delta * 0.01f, 0.0f, 1.0f);
+    Pattern& pat = app.CurrentPattern();
+    Track& tr = pat.tracks[static_cast<size_t>(track)];
+    if (k == 2) { desktop::SetChannelValue(app, track, &ChannelMix::reverbSend, n); return true; }
+    if (k == 3) { desktop::SetChannelValue(app, track, &ChannelMix::delaySend, n); return true; }
+    const KnobOwner o = OwnerOf(track);
+    if (o == KnobOwner::Drum) {
+        if (k == 0) tr.drumTune = std::clamp(std::round(tr.drumTune) + static_cast<float>(delta), -24.0f, 24.0f);
+        else tr.drumDecay = std::clamp(0.25f + n * 1.75f, 0.25f, 2.0f);
+        return true;
+    }
+    if (o == KnobOwner::Sampler) {
+        SamplerPatch sp = pat.samplerPatch;
+        switch (k) {
+            case 0: sp.cutoffHz = n >= 0.999f ? kSamplerFilterOpenHz : LogFrom(n, 20.0f, kSamplerFilterOpenHz); break;
+            case 1: sp.resonance = std::clamp(n * 0.99f, 0.0f, 0.99f); break;
+            case 4: sp.attackMs = SqrtFrom(n, 2000.0f); break;
+            case 5: sp.envDecay = std::clamp(SqrtFrom(n, 4.0f), 0.005f, 4.0f); break;
+            case 6: sp.sustain = n; break;
+            default: sp.release = n >= 0.999f ? kSamplerReleaseEnd : std::clamp(SqrtFrom(n, kSamplerReleaseEnd * 0.98f), 0.005f, kSamplerReleaseEnd * 0.98f); break;
+        }
+        app.PutSampleTarget(-1, sp);
+        return true;
+    }
+    const bool chord = o == KnobOwner::Chord;
+    SynthPatch& p = app.EditedPatch(chord, track - kNumDrumTracks);
+    switch (k) {
+        case 0: p.cutoffHz = std::clamp(LogFrom(n, 100.0f, 18000.0f), 100.0f, 18000.0f); break;
+        case 1: p.resonance = std::clamp(n * 0.99f, 0.0f, 0.99f); break;
+        case 4: p.attack = std::clamp(SqrtFrom(n, 2.0f), 0.001f, 2.0f); break;
+        case 5: p.decay = std::clamp(SqrtFrom(n, 2.0f), 0.01f, 2.0f); break;
+        case 6: p.sustain = n; break;
+        default: p.release = std::clamp(SqrtFrom(n, 2.0f), 0.01f, 2.0f); break;
+    }
+    app.PushEditedPatchToEngine(chord, track - kNumDrumTracks);
+    return true;
+}
+
+} // namespace lk
+
+class LaunchkeyDaw {
+public:
+    using Send = std::function<void(const uint8_t*, int)>;
+
+    // The DAW port appeared: switch the Launchkey into DAW mode, pads to the DAW layout, knobs to relative, screens to our layouts.
+    void Connect(Send send) {
+        send_ = std::move(send);
+        connected_ = true;
+        padSent_.fill(-1);
+        restText_.clear();
+        Out(lk::DawMode(true));
+        Out(lk::PadLayoutDaw());
+        Out(lk::KnobModePlugin());
+        Out(lk::KnobsRelative());
+        Out(lk::ConfigureDisplay(0x20, 0x02));                         // at rest: three lines
+        for (int k = 0; k < 8; ++k) Out(lk::ConfigureDisplay(0x15 + k, 0x01));   // a knob: its name, its value
+    }
+    // The port went away (nothing can be sent to it).
+    void Disconnect() { connected_ = false; send_ = nullptr; }
+    // Quitting: the Launchkey goes back to its own (standalone) mode.
+    void Release() { if (connected_) Out(lk::DawMode(false)); Disconnect(); }
+    bool Connected() const { return connected_; }
+    bool ScenesPage() const { return scenesPage_; }
+
+    // One message from the DAW port. Screen thread; takes the scene lock itself.
+    void Handle(const MidiMsg& m, AppState& app, double now) {
+        SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        const int type = m.Type();
+        if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
+            const int k = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
+            const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            if (delta == 0) return;
+            const lk::Knob before = lk::ReadKnob(app, track, k);
+            if (before.active) {
+                if (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8) app.PushUndo();   // one undo step per turn of a knob
+                undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
+                lk::TurnKnob(app, track, k, delta);
+            }
+            ShowKnob(lk::ReadKnob(app, track, k), k);
+            return;
+        }
+        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc)) {
+            const bool scenes = m.d1 == lk::kPageDownCc;
+            if (scenes != scenesPage_) {
+                scenesPage_ = scenes;
+                restText_.clear();   // the screen at rest changes with the page
+                app.SetStatus(scenes ? "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)" : "LAUNCHKEY PADS: INSTRUMENTS");
+            }
+            return;
+        }
+        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {
+            const int dir = m.d1 == lk::kTrackRightCc ? 1 : -1;
+            app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
+            app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])));
+            return;
+        }
+        if (type == 0x90 && m.d2 > 0 && !scenesPage_) {   // a pad selects its instrument
+            const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
+            const int t = lk::PadTrack(pad);
+            if (t >= 0) {
+                app.seqCursorTrack = t;
+                app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(t)])));
+            }
+            return;
+        }
+        if (type == 0x90 && m.d2 > 0) {   // the scenes page: scenes and chords
+            if (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) {
+                const int scene = m.d1 - lk::kPadTop0;
+                if (app.sequencer.IsSongModeActive()) { app.SelectScenePad(scene, false, false); desktop::LaunchOrSwitchScene(app, scene); }   // like a click in CHAIN
+                else app.ScenePadInput(scene, AppState::PadGesture::Click);
+                return;
+            }
+            if (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) {
+                app.LaunchChordScene(m.d1 - lk::kPadLow0);
+                return;
+            }
+        }
+    }
+
+    // Once per frame: the pads' lights and the screen at rest, sent only when they change.
+    void Update(AppState& app) {
+        if (!connected_) return;
+        SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        const Sequencer& sq = app.sequencer;
+        const bool playing = sq.IsPlaying();
+        const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        if (!scenesPage_) {   // instruments
+            for (int pad = 0; pad < 16; ++pad) {
+                const int t = lk::PadTrack(pad);
+                Light(pad, pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8, t < 0 ? lk::kOff : lk::TrackPadColour(t, t == sel), false);
+            }
+        } else {
+        for (int i = 0; i < 8; ++i) {   // scenes
+            const bool hasNotes = SceneHasNotes(app.project.patterns[static_cast<size_t>(i)]);
+            int col = hasNotes ? lk::kGreenDim : lk::kOff;
+            bool flash = false;
+            if (i == app.project.currentPattern) col = lk::kWhite;
+            if (playing && sq.PlayPatternIndex() == i) col = lk::kGreen;
+            if (playing && sq.PendingScene() == i) { col = lk::kGreen; flash = true; }
+            Light(i, lk::kPadTop0 + i, col, flash);
+        }
+        for (int c = 0; c < 8; ++c) {   // chord bank (the screen's colours: amber = edited, purple = sounding)
+            const bool bank = app.project.chordBankOn, empty = app.ChordSceneEmpty(c);
+            int col = empty ? lk::kOff : lk::kPurpleDim;
+            bool flash = false;
+            if (bank && c == app.project.chordSceneEdit) col = lk::kAmber;
+            if (bank && sq.ChordSceneCur() == c && !empty) col = lk::kPurple;
+            if (bank && sq.PendingChordScene() == c) { col = lk::kPurple; flash = true; }
+            if (!bank) col = empty ? lk::kOff : lk::kDimWhite;
+            Light(8 + c, lk::kPadLow0 + c, col, flash);
+        }
+        }
+        const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const Pattern& pat = app.CurrentPattern();
+        const Track& tr = pat.tracks[static_cast<size_t>(t)];
+        std::string line1 = lk::Upper(lk::TrackName(tr));
+        const lk::KnobOwner o = lk::OwnerOf(t);
+        if (o == lk::KnobOwner::Synth || o == lk::KnobOwner::Chord) {
+            const SynthPatch& p = app.EditedPatch(o == lk::KnobOwner::Chord, t - kNumDrumTracks);
+            line1 += std::string(" ") + SynthEngineTypeName(p.engineType);
+        }
+        char l2[32], l3[32];
+        const int scene = std::clamp(AppState::IsBrickSlot(app.project.currentPattern) ? app.project.liveScene : app.project.currentPattern, 0, kNumLiveScenes - 1);
+        std::snprintf(l2, sizeof l2, "SCENE %02d %s", scene + 1, lk::AsciiOnly(pat.name) ? lk::Upper(pat.name).c_str() : "");   // a Cyrillic name would be ???s
+        std::snprintf(l3, sizeof l3, "%d BPM %s", static_cast<int>(std::lround(playing ? sq.PlayBpm() : pat.bpm)), playing ? "PLAY" : "STOP");
+        if (scenesPage_) {   // approved mockup launchkey_oled (its Shift screen): what the pads mean now and what plays
+            const int ps = playing ? sq.PlayPatternIndex() : scene;
+            line1 = "PADS: SCN+CHORD";
+            if (ps >= 0 && ps < kNumLiveScenes) std::snprintf(l2, sizeof l2, "TOP  SCENE > %02d", ps + 1); else std::snprintf(l2, sizeof l2, "TOP  SCENES 1-8");
+            if (app.project.chordBankOn) std::snprintf(l3, sizeof l3, "LOW  CHORD > %d", std::clamp(sq.ChordSceneCur(), 0, kNumChordScenes - 1) + 1);
+            else std::snprintf(l3, sizeof l3, "LOW  CHORDS 1-8");
+        }
+        const std::string rest = line1 + "\n" + l2 + "\n" + l3;
+        if (rest != restText_) {
+            restText_ = rest;
+            Out(lk::DisplayText(0x20, 0, line1, false));
+            Out(lk::DisplayText(0x20, 1, l2, false));
+            Out(lk::DisplayText(0x20, 2, l3, true));
+        }
+    }
+
+    static bool SceneHasNotes(const Pattern& p) {
+        for (const Track& t : p.tracks) for (const Step& s : t.steps) if (s.active) return true;
+        return false;
+    }
+
+private:
+    void Out(const lk::Bytes& b) { if (send_ && !b.empty()) send_(b.data(), static_cast<int>(b.size())); }
+    void Light(int idx, int note, int colour, bool flash) {
+        const int key = colour | (flash ? 0x80 : 0);
+        if (padSent_[static_cast<size_t>(idx)] == key) return;
+        padSent_[static_cast<size_t>(idx)] = key;
+        // flashing: steady off on channel 1, the colour on channel 2 (a velocity-0 note on channel 2 could read as a note off)
+        Out(lk::PadLight(note, flash ? lk::kOff : colour, false));
+        if (flash) Out(lk::PadLight(note, colour, true));
+    }
+    void ShowKnob(const lk::Knob& kn, int k) {
+        Out(lk::DisplayText(0x15 + k, 0, kn.name, false));
+        Out(lk::DisplayText(0x15 + k, 1, kn.text, true));
+    }
+
+    Send send_;
+    bool connected_ = false;
+    bool scenesPage_ = false;     // the pad page: false = instruments, true = scenes (top) and chords (bottom)
+    std::array<int, 16> padSent_{};
+    std::string restText_;
+    int undoKnob_ = -1, undoTrack_ = -1;
+    double undoAt_ = -100.0;
+};
+
+} // namespace t8

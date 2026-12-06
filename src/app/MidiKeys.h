@@ -18,6 +18,7 @@
 #include "core/Sequencer.h"
 #include "core/Types.h"
 #include <array>
+#include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -118,6 +119,7 @@ public:
     // Releases everything the keys hold (device unplugged, app closing). Any thread, but NEVER with the scene lock held
     // (runMu_ is taken before the scene lock).
     void Panic(AudioEngine& engine, SceneMutex& scene) {
+        assert(!scene.HeldByThisThread());   // review of #98: from inside a panel this would deadlock with the MIDI thread
         std::lock_guard<std::mutex> order(runMu_);
         PanicOrdered(engine, scene);
     }
