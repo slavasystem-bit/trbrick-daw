@@ -9494,36 +9494,51 @@ int main(int argc, char** argv) {
         dk.Handle(note(lk::kPadTop0 + 7, 100), app, 85.2);
         check(app.seqCursorTrack == kChordTrackIndex && app.project.currentPattern == curScene, "launchkey: a pad with no instrument does nothing");
         app.sequencer.Stop();
-        sent.clear();
-        dk.Handle(cc(lk::kShiftCc, 127), app, 89.0);
-        bool hint = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x21 && (b[8] & 0x40)) hint = true;
-        check(dk.ShiftHeld() && hint, "launchkey: Shift down is seen and the screen shows what the pads mean now");
+        dk.Update(app); sent.clear();
+        dk.Handle(cc(lk::kPageDownCc, 127), app, 89.0);
+        dk.Update(app);
+        bool hint = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20 && std::string(b.begin() + 9, b.end() - 1) == "PADS: SCN+CHORD") hint = true;
+        check(dk.ScenesPage() && hint, "launchkey: DOWN turns the pads into scenes and chords, the screen says so");
         dk.Handle(note(lk::kPadTop0 + 2, 100), app, 90.0);
-        check((app.sequencer.PlayPatternIndex() == 2 || app.project.currentPattern == 2) && app.seqCursorTrack == kChordTrackIndex, "launchkey: Shift + top pad 3 = a click on scene 3 (the instrument stays)");
+        check((app.sequencer.PlayPatternIndex() == 2 || app.project.currentPattern == 2) && app.seqCursorTrack == kChordTrackIndex, "launchkey: scenes page: top pad 3 = a click on scene 3 (the instrument stays)");
         dk.Handle(note(lk::kPadLow0 + 4, 100), app, 91.0);
-        check(app.project.chordBankOn && app.project.chordSceneEdit == 4, "launchkey: Shift + bottom pad 5 = chord bank slot 5 (the bank turns on)");
+        check(app.project.chordBankOn && app.project.chordSceneEdit == 4, "launchkey: scenes page: bottom pad 5 = chord bank slot 5 (the bank turns on)");
         dk.Handle(note(lk::kPadLow0 + 5, 0), app, 92.0);
         check(app.project.chordSceneEdit == 4, "launchkey: a pad release does nothing");
         // lights and the screen at rest, only on change
         sent.clear();
-        dk.Update(app);   // Shift still held: scenes and chords
+        dk.Disconnect(); dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); }); sent.clear();
+        dk.Update(app);   // still the scenes page: scenes and chords
         int lights = 0; bool rest = false;
         for (const Bytes& b : sent) { if (b.size() == 3 && (b[0] == 0x90 || b[0] == 0x91)) ++lights; if (b.size() > 8 && b[6] == 0x06 && b[7] == 0x20) rest = true; }
         check(lights >= 16 && rest, "launchkey: the first update lights all 16 pads and writes the screen at rest");
         bool amber = false; for (const Bytes& b : sent) if (b == lk::PadLight(lk::kPadLow0 + 4, lk::kAmber, false)) amber = true;
-        check(amber, "launchkey: with Shift the edited chord slot is amber like on the screen");
+        check(amber, "launchkey: on the scenes page the edited chord slot is amber like on the screen");
         sent.clear(); dk.Update(app);
         check(sent.empty(), "launchkey: nothing is sent again while nothing changes");
         sent.clear();
-        dk.Handle(cc(lk::kShiftCc, 0), app, 93.0);
-        check(!sent.empty() && sent.back() == lk::ConfigureDisplay(0x21, 0x00), "launchkey: Shift up takes the hint away");
+        dk.Handle(cc(lk::kPageUpCc, 127), app, 93.0);
         sent.clear(); dk.Update(app);
         bool selLit = false, otherDim = false;
         for (const Bytes& b : sent) {
             if (b == lk::PadLight(lk::kPadLow0 + 3, lk::TrackPadColour(kChordTrackIndex, true), false)) selLit = true;
             if (b == lk::PadLight(lk::kPadTop0 + 0, lk::TrackPadColour(0, false), false)) otherDim = true;
         }
-        check(!dk.ShiftHeld() && selLit && otherDim, "launchkey: Shift up: the pads show the instruments again, the selected one bright");
+        check(!dk.ScenesPage() && selLit && otherDim, "launchkey: UP: the pads show the instruments again, the selected one bright");
+        {   // review of #99: the sampler's RELEASE moves the same both ways and reaches END; HIGH 12 says OFF at the bottom
+            app.seqCursorTrack = kSamplerTrackIndex;
+            app.CurrentPattern().samplerPatch.release = 1.0f;
+            const float n0 = lk::ReadKnob(app, kSamplerTrackIndex, 7).norm;
+            dk.Handle(cc(0x55 + 7, 65), app, 200.0); const float up = lk::ReadKnob(app, kSamplerTrackIndex, 7).norm - n0;
+            dk.Handle(cc(0x55 + 7, 63), app, 200.1); const float down = lk::ReadKnob(app, kSamplerTrackIndex, 7).norm - n0;
+            check(std::fabs(up - 0.01f) < 0.002f && std::fabs(down) < 0.002f, "launchkey: sampler RELEASE: one detent up and back lands where it started");
+            for (int i = 0; i < 150; ++i) dk.Handle(cc(0x55 + 7, 65), app, 201.0);
+            check(app.CurrentPattern().samplerPatch.ReleaseIsEnd(), "launchkey: turning RELEASE slowly up reaches END");
+            app.CurrentPattern().samplerPatch.filterType = 3; app.CurrentPattern().samplerPatch.cutoffHz = 20.0f;
+            check(lk::ReadKnob(app, kSamplerTrackIndex, 0).text == "OFF", "launchkey: HIGH 12 at the bottom says OFF like the panel");
+            app.CurrentPattern().samplerPatch.cutoffHz = kSamplerFilterOpenHz;
+            check(lk::ReadKnob(app, kSamplerTrackIndex, 0).text != "OPEN", "launchkey: HIGH 12 at the top is not OPEN");
+        }
         check(lk::TrackPadColour(0, true) != lk::TrackPadColour(1, true) && lk::TrackPadColour(0, true) != lk::TrackPadColour(0, false), "launchkey: each instrument its own colour, selected brighter");
         dk.Release();
         check(!dk.Connected(), "launchkey: quitting leaves DAW mode");
