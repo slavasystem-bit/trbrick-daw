@@ -9300,6 +9300,18 @@ int main(int argc, char** argv) {
         for (const auto& ev : app.engine.Capture().Events()) if (!ev.isDrum && !ev.isChord && ev.synthIndex == 0) bassLogged = true;
         check(bassLogged, "midi-keys: played notes go through the engine like any note (a MIDI capture sees them)");
 
+        {   // the person asked: keys must sound with the transport stopped (LIVE not playing): the audio callback path, stopped
+            check(!app.sequencer.IsPlaying(), "midi-keys: (setup) the transport is stopped");
+            app.seqCursorTrack = kNumDrumTracks; keys.SetTarget(kb.Build(app));
+            std::vector<float> sb(512 * 2);
+            for (int i = 0; i < 40; ++i) app.sequencer.RenderAndAdvance(sb.data(), 512, kSampleRate);   // let any tail die
+            keys.OnMessage(msg(0x90, 45, 110), app.engine, sm);
+            double e = 0;
+            for (int i = 0; i < 16; ++i) { app.sequencer.RenderAndAdvance(sb.data(), 512, kSampleRate); for (float v : sb) e += std::fabs(v); }
+            check(e > 1.0, "midi-keys: a key is heard with the transport stopped (what the audio callback renders when LIVE is not playing)");
+            keys.OnMessage(msg(0x80, 45, 0), app.engine, sm);
+            energy(kSampleRate);
+        }
         // a key held while the selection moves is released on the instrument it started on
         app.seqCursorTrack = kNumDrumTracks + 1; keys.SetTarget(kb.Build(app));
         keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);

@@ -13,5 +13,6 @@
   so a note never meets a half-written patch; the screen thread only publishes what the keys play. Nothing runs on the audio thread.
 - Not yet: knobs, pads, track buttons and the Launchkey's screen (part 2); recording played notes into a pattern is not part of
   this. Not tried with a real Launchkey yet: the port names are matched by the words "launchkey" and "daw".
-- Tests: 24 new `midi-keys` checks in `t8_selftest` (MIDI byte parsing, port names, chord table, mono synth, chords, drums,
+- Keys sound with the transport stopped too (checked: the stopped audio path renders them).
+- Tests: 26 new `midi-keys` checks in `t8_selftest` (MIDI byte parsing, port names, chord table, mono synth, chords, drums,
   panic, keys from another thread while the audio renders).
