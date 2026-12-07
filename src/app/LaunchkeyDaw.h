@@ -87,7 +87,10 @@ constexpr int kOff = 0, kDimWhite = 1, kWhite = 3, kAmber = 9, kAmberDim = 11, k
 // entry nearest to the instrument's colour on the screen (TrackColor: kick red, snare yellow, clap pink, closed HH cyan, open HH
 // blue, perc silver, bass teal, synth 2 green, synth 3 lime, chord violet, sampler orange). The exact colour follows as RGB
 // (PadRgb); the palette note stays first in case the RGB message is not taken. (Mac test of 2026-12-07: match the screen.)
-constexpr int kTrackColour[kNumTracks] = {5, 13, 57, 37, 41, 3, 33, 21, 17, 49, 9};
+// Mac test of 2026-12-07: the RGB message did not change the pads (the pads showed these palette colours), and bass / synth 2 /
+// synth 3 looked blue / green / lime instead of the person's green / light green / yellow. Now the palette entries the person named
+// for each instrument: top red, yellow, pink, light blue, blue, white; bottom green, light green, yellow, purple, orange.
+constexpr int kTrackColour[kNumTracks] = {5, 13, 57, 37, 41, 3, 21, 17, 13, 49, 9};
 inline int TrackPadColour(int track, bool selected) {
     const int c = kTrackColour[std::clamp(track, 0, kNumTracks - 1)];
     return c == kWhite ? (selected ? kWhite : kDimWhite) : (selected ? c : c + 2);
@@ -783,7 +786,7 @@ private:
         // flashing: steady off on channel 1, the colour on channel 2 (a velocity-0 note on channel 2 could read as a note off)
         Out(lk::PadLight(note, flash ? lk::kOff : colour, false));
         if (flash) Out(lk::PadLight(note, colour, true));
-        if (rgb[0] >= 0 && !flash) Out(lk::PadRgb(note, rgb));   // the exact colour of the screen over the nearest palette one
+        if (rgb[0] >= 0 && !flash && kSendPadRgb) Out(lk::PadRgb(note, rgb));   // off: the device did not take it (Mac test 2026-12-07)
     }
     void TempScreen(const std::string& a, const std::string& b, double now) {   // two lines on the global temporary screen for a moment
         Out(lk::ConfigureDisplay(0x21, 0x01));
@@ -811,6 +814,7 @@ private:
                            : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN + ENVELOPE / SAMPLE. FUNC = KNOBS 2");
         TempScreen(page ? "KNOBS 2: FX" : "KNOBS 1: SOUND", page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..", now);
     }
+    static constexpr bool kSendPadRgb = false;   // the RGB pad message (padID = the DAW note, assumed) changed nothing on a Mini
     void DropPicture() { heldTrack_ = -1; picKnob_ = -1; resendKnob_ = -1; restText_.clear(); }
     void ShowKnob(const lk::Knob& kn, int k, bool show) {
         const int target = 0x15 + k;

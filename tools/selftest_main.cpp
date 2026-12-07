@@ -9738,11 +9738,15 @@ int main(int argc, char** argv) {
                   "launchkey: the palette fallback is the nearest colour (kick red, snare yellow, chord violet, sampler orange)");
             dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); });
             app.seqCursorTrack = kChordTrackIndex; sent.clear(); dk.Update(app, 900.0);
-            bool rgbSel = false, rgbOther = false;
-            for (const Bytes& b : sent) { if (b == lk::PadRgb(lk::kPadLow0 + 3, chordRgb)) rgbSel = true; if (b == lk::PadRgb(lk::kPadTop0, lk::TrackPadRgb(0, false))) rgbOther = true; }
-            check(rgbSel && rgbOther, "launchkey: the instruments page sends each pad its RGB colour, the selected one bright");
+            bool palSel = false, palBass = false, noRgb = true;
+            for (const Bytes& b : sent) {
+                if (b == lk::PadLight(lk::kPadLow0 + 3, 49, false)) palSel = true;
+                if (b == lk::PadLight(lk::kPadLow0 + 0, 21 + 2, false)) palBass = true;
+                if (b.size() > 7 && b[0] == 0xF0 && b[6] == 0x01 && b[7] == 0x43) noRgb = false;
+            }
+            check(palSel && palBass && noRgb, "launchkey: the pads in the person's palette colours (chord purple, bass green, dimmer), no RGB message");
             sent.clear(); dk.Update(app, 900.1);
-            check(sent.empty(), "launchkey: the RGB colours are not sent again while nothing changes");
+            check(sent.empty(), "launchkey: the pad colours are not sent again while nothing changes");
             // Mac test of 2026-12-07: PLAY / REC did nothing
             app.sequencer.Stop();
             dk.Handle(cc(lk::kPlayCc, 127), app, 901.0); dk.Handle(cc(lk::kPlayCc, 0), app, 901.1);
