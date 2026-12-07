@@ -56,12 +56,13 @@ void HandleShortcuts(AppState& app) {
                 return;
             }
             if (!mg.armed.Empty() && (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
-                int l = 0, k = 0;
-                if (mg.map.Find(mg.armed.key, &l, &k)) {
+                const std::string tag = mg.map.TagOf(mg.armed.key);
+                const char* what = mg.armed.button ? "PAD" : "KNOB";
+                if (!tag.empty()) {
                     mg.map.Forget(mg.armed.key); mg.dirty = true;
-                    mg.message = midimap::KnobTag(l, k) + " IS THE LAUNCHKEY'S OWN KNOB AGAIN";
+                    mg.message = tag + " IS THE LAUNCHKEY'S OWN " + what + " AGAIN";
                 } else {
-                    mg.message = mg.armed.label + " HAS NO LAUNCHKEY KNOB";
+                    mg.message = mg.armed.label + " HAS NO LAUNCHKEY " + what;
                 }
                 for (ImGuiKey key : {ImGuiKey_Delete, ImGuiKey_Backspace}) ImGui::SetKeyOwner(key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockThisFrame);
                 return;

@@ -8,9 +8,11 @@
 //   Delete forgets the armed knob's Launchkey knob, Esc or Cmd+M leave the mode. Right-click on a knob (outside the mode):
 //   Learn MIDI knob... / Forget MIDI knob.
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "Visual.h"
 #include "app/MidiMap.h"
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace t8::desktop::midilearn {
@@ -79,18 +81,57 @@ inline void Overlay(const std::string& key, ImVec2 a, ImVec2 b) {
         if (armed) dl->AddRect(a, b, vis::kAccent, 5.0f, 0, 2.0f);
         return;
     }
-    int layer = 0, knob = 0;
-    const bool bound = g.map.Find(key, &layer, &knob);
+    const std::string tagOf = g.map.TagOf(key);
+    const bool bound = !tagOf.empty();
     dl->AddRectFilled(a, b, armed ? vis::kArmedTint : vis::kLearnTint, 5.0f);
     dl->AddRect(a, b, armed ? vis::kAccent : vis::kLearnLine, 5.0f, 0, armed ? 2.0f : 1.0f);
     if (bound || armed) {   // the Launchkey tag at the top right
-        const std::string tag = armed ? std::string("...") : midimap::KnobTag(layer, knob);
+        const std::string tag = armed ? std::string("...") : tagOf;
         const float fs = vis::kMinTextPt;
         const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, 1000.0f, 0.0f, tag.c_str());
         const ImVec2 t0(b.x - ts.x - 6.0f, a.y - ts.y * 0.6f), t1(b.x, a.y + ts.y * 0.4f + 2.0f);   // half above the knob: the caption stays readable
         dl->AddRectFilled(t0, t1, armed ? vis::kAccent : vis::kLearn, 3.0f);
         dl->AddText(ImGui::GetFont(), fs, ImVec2(t0.x + 3.0f, t0.y + 1.0f), vis::kLearnInk, tag.c_str());
     }
+}
+
+// The key of a button: its ImGui id. A button drawn by hand after the item (a chord slot) calls Overlay(ButtonKey(id), ...) again
+// once it has drawn itself, so the blue stays on top.
+inline std::string ButtonKey(ImGuiID id) { char b[16]; std::snprintf(b, sizeof b, "b:%08x", static_cast<unsigned>(id)); return b; }
+
+// A button just submitted (ImGui::Button is the last item; `clicked` = what it returned). Pads (MIDI LEARN part 2): returns true
+// when a learned Launchkey pad pressed it, so the caller acts as on a click. In MIDI MAP mode a click only picks the button and
+// the caller gets false. `name` = the name in the map ("SCENE 01"; nullptr = the label up to "##"). A button inside a window that
+// asks something (a popup) is never learned; a greyed-out button ignores its pad. No right-click menu here: many buttons have their
+// own (scene pads, group buttons), so a pad is learned in MIDI MAP mode or in Settings > MIDI Map...
+inline bool Button(const char* label, bool clicked, const char* name = nullptr) {
+    if (ImGui::GetCurrentWindowRead() != nullptr && (ImGui::GetCurrentWindowRead()->Flags & ImGuiWindowFlags_Popup)) return clicked;
+    midimap::State& g = midimap::G();
+    Ctx& c = C();
+    const std::string key = ButtonKey(ImGui::GetItemID());
+    std::string nm;
+    const char* idPart = std::strstr(label, "###");   // "QUEUED###FILL": the label changes, the name stays FILL
+    if (name != nullptr) nm = name;
+    else if (idPart != nullptr) nm = idPart + 3;
+    else for (const char* p = label; *p && !(p[0] == '#' && p[1] == '#'); ++p) nm += *p;
+    while (!nm.empty() && nm.back() == ' ') nm.pop_back();
+    if (nm.empty()) nm = "BUTTON";
+    g.Saw(key, nm, "");
+    Overlay(key, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    const bool disabled = (GImGui->LastItemData.ItemFlags & ImGuiItemFlags_Disabled) != 0;
+    if (g.on) {
+        // a greyed-out button (GO when nothing waits) can still be picked: its pad works once it lights up
+        const bool pick = clicked || (disabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseReleased(ImGuiMouseButton_Left));
+        if (pick) {
+            midimap::Binding nb;
+            nb.key = key; nb.label = nm; nb.area = c.area; nb.tab = c.tab; nb.tool = c.tool; nb.button = true;
+            g.Arm(nb, false);
+            g.message = "MIDI MAP: " + nm + " IS WAITING - PRESS A PAD ON THE LAUNCHKEY";
+        }
+        return false;
+    }
+    const bool pad = g.TakePress(key);
+    return clicked || (pad && !disabled);
 }
 
 // The key of a value field: its ImGui id (the same every launch for the same field in the same place).
@@ -108,8 +149,9 @@ inline std::string FieldLabel(const char* id) {
 // The info line while MIDI MAP is on (the shell calls it before the line is drawn).
 inline std::string ModeText() {
     const midimap::State& g = midimap::G();
-    if (!g.armed.Empty()) return "MIDI MAP: " + g.armed.label + " is waiting: turn a knob on the Launchkey   Delete: forget its knob   Esc or Cmd+M: done";
-    return "MIDI MAP: click any blue knob, then turn a knob on the Launchkey   Esc or Cmd+M: done   Settings > MIDI Map...: the whole map";
+    if (!g.armed.Empty())
+        return "MIDI MAP: " + g.armed.label + (g.armed.button ? " is waiting: press a pad on the Launchkey   Delete: forget its pad" : " is waiting: turn a knob on the Launchkey   Delete: forget its knob") + "   Esc or Cmd+M: done";
+    return "MIDI MAP: click any blue knob or button, then turn a knob / press a pad on the Launchkey   Esc or Cmd+M: done   Settings > MIDI Map...: the whole map";
 }
 
 // The right-click menu of a knob (the shell draws it once per frame, so its popup id is the shell's own).
@@ -119,16 +161,17 @@ inline void DrawMenu() {
     if (c.openMenu) { ImGui::OpenPopup("##midilearnmenu"); c.openMenu = false; }
     if (ImGui::BeginPopup("##midilearnmenu")) {
         ImGui::TextDisabled("%s", c.menu.label.c_str());
-        if (ImGui::Selectable("Learn MIDI knob...")) {
+        const bool pad = c.menu.button;
+        if (ImGui::Selectable(pad ? "Learn MIDI pad..." : "Learn MIDI knob...")) {
             g.Arm(c.menu, true);
-            g.message = c.menu.label + " IS WAITING - TURN A KNOB ON THE LAUNCHKEY";
+            g.message = c.menu.label + (pad ? " IS WAITING - PRESS A PAD ON THE LAUNCHKEY" : " IS WAITING - TURN A KNOB ON THE LAUNCHKEY");
         }
-        int l = 0, k = 0;
-        if (g.map.Find(c.menu.key, &l, &k)) {
-            const std::string f = "Forget MIDI knob (" + midimap::KnobTag(l, k) + ")";
+        const std::string tag = g.map.TagOf(c.menu.key);
+        if (!tag.empty()) {
+            const std::string f = std::string(pad ? "Forget MIDI pad (" : "Forget MIDI knob (") + tag + ")";
             if (ImGui::Selectable(f.c_str())) {
                 g.map.Forget(c.menu.key); g.dirty = true;
-                g.message = midimap::KnobTag(l, k) + " IS THE LAUNCHKEY'S OWN KNOB AGAIN";
+                g.message = tag + (pad ? " IS THE LAUNCHKEY'S OWN PAD AGAIN" : " IS THE LAUNCHKEY'S OWN KNOB AGAIN");
             }
         }
         ImGui::EndPopup();

@@ -738,7 +738,7 @@ void BottomPanel::DrawLive(AppState& app) {
         ImGui::SameLine(0, kGap);
         const bool pending = app.LiveFillPending();
         const bool active = app.LiveFillActive();
-        const char* lbl = pending ? "QUEUED" : active ? "PLAYING" : "FILL";
+        const char* lbl = pending ? "QUEUED###FILL" : active ? "PLAYING###FILL" : "FILL###FILL";
         if (ToggleButton(lbl, pending || active, kGo, TogglePlaying())) {
             if (pending) app.CancelLiveFill(); else app.ArmLiveFill();
         }
@@ -788,7 +788,7 @@ void BottomPanel::DrawLive(AppState& app) {
         ImGui::SameLine(0, kGap);
         bool pending = app.sequencer.IsRiserPending();
         bool active = app.engine.Risers().AnyActive();
-        const char* lbl = pending ? "QUEUED" : active ? "PLAYING" : "RISER";
+        const char* lbl = pending ? "QUEUED###RISER" : active ? "PLAYING###RISER" : "RISER###RISER";
         if (ToggleButton(lbl, pending || active, kGo, TogglePlaying())) {
             if (pending) app.CancelPendingRiser(); else app.TriggerRiser();
         }

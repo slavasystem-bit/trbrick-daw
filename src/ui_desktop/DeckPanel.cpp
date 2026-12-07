@@ -107,9 +107,9 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
     } else {
         const bool queued = app.DeckGoQueued();
         char lbl[40];
-        if (app.deckGoWaiting) std::snprintf(lbl, sizeof(lbl), "WAIT KIT###deckgo");
-        else if (queued) std::snprintf(lbl, sizeof(lbl), "IN %.1f###deckgo", app.sequencer.BeatsUntilLaunch());
-        else std::snprintf(lbl, sizeof(lbl), "GO > B###deckgo");
+        if (app.deckGoWaiting) std::snprintf(lbl, sizeof(lbl), "WAIT KIT###GO DECK B");
+        else if (queued) std::snprintf(lbl, sizeof(lbl), "IN %.1f###GO DECK B", app.sequencer.BeatsUntilLaunch());
+        else std::snprintf(lbl, sizeof(lbl), "GO > B###GO DECK B");
         const float gw = 84.0f;
         ImGui::SameLine(o.x + w - gw - 2.0f);
         ImGui::SetCursorPosY(ty);

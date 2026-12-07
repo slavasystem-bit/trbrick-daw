@@ -162,7 +162,7 @@ void HeaderPanel::Draw(AppState& app) {
 
     // ---- PLAY -----------------------------------------------------------
     bool playing = app.sequencer.IsPlaying();
-    if (ToggleButton(playing ? "STOP" : "PLAY", playing, ImVec2(64, 0), TogglePlaying())) app.TransportToggle();
+    if (ToggleButton(playing ? "STOP###PLAY" : "PLAY###PLAY", playing, ImVec2(64, 0), TogglePlaying())) app.TransportToggle();
 
     // ---- REC ------------------------------------------------------------
     ImGui::SameLine();

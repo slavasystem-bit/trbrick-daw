@@ -216,9 +216,13 @@ void ChainPanel::Draw(AppState& app) {
         const bool shiftDown = ImGui::GetIO().KeyShift, cmdDown = ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl;
         // ImGui's Button fires on every release, also on the one that ends a double click: ScenePadGesture drops that one (else
         // LAUNCH = BEAT / BAR would queue again the launch the double click just cancelled).
-        const bool released = ImGui::Button(buf, ImVec2(cellW, kPadH));
-        const bool dbl = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0);
-        const AppState::PadGesture g = AppState::ScenePadGesture(released, dbl, ImGui::GetIO().MouseClickedLastCount[0], shiftDown, cmdDown);
+        const bool mouseUp = ImGui::Button(buf, ImVec2(cellW, kPadH));
+        char padName[24];
+        std::snprintf(padName, sizeof(padName), "SCENE %02d", i + 1);
+        const bool released = midilearn::Button(buf, mouseUp, padName);   // MIDI LEARN: a Launchkey pad can press it (a plain click)
+        const bool dbl = !midilearn::On() && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0);
+        const AppState::PadGesture g = (released && !mouseUp) ? AppState::PadGesture::Click
+                                     : AppState::ScenePadGesture(released, dbl, ImGui::GetIO().MouseClickedLastCount[0], shiftDown, cmdDown);
         if (songOn && g == AppState::PadGesture::Click) { app.SelectScenePad(i, false, false); LaunchOrSwitchScene(app, i); }
         else if (songOn && g == AppState::PadGesture::DoubleClick) SwitchPattern(app, i);
         else app.ScenePadInput(i, g);
@@ -323,10 +327,13 @@ void ChainPanel::Draw(AppState& app) {
             const bool pending = bankOn && app.sequencer.PendingChordScene() == c;
             ImVec2 p0 = ImGui::GetCursorScreenPos();
             ImVec2 p1(p0.x + sw, p0.y + kChordH);
-            if (ImGui::InvisibleButton("##chordslot", ImVec2(sw, kChordH))) app.LaunchChordScene(c);
+            char chordName[24];
+            std::snprintf(chordName, sizeof(chordName), "CHORDS %d", c + 1);
+            if (midilearn::Button("##chordslot", ImGui::InvisibleButton("##chordslot", ImVec2(sw, kChordH)), chordName)) app.LaunchChordScene(c);
+            const ImGuiID slotId = ImGui::GetItemID();
             const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { chordMenuSlot_ = c; chordMenuOpenRequest_ = true; }
-            if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) OpenChordLabOn(app, c);
+            if (hov && !midilearn::On() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) OpenChordLabOn(app, c);
             if (hov && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
                 Hint("Chord scene %d: %s\nClick: edit + launch%s  -  Double-click: CHORD LAB on this slot  -  Right-click: menu\nThe drums / bass scenes keep playing; chords change on the same boundary.",
                                   c + 1, empty ? "(empty)" : app.ChordSceneLabel(c).c_str(),
@@ -354,6 +361,7 @@ void ChainPanel::Draw(AppState& app) {
                 dl->AddText(ImVec2(p0.x + 20, p0.y + 2), vis::kTeal, "DRAFT");
             }
             if (sounding) dl->AddTriangleFilled(ImVec2(p0.x + 5, p0.y + 16), ImVec2(p0.x + 5, p0.y + 24), ImVec2(p0.x + 11, p0.y + 20), vis::kViolet);
+            midilearn::Overlay(midilearn::ButtonKey(slotId), p0, p1);   // MIDI LEARN: the blue over the hand-drawn slot
             ImGui::PopID();
         }
     }
@@ -470,7 +478,7 @@ void ChainPanel::Draw(AppState& app) {
         ImGui::SetCursorPosY(ry);
         const bool apart = app.SceneIsHeldApart();
         char goLbl[24];
-        std::snprintf(goLbl, sizeof(goLbl), apart ? "GO %02d###go" : "GO###go", proj.currentPattern + 1);
+        std::snprintf(goLbl, sizeof(goLbl), apart ? "GO %02d###GO" : "GO###GO", proj.currentPattern + 1);
         ImGui::BeginDisabled(!apart);
         ToggleColors gc; gc.on = vis::kOnV; gc.textOn = vis::kTextOnV;
         if (ToggleButton(goLbl, apart, ImVec2(54, bh), gc)) app.GoToEditedScene();
