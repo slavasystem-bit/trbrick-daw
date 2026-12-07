@@ -694,7 +694,7 @@ public:
     void Update(AppState& app, double now) {
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
-        if (Preview(app)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
+        if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
         if (heldTrack_ >= 0 && holdUntil_ > 0.0 && now > holdUntil_) { heldTrack_ = -1; restText_.clear(); holdUntil_ = -1.0; }   // SHOW IT: for a moment
         // A picture is 1.2 KB: at most one per kPicGap while a knob turns, and the last one always goes out so the final value shows.
         // Review of #100: the reference asks to wait for the device's answer (09 7F) before the next picture; this paces by time,
@@ -837,7 +837,7 @@ public:
 
     // The screen editor (Settings > MIDI Map... > SCREEN) is open: the screen it shows is on the device, sent again when it changes.
     // Returns true while it is (the rest of Update waits). When the window closes, the screen at rest is written again.
-    bool Preview(AppState& app) {
+    bool Preview(AppState& app, double now) {
         const lkscreens::State& g = lkscreens::G();
         if (!g.preview.on) {
             if (previewWas_) { previewWas_ = false; previewSent_.clear(); heldTrack_ = -1; holdUntil_ = -1.0; restText_.clear(); }
@@ -867,7 +867,9 @@ public:
         if (pic) { const lk::Bytes msg = lk::BitmapMessage(0x20, bm); key.assign(msg.begin(), msg.end()); }
         else key = "T" + lines[0] + "\n" + lines[1] + "\n" + lines[2];
         if (key == previewSent_) return true;
+        if (pic && now - previewAt_ < kPicGap) return true;   // a picture at most every kPicGap (MY DRAWING sends while you draw)
         previewSent_ = key;
+        previewAt_ = now;
         if (pic) {
             Out(lk::BitmapMessage(0x20, bm));
         } else {
@@ -960,6 +962,7 @@ private:
     double holdUntil_ = -1.0;            // the screen editor's SHOW IT: when a held picture goes, -1 = until something else
     bool previewWas_ = false;            // the screen editor's preview was on the device
     std::string previewSent_;            // what the preview last sent (sent again only when it changes)
+    double previewAt_ = -100.0;          // when the preview last sent a picture
     int picturesSent_ = 0;
 };
 

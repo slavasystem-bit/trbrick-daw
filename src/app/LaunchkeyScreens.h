@@ -5,10 +5,11 @@
 //   - the screen at rest (one per pad page: instruments, LIVE, scenes + chords): three text lines with words the program fills in
 //     ({INSTRUMENT}, {BPM}, ...). An empty screen = the program's own text.
 //   - each knob slot (the two knob pages, the EQ, Shift + knob 3 / 4): the name on the screen, the picture (AUTO = the program's
-//     own curve, TEXT ONLY, BIG NUMBER, BAR), how long a picture stays (a moment of N seconds, or until something else), and for
+//     own curve, TEXT ONLY, BIG NUMBER, BAR, MY DRAWING = the person's 128 x 64 dots), how long a picture stays (a moment of N seconds, or until something else), and for
 //     which instruments (all, synths, drums + sampler).
 //   - while the window is open the chosen screen is shown on the device too (State::preview), so a change is seen at once.
-//   - the person's, on this Mac, for every project: Library/launchkey_screens/screens.txt (written safely).
+//   - the person's, on this Mac, for every project: Library/launchkey_screens/screens.txt and knob_NN.pbm (a drawing, a plain
+//     PBM picture any image program opens), all written safely.
 //
 // Rules here, no ImGui (t8_selftest tests them). Screen thread only. LaunchkeyDaw.h asks this file at three places: the rest text
 // (Rest), the knob picture (Picture / NameFor) and how long a picture holds (HoldSeconds).
@@ -81,9 +82,10 @@ inline std::string Expand(const std::string& line, const Tokens& t, size_t max =
     return ScreenText(o, max);
 }
 
-enum class Pic : int { Auto = 0, Text, BigNumber, Bar };
+enum class Pic : int { Auto = 0, Text, BigNumber, Bar, Drawing };
+constexpr int kPicKinds = 5;
 inline const char* PicName(Pic p) {
-    switch (p) { case Pic::Text: return "TEXT ONLY"; case Pic::BigNumber: return "BIG NUMBER"; case Pic::Bar: return "BAR"; default: return "AUTO"; }
+    switch (p) { case Pic::Text: return "TEXT ONLY"; case Pic::BigNumber: return "BIG NUMBER"; case Pic::Bar: return "BAR"; case Pic::Drawing: return "MY DRAWING"; default: return "AUTO"; }
 }
 enum class Group : int { All = 0, Synths, Drums };   // Synths = the synths and the chord; Drums = the six drums and the sampler
 inline const char* GroupName(Group g) { return g == Group::Synths ? "SYNTHS" : g == Group::Drums ? "DRUMS + SAMPLER" : "ALL"; }
@@ -93,6 +95,7 @@ struct KnobScreen {
     Pic pic = Pic::Auto;
     float hold = 0.0f;       // seconds a picture stays; 0 = until something else (the program's own way)
     Group group = Group::All;
+    int drawMode = 0;        // MY DRAWING: 0 = the name and value on top, 1 = a value bar at the bottom, 2 = just the drawing
     bool Changed() const { return !name.empty() || pic != Pic::Auto || hold > 0.0f; }
     bool For(bool drumOrSampler) const { return group == Group::All || (group == Group::Drums) == drumOrSampler; }
 };
@@ -105,6 +108,7 @@ class Screens {
 public:
     std::array<RestScreen, kRestPages> rest{};
     std::array<KnobScreen, kSlots> knobs{};
+    std::array<lk::Bitmap, kSlots> drawing{};   // MY DRAWING of each knob slot (kept when another picture is chosen)
 
     int Count() const {
         int n = 0;
@@ -112,7 +116,43 @@ public:
         for (const KnobScreen& k : knobs) if (k.Changed()) ++n;
         return n;
     }
-    void ResetAll() { rest = {}; knobs = {}; }
+    void ResetAll() { rest = {}; knobs = {}; for (lk::Bitmap& b : drawing) b.Clear(); }
+
+    // A drawing as a plain PBM (P1) picture, and back. A broken file gives an empty drawing.
+    static std::string ToPbm(const lk::Bitmap& b) {
+        std::string o = "P1\n# TR-Brick Launchkey drawing\n128 64\n";
+        for (int y = 0; y < lk::kScreenH; ++y) {
+            for (int x = 0; x < lk::kScreenW; ++x) o += b.Get(x, y) ? '1' : '0';
+            o += '\n';
+        }
+        return o;
+    }
+    static lk::Bitmap FromPbm(const std::string& text) {
+        lk::Bitmap b;
+        std::string body;   // the digits after the header, comments dropped
+        int fields = 0;     // P1, width, height
+        std::istringstream in(text);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (const size_t c = line.find('#'); c != std::string::npos) line.resize(c);
+            std::istringstream ls(line);
+            std::string tok;
+            while (ls >> tok) {
+                if (fields == 0) { if (tok != "P1") return b; ++fields; }
+                else if (fields == 1) { if (tok != "128") return b; ++fields; }
+                else if (fields == 2) { if (tok != "64") return b; ++fields; }
+                else body += tok;
+            }
+        }
+        for (size_t i = 0; i < body.size() && i < static_cast<size_t>(lk::kScreenW * lk::kScreenH); ++i)
+            if (body[i] == '1') b.Set(static_cast<int>(i) % lk::kScreenW, static_cast<int>(i) / lk::kScreenW);
+        return b;
+    }
+    static std::string DrawingPath(const std::string& dir, int slot) {
+        char b[32];
+        std::snprintf(b, sizeof b, "/knob_%02d.pbm", slot);
+        return dir + b;
+    }
 
     // ---- the file: a header line, then one tab-separated line per changed screen ----
     //   rest <page> <line1> <line2> <line3>
@@ -130,7 +170,7 @@ public:
             char hold[16];
             std::snprintf(hold, sizeof hold, "%.1f", static_cast<double>(k.hold));
             out += "knob\t" + std::to_string(s) + "\t" + Clean(k.name) + "\t" + std::to_string(static_cast<int>(k.pic)) + "\t" + hold + "\t" +
-                   std::to_string(static_cast<int>(k.group)) + "\n";
+                   std::to_string(static_cast<int>(k.group)) + "\t" + std::to_string(k.drawMode) + "\n";
         }
         return out;
     }
@@ -158,20 +198,46 @@ public:
                 if (s < 0 || s >= kSlots) continue;
                 KnobScreen& k = knobs[static_cast<size_t>(s)];
                 k.name = ScreenText(f[2], kNameMax);
-                k.pic = static_cast<Pic>(std::clamp(std::atoi(f[3].c_str()), 0, 3));
+                k.pic = static_cast<Pic>(std::clamp(std::atoi(f[3].c_str()), 0, kPicKinds - 1));
                 k.hold = std::clamp(static_cast<float>(std::atof(f[4].c_str())), 0.0f, 30.0f);
                 k.group = static_cast<Group>(std::clamp(std::atoi(f[5].c_str()), 0, 2));
+                k.drawMode = f.size() >= 7 ? std::clamp(std::atoi(f[6].c_str()), 0, 2) : 0;
             }
         }
     }
     // Library/launchkey_screens/screens.txt: a crash or a power cut leaves the old file or the new one, never half of it.
     bool Save(const std::string& dir) const {
         ::mkdir(dir.c_str(), 0755);
-        const std::string path = dir + "/screens.txt", tmp = path + ".tmp";
+        bool ok = WriteSafely(dir + "/screens.txt", Serialize());
+        for (int s = 0; s < kSlots; ++s) {   // a drawing per file; an empty one has none
+            const lk::Bitmap& b = drawing[static_cast<size_t>(s)];
+            if (b.Count() > 0) ok = WriteSafely(DrawingPath(dir, s), ToPbm(b)) && ok;
+            else std::remove(DrawingPath(dir, s).c_str());
+        }
+        return ok;
+    }
+    bool Load(const std::string& dir) {
+        std::ifstream f(dir + "/screens.txt", std::ios::binary);
+        if (!f) { ResetAll(); return false; }
+        std::stringstream ss; ss << f.rdbuf();
+        Parse(ss.str());
+        for (int s = 0; s < kSlots; ++s) {
+            std::ifstream d(DrawingPath(dir, s), std::ios::binary);
+            if (!d) continue;
+            std::stringstream ds; ds << d.rdbuf();
+            drawing[static_cast<size_t>(s)] = FromPbm(ds.str());
+        }
+        return true;
+    }
+
+private:
+    // A crash or a power cut leaves the old file or the new one, never half of it.
+    static bool WriteSafely(const std::string& path, const std::string& text) {
+        const std::string tmp = path + ".tmp";
         {
             std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
             if (!f) return false;
-            f << Serialize();
+            f << text;
             f.flush();
             if (!f) return false;
         }
@@ -180,15 +246,6 @@ public:
         FlushDirOf(path);
         return true;
     }
-    bool Load(const std::string& dir) {
-        std::ifstream f(dir + "/screens.txt", std::ios::binary);
-        if (!f) { ResetAll(); return false; }
-        std::stringstream ss; ss << f.rdbuf();
-        Parse(ss.str());
-        return true;
-    }
-
-private:
     static std::string Clean(const std::string& s) {
         std::string o = s;
         for (char& c : o) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
@@ -252,6 +309,19 @@ inline int Picture(const State& g, int slot, bool drumOrSampler, const std::stri
     if (!k.For(drumOrSampler) || k.pic == Pic::Auto) return -1;
     if (k.pic == Pic::Text) return 0;
     const std::string v = ScreenText(text, 14);
+    if (k.pic == Pic::Drawing) {   // the person's dots; the value moves on top of them (the drawing itself stays still)
+        bm = g.screens.drawing[static_cast<size_t>(slot)];
+        if (k.drawMode == 0) {
+            for (int y = 0; y < lk::kPicTop - 1; ++y) for (int x = 0; x < lk::kScreenW; ++x) bm.Put(x, y, false);
+            lk::DrawHeader(bm, name, v);
+        } else if (k.drawMode == 1) {
+            for (int y = lk::kScreenH - 8; y < lk::kScreenH; ++y) for (int x = 0; x < lk::kScreenW; ++x) bm.Put(x, y, false);
+            bm.Rect(0, lk::kScreenH - 7, lk::kScreenW - 1, lk::kScreenH - 1);
+            const int w = static_cast<int>(std::clamp(norm, 0.0f, 1.0f) * (lk::kScreenW - 5));
+            if (w > 0) bm.Fill(2, lk::kScreenH - 5, 2 + w, lk::kScreenH - 3);
+        }
+        return 1;
+    }
     bm.Clear();
     if (k.pic == Pic::Bar) {
         lk::DrawHeader(bm, name, v);

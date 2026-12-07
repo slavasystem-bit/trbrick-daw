@@ -6793,6 +6793,34 @@ int main(int argc, char** argv) {
         std::remove((dir + "/screens.txt").c_str()); ::rmdir(dir.c_str());
         check(!loaded.Load("no_such_lk_screens") && loaded.Count() == 0, "screens: no file = the program's own screens");
         check(ls::StandardRest(0)[2] == "{BPM} BPM {PLAY}", "screens: the editor starts from the program's own lines");
+        {   // MY DRAWING
+            ls::State dg;
+            dg.screens.knobs[0].pic = ls::Pic::Drawing;
+            t8::lk::Bitmap& d = dg.screens.drawing[0];
+            d.Line(0, 63, 127, 12); d.Set(5, 2);
+            t8::lk::Bitmap out;
+            check(ls::Picture(dg, 0, false, "FILTER", "2.4K", 0.5f, out) == 1 && out.Get(0, 63) && !out.Get(5, 2) && out.Get(127, 12),
+                  "screens: MY DRAWING + name and value on top (the top band is the program's)");
+            dg.screens.knobs[0].drawMode = 2;
+            ls::Picture(dg, 0, false, "FILTER", "2.4K", 0.5f, out);
+            check(out.Get(5, 2) && out.Count() == d.Count(), "screens: JUST THE DRAWING = the dots as drawn");
+            dg.screens.knobs[0].drawMode = 1;
+            ls::Picture(dg, 0, false, "FILTER", "2.4K", 1.0f, out);
+            check(out.Get(64, 61) && out.Get(0, 57), "screens: VALUE BAR AT THE BOTTOM");
+            const t8::lk::Bitmap back = ls::Screens::FromPbm(ls::Screens::ToPbm(d));
+            bool same = true;
+            for (int y = 0; y < t8::lk::kScreenH; ++y) for (int x = 0; x < t8::lk::kScreenW; ++x) same = same && back.Get(x, y) == d.Get(x, y);
+            check(same && ls::Screens::FromPbm("P1\n64 32\n1111").Count() == 0 && ls::Screens::FromPbm("junk").Count() == 0,
+                  "screens: a drawing is a plain PBM picture and reads back; a wrong file gives an empty drawing");
+            const std::string ddir = "selftest_lk_drawing";
+            check(dg.screens.Save(ddir), "screens: the drawing is saved beside screens.txt");
+            ls::Screens dl; dl.Load(ddir);
+            check(dl.drawing[0].Count() == d.Count() && dl.knobs[0].drawMode == 1 && dl.knobs[0].pic == ls::Pic::Drawing, "screens: ... and loads again");
+            dg.screens.drawing[0].Clear(); dg.screens.Save(ddir);
+            std::ifstream gone(ddir + "/knob_00.pbm");
+            check(!gone, "screens: a cleared drawing leaves no file");
+            std::remove((ddir + "/screens.txt").c_str()); ::rmdir(ddir.c_str());
+        }
     }
 
     // ---- v44.15 (U1a): redo, the rules of ValueField, the ratchet on raw widgets ------------------------------------------------

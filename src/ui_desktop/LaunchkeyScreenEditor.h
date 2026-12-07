@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace t8::desktop {
 
@@ -26,6 +27,12 @@ struct ScreenEditorUi {
     char name[16] = {};
     bool resetArmed = false;
     int shownSel = -1;            // the boxes hold this screen's text (another screen = fill them again)
+    // MY DRAWING
+    int tool = 0;                 // PENCIL, ERASER, LINE, BOX, FILL
+    std::vector<lk::Bitmap> undo; // the drawing before each stroke (UNDO)
+    int undoSlot = -1;            // the slot the undo steps belong to
+    bool drag = false;
+    int x0 = 0, y0 = 0, lastX = 0, lastY = 0;
 };
 
 namespace screen_editor_detail {
@@ -49,6 +56,25 @@ inline void TextScreen(lk::Bitmap& bm, const std::array<std::string, 3>& lines) 
     for (int i = 0; i < 3; ++i) lk::DrawText(bm, 2, 6 + i * 21, lines[static_cast<size_t>(i)].substr(0, 21));
 }
 
+// Flood fill from (x, y): the connected dots of the same colour become `on`.
+inline void FloodFill(lk::Bitmap& b, int x, int y, bool on) {
+    if (b.Get(x, y) == on || x < 0 || y < 0 || x >= lk::kScreenW || y >= lk::kScreenH) return;
+    std::vector<std::pair<int, int>> todo{{x, y}};
+    while (!todo.empty()) {
+        const auto [px, py] = todo.back();
+        todo.pop_back();
+        if (px < 0 || py < 0 || px >= lk::kScreenW || py >= lk::kScreenH || b.Get(px, py) == on) continue;
+        b.Put(px, py, on);
+        todo.push_back({px + 1, py}); todo.push_back({px - 1, py}); todo.push_back({px, py + 1}); todo.push_back({px, py - 1});
+    }
+}
+// A line / box in either colour (Bitmap draws only white).
+inline void Shape(lk::Bitmap& b, int x0, int y0, int x1, int y1, bool box, bool on) {
+    lk::Bitmap m;
+    if (box) m.Rect(std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1)); else m.Line(x0, y0, x1, y1);
+    for (int y = 0; y < lk::kScreenH; ++y) for (int x = 0; x < lk::kScreenW; ++x) if (m.Get(x, y)) b.Put(x, y, on);
+}
+
 inline bool IsDrumLike(int track) {
     const lk::KnobOwner o = lk::OwnerOf(track);
     return o == lk::KnobOwner::Drum || o == lk::KnobOwner::Sampler;
@@ -65,16 +91,33 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     const bool knob = ui.sel >= lkscreens::kRestPages;
     const int index = knob ? ui.sel - lkscreens::kRestPages : ui.sel;
     g.preview.on = true; g.preview.knob = knob; g.preview.index = index;   // the same screen on the Launchkey while this is open
+    if (ui.shownSel != ui.sel) {   // another screen (picked last frame): its text in the boxes
+        ui.shownSel = ui.sel;
+        if (knob) {
+            std::snprintf(ui.name, sizeof ui.name, "%s", g.screens.knobs[static_cast<size_t>(index)].name.c_str());
+        } else {
+            const lkscreens::RestScreen& r = g.screens.rest[static_cast<size_t>(index)];
+            const std::array<std::string, 3> tpl = r.Changed() ? r.lines : lkscreens::StandardRest(index);
+            for (int i = 0; i < 3; ++i) { std::snprintf(ui.line[i], sizeof ui.line[i], "%s", tpl[static_cast<size_t>(i)].c_str()); ui.cursor[i] = static_cast<int>(tpl[static_cast<size_t>(i)].size()); }
+        }
+    }
 
     // everything read from the project under the scene lock: the knob names, the words, the picture
     std::array<std::string, lkscreens::kSlots> names;
-    lk::Bitmap bm;
+    lk::Bitmap bm, autoPic;
+    bool hasAuto = false;
     std::string trackName;
     {
         SceneLock lock(app.sequencer.PatternMutex(), "SCREEN EDITOR");
         trackName = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
         for (int s = 0; s < lkscreens::kSlots; ++s) names[static_cast<size_t>(s)] = lk::ReadKnob(app, track, s).name;
         if (knob) {
+            lkscreens::KnobScreen& ks = g.screens.knobs[static_cast<size_t>(index)];
+            if (ks.pic == lkscreens::Pic::Drawing) {   // the program's own picture, for START FROM AUTO
+                ks.pic = lkscreens::Pic::Auto;
+                hasAuto = lk::KnobPicture(app, track, index, autoPic);
+                ks.pic = lkscreens::Pic::Drawing;
+            }
             if (!lk::KnobPicture(app, track, index, bm)) {
                 const lk::Knob kn = lk::ReadKnob(app, track, index);
                 sd::TextScreen(bm, {lkscreens::NameFor(g, index, drumLike, kn.name), lkscreens::ScreenText(kn.text, 16), ""});
@@ -124,8 +167,62 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     ImGui::TextDisabled("On the Launchkey now (%s):", trackName.c_str());
     ImGui::Dummy(ImVec2(0, 6));
     const ImVec2 o = ImGui::GetCursorScreenPos();
-    sd::DrawDots(ImGui::GetWindowDrawList(), ImVec2(o.x + 8, o.y + 8), bm, scale);
+    const ImVec2 dots(o.x + 8, o.y + 8);
+    lkscreens::KnobScreen* drawKnob = knob && g.screens.knobs[static_cast<size_t>(index)].pic == lkscreens::Pic::Drawing ? &g.screens.knobs[static_cast<size_t>(index)] : nullptr;
+    if (ui.undoSlot != index) { ui.undo.clear(); ui.undoSlot = index; }
+    if (drawKnob != nullptr) {   // MY DRAWING: click a dot = white, Option+click = black, drag = draw
+        lk::Bitmap& d = g.screens.drawing[static_cast<size_t>(index)];
+        ImGui::SetCursorScreenPos(dots);
+        ImGui::InvisibleButton("##dots", ImVec2(lk::kScreenW * scale, lk::kScreenH * scale));
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        const int mx = std::clamp(static_cast<int>((m.x - dots.x) / scale), 0, lk::kScreenW - 1);
+        const int my = std::clamp(static_cast<int>((m.y - dots.y) / scale), 0, lk::kScreenH - 1);
+        const bool on = !ImGui::GetIO().KeyAlt && ui.tool != 1;
+        if (ImGui::IsItemActivated()) {
+            ui.undo.push_back(d);
+            if (ui.undo.size() > 40) ui.undo.erase(ui.undo.begin());
+            ui.drag = true; ui.x0 = ui.lastX = mx; ui.y0 = ui.lastY = my;
+            if (ui.tool == 4) { sd::FloodFill(d, mx, my, on); g.dirty = true; ++g.version; }
+            if (ui.tool <= 1) { d.Put(mx, my, on); ++g.version; }
+        } else if (ui.drag && ImGui::IsItemActive() && ui.tool <= 1 && (mx != ui.lastX || my != ui.lastY)) {
+            sd::Shape(d, ui.lastX, ui.lastY, mx, my, false, on);
+            ui.lastX = mx; ui.lastY = my;
+            ++g.version;   // saved when the stroke ends
+        }
+        if (ui.drag && ImGui::IsItemDeactivated()) {
+            if (ui.tool == 2 || ui.tool == 3) sd::Shape(d, ui.x0, ui.y0, mx, my, ui.tool == 3, on);
+            ui.drag = false;
+            g.dirty = true; ++g.version;
+        }
+        if (ui.drag && (ui.tool == 2 || ui.tool == 3)) sd::Shape(bm, ui.x0, ui.y0, mx, my, ui.tool == 3, on);   // the shape while it is dragged
+        if (ImGui::IsItemHovered()) Hint("Click a dot = white, Option+click = black, drag = draw. The grey band is where the program writes the name and value.");
+        ImGui::SetCursorScreenPos(o);
+    }
+    sd::DrawDots(ImGui::GetWindowDrawList(), dots, bm, scale);
+    if (drawKnob != nullptr && drawKnob->drawMode < 2) {   // where the program writes over the drawing
+        const float y0 = drawKnob->drawMode == 0 ? 0.0f : (lk::kScreenH - 8) * scale, y1 = drawKnob->drawMode == 0 ? (lk::kPicTop - 1) * scale : lk::kScreenH * scale;
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(dots.x, dots.y + y0), ImVec2(dots.x + lk::kScreenW * scale, dots.y + y1), vis::kOledBand);
+    }
     ImGui::Dummy(ImVec2(lk::kScreenW * scale + 16, lk::kScreenH * scale + 16));
+    if (drawKnob != nullptr) {   // the drawing tools under the screen
+        lk::Bitmap& d = g.screens.drawing[static_cast<size_t>(index)];
+        static const char* kTools[5] = {"PENCIL", "ERASER", "LINE", "BOX", "FILL"};
+        Segmented("##tools", &ui.tool, kTools, 5, 64.0f);
+        auto act = [&](const char* label, float w) { return MiniButton(label, w); };
+        auto keep = [&]() { ui.undo.push_back(d); if (ui.undo.size() > 40) ui.undo.erase(ui.undo.begin()); g.dirty = true; ++g.version; };
+        if (act("INVERT", 70)) { keep(); d.Invert(); }
+        ImGui::SameLine(0, 4);
+        if (act("CLEAR", 64)) { keep(); d.Clear(); }
+        ImGui::SameLine(0, 4);
+        ImGui::BeginDisabled(!hasAuto);
+        if (act("START FROM AUTO", 130)) { keep(); d = autoPic; }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Copies the program's own picture of this knob into your drawing, to change it.");
+        ImGui::SameLine(0, 4);
+        ImGui::BeginDisabled(ui.undo.empty());
+        if (act("UNDO", 60)) { d = ui.undo.back(); ui.undo.pop_back(); g.dirty = true; ++g.version; }
+        ImGui::EndDisabled();
+    }
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + lk::kScreenW * scale + 16);
     ImGui::TextDisabled("%s", knob ? "A knob's picture stays still; its value changes on the top line while you turn it."
                                    : "Three lines, up to 16 letters each (the Launchkey's text screen draws them in its own font).");
@@ -136,16 +233,6 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     ImGui::SameLine(0, 14);
     ImGui::BeginGroup();
     const float rightW = 270.0f;
-    if (ui.shownSel != ui.sel) {   // another screen: its text in the boxes
-        ui.shownSel = ui.sel;
-        if (knob) {
-            std::snprintf(ui.name, sizeof ui.name, "%s", g.screens.knobs[static_cast<size_t>(index)].name.c_str());
-        } else {
-            const lkscreens::RestScreen& r = g.screens.rest[static_cast<size_t>(index)];
-            const std::array<std::string, 3> tpl = r.Changed() ? r.lines : lkscreens::StandardRest(index);
-            for (int i = 0; i < 3; ++i) { std::snprintf(ui.line[i], sizeof ui.line[i], "%s", tpl[static_cast<size_t>(i)].c_str()); ui.cursor[i] = static_cast<int>(tpl[static_cast<size_t>(i)].size()); }
-        }
-    }
     auto changed = [&]() { g.dirty = true; ++g.version; ui.resetArmed = false; };
     if (!knob) {
         lkscreens::RestScreen& r = g.screens.rest[static_cast<size_t>(index)];
@@ -200,12 +287,18 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
         }
         if (ImGui::IsItemHovered()) Hint("Empty = the program's own name (%s). Up to %d letters.", names[static_cast<size_t>(index)].c_str(), lkscreens::kNameMax);
         ImGui::TextDisabled("PICTURE");
-        static const char* kPic[4] = {"AUTO", "TEXT ONLY", "BIG NUMBER", "BAR"};
+        static const char* kPic[lkscreens::kPicKinds] = {"AUTO", "TEXT ONLY", "BIG NUMBER", "BAR", "MY DRAWING"};
         int pic = static_cast<int>(k.pic);
         if (Segmented("##pic1", &pic, kPic, 2, 134.0f)) { k.pic = static_cast<lkscreens::Pic>(pic); changed(); }
         int pic2 = pic - 2;
-        if (Segmented("##pic2", &pic2, kPic + 2, 2, 134.0f)) { k.pic = static_cast<lkscreens::Pic>(pic2 + 2); changed(); }
-        if (ImGui::IsItemHovered()) Hint("AUTO = what the program draws (filter curve, ADSR, EQ, bar). TEXT ONLY = no picture, the name and the value.");
+        if (Segmented("##pic2", &pic2, kPic + 2, 3, 88.0f)) { k.pic = static_cast<lkscreens::Pic>(pic2 + 2); changed(); }
+        if (ImGui::IsItemHovered()) Hint("AUTO = what the program draws (filter curve, ADSR, EQ, bar). TEXT ONLY = no picture, the name and the value. MY DRAWING = your own dots.");
+        if (k.pic == lkscreens::Pic::Drawing) {
+            ImGui::TextDisabled("WITH MY DRAWING");
+            static const char* kMode[3] = {"NAME + VALUE ON TOP", "VALUE BAR AT THE BOTTOM", "JUST THE DRAWING"};
+            for (int i = 0; i < 3; ++i)
+                if (ToggleButton(kMode[i], k.drawMode == i, ImVec2(rightW, 0), ToggleTab()) && k.drawMode != i) { k.drawMode = i; changed(); }
+        }
         ImGui::TextDisabled("SHOW IT");
         static const float kHold[4] = {0.0f, 1.5f, 3.0f, 5.0f};
         static const char* kHoldName[4] = {"ALWAYS", "1.5 s", "3 s", "5 s"};
