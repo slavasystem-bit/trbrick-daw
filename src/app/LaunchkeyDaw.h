@@ -10,7 +10,8 @@
 //                 top pads = LIVE scenes 1-8 (a press = a click on the scene pad: launch on the LAUNCH grid, or what CLICK / DECKS say)
 //                 low pads = chord bank 1-8 (a press = a click on the chord slot); the lights and the screen follow the page
 //   < >       = the previous / next instrument (like Cmd+Left / Right)
-//   screen    = while a knob turns: its name and value; else the instrument, its sound engine, the scene and the tempo, or on the
+//   screen    = while a knob turns: its name and value, and (part 3) a picture: the filter curve, the envelope shape or a level bar;
+//               else the instrument, its sound engine, the scene and the tempo, or on the
 //               scenes page what the pads mean and what plays (mockup launchkey_oled, approved 2026-12-06).
 //
 // Protocol (Novation's Launchkey MK4 programmer's reference v2; the button / pad / knob numbers come from Ardour's Launchkey 4
@@ -19,6 +20,7 @@
 // Threads: the pad / knob / button messages arrive on CoreMIDI's thread and wait in a MidiMsgRing (one writer, one reader, no lock);
 // everything else here runs on the screen thread, under the scene lock while it changes the project.
 #include "app/AppState.h"
+#include "app/LaunchkeyBitmap.h"
 #include "app/MidiKeys.h"
 #include "ui_desktop/MixerSync.h"
 #include <algorithm>
@@ -191,6 +193,37 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
     return r;
 }
 
+// The picture of knob k (part 3, LaunchkeyBitmap.h): false = none (a drum, an FM synth's filter knobs: the text alone).
+inline bool HasPicture(AppState& app, int track, int k) {
+    track = std::clamp(track, 0, kNumTracks - 1);
+    return ReadKnob(app, track, k).active && (OwnerOf(track) != KnobOwner::Drum || k == 2 || k == 3);
+}
+inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
+    track = std::clamp(track, 0, kNumTracks - 1);
+    k = std::clamp(k, 0, 7);
+    const Knob kn = ReadKnob(app, track, k);
+    if (!kn.active) return false;
+    const KnobOwner o = OwnerOf(track);
+    if (o == KnobOwner::Drum && k != 2 && k != 3) return false;
+    bm.Clear();
+    DrawHeader(bm, kn.name, AsciiOnly(kn.text) ? kn.text : std::string("?"));
+    if (k == 2 || k == 3) { DrawBar(bm, kn.norm); return true; }
+    if (k <= 1) {
+        if (o == KnobOwner::Sampler) {
+            const SamplerPatch& sp = app.CurrentPattern().samplerPatch;
+            const bool hp = sp.filterType == 3;
+            const bool open = hp ? sp.cutoffHz <= 20.0f : sp.cutoffHz >= kSamplerFilterOpenHz;
+            DrawFilter(bm, sp.cutoffHz, sp.resonance, open ? FilterShape::Open : hp ? FilterShape::High12 : sp.filterType == 0 ? FilterShape::Low12 : FilterShape::Low24);
+        } else {
+            const SynthPatch& p = app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
+            DrawFilter(bm, p.cutoffHz, p.resonance, FilterShape::Low12);
+        }
+        return true;
+    }
+    DrawAdsr(bm, ReadKnob(app, track, 4).norm, ReadKnob(app, track, 5).norm, ReadKnob(app, track, 6).norm, ReadKnob(app, track, 7).norm, k - 4);
+    return true;
+}
+
 // Turns knob k of `track` by `delta` detents (one detent = 1/100 of the knob's travel; a drum's TUNE moves one semitone).
 // Returns false when the knob has nothing to turn. The caller holds the scene lock and pushes the undo step.
 inline bool TurnKnob(AppState& app, int track, int k, int delta) {
@@ -247,6 +280,8 @@ public:
         connected_ = true;
         padSent_.fill(-1);
         restText_.clear();
+        picKnob_ = -1;
+        picAt_ = -100.0;
         Out(lk::DawMode(true));
         Out(lk::PadLayoutDaw());
         Out(lk::KnobModePlugin());
@@ -275,7 +310,11 @@ public:
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 lk::TurnKnob(app, track, k, delta);
             }
-            ShowKnob(lk::ReadKnob(app, track, k), k);
+            // A knob with a picture: its text shows at the start of a turn only (so a missing picture still leaves the value), then
+            // the picture alone, so the screen does not flicker between the two while the knob turns.
+            const bool pic = lk::HasPicture(app, track, k);
+            ShowKnob(lk::ReadKnob(app, track, k), k, !pic || now - picAt_ > 1.0);
+            if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
         }
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc)) {
@@ -316,10 +355,21 @@ public:
         }
     }
 
-    // Once per frame: the pads' lights and the screen at rest, sent only when they change.
-    void Update(AppState& app) {
+    // Once per frame: the pads' lights and the screen at rest, sent only when they change; the picture of the turned knob.
+    void Update(AppState& app, double now) {
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        // A picture is 1.2 KB: at most one per kPicGap while a knob turns, and the last one always goes out so the final value shows.
+        if (picKnob_ >= 0 && now - picAt_ >= kPicGap) {
+            lk::Bitmap bm;
+            if (lk::KnobPicture(app, picTrack_, picKnob_, bm)) {
+                Out(lk::BitmapMessage(0x21, bm));
+                Out(lk::ConfigureDisplay(0x21, 0x7F));   // bring it up (over the knob's text)
+                ++picturesSent_;
+            }
+            picKnob_ = -1;
+            picAt_ = now;
+        }
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -378,6 +428,9 @@ public:
         }
     }
 
+    int PicturesSent() const { return picturesSent_; }
+    static constexpr double kPicGap = 0.06;   // seconds between two pictures (~16 per second)
+
     static bool SceneHasNotes(const Pattern& p) {
         for (const Track& t : p.tracks) for (const Step& s : t.steps) if (s.active) return true;
         return false;
@@ -393,9 +446,9 @@ private:
         Out(lk::PadLight(note, flash ? lk::kOff : colour, false));
         if (flash) Out(lk::PadLight(note, colour, true));
     }
-    void ShowKnob(const lk::Knob& kn, int k) {
+    void ShowKnob(const lk::Knob& kn, int k, bool show) {
         Out(lk::DisplayText(0x15 + k, 0, kn.name, false));
-        Out(lk::DisplayText(0x15 + k, 1, kn.text, true));
+        Out(lk::DisplayText(0x15 + k, 1, kn.text, show));
     }
 
     Send send_;
@@ -405,6 +458,9 @@ private:
     std::string restText_;
     int undoKnob_ = -1, undoTrack_ = -1;
     double undoAt_ = -100.0;
+    int picKnob_ = -1, picTrack_ = 0;   // the knob whose picture waits, -1 = none
+    double picAt_ = -100.0;
+    int picturesSent_ = 0;
 };
 
 } // namespace t8
