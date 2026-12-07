@@ -223,11 +223,11 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
         ImGui::TextColored(vis::kOnV, "MIDI Map  -  Launchkey Mini MK4");
         ImGui::PushStyleColor(ImGuiCol_Text, vis::V4(vis::kTextDim));
         ImGui::TextWrapped("Remembered on this Mac for every project. Blue = learned by you (MIDI MAP, Cmd+M). The Launchkey's own buttons "
-                           "(PLAY, REC, the arrows, Shift) stay as they are. The EQ, ARP and pad layers join this table with those Launchkey modes.");
+                           "(PLAY, REC, FUNC, the arrows, Shift) stay as they are; in the EQ mode the knobs stay the EQ. The EQ, ARP and pad layers join this table with those Launchkey modes.");
         ImGui::PopStyleColor();
         static const char* kPages[midimap::kLayers] = {"KNOBS - PAGE 1", "KNOBS - PAGE 2"};
         if (Segmented("##mmpage", &midiMapLayer_, kPages, midimap::kLayers, 150.0f)) midiResetArmed_ = false;
-        if (ImGui::IsItemHovered()) Hint("The Launchkey's two knob pages (the arrows beside its knobs switch them).");
+        if (ImGui::IsItemHovered()) Hint("The Launchkey's two knob pages (its FUNC button switches them).");
         const int layer = std::clamp(midiMapLayer_, 0, midimap::kLayers - 1);
         lk::Knob defaults[midimap::kKnobs];
         {   // the Launchkey's own names for the selected instrument (a drum's first knobs are TUNE, DECAY)

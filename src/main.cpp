@@ -62,6 +62,7 @@ struct MidiContext {
     MidiParser keysParser;     // only CoreMIDI's thread touches the two parsers
     MidiParser dawParser;
     MidiMsgRing dawRing;       // CoreMIDI's thread writes, the screen reads
+    MidiMsgRing keysCcRing;    // CC messages of the keys port the keys do not use: written in the status line (finding the buttons' numbers)
     std::atomic<int> pitch{-1};   // the pitch strip's latest value (0..16383), -1 = no new one; the screen takes it
     AudioEngine* engine = nullptr;
     SceneMutex* scene = nullptr;
@@ -72,6 +73,7 @@ void OnMidiBytes(void* ctx, midi::PortKind kind, const uint8_t* bytes, int len) 
     if (kind != midi::PortKind::Keys) return;
     m->keysParser.Feed(bytes, len, [m](const MidiMsg& msg) {
         if (msg.Type() == 0xE0) { m->pitch.store(msg.d1 | (msg.d2 << 7), std::memory_order_relaxed); return; }   // the screen reads it
+        if (msg.Type() == 0xB0 && msg.d2 > 0 && msg.d1 != 1 && msg.d1 != 64 && msg.d1 < 120) m->keysCcRing.Push(msg);   // not mod / sustain / mode
         m->keys.OnMessage(msg, *m->engine, *m->scene);
     });
 }
@@ -471,9 +473,10 @@ int main(int argc, char** argv) {
             while (midiCtx.dawRing.Pop(dm)) {
                 // MIDI LEARN (app/MidiMap.h): a learned knob, or any knob while learning, goes to the program's knob instead
                 if (dm.Type() == 0xB0 && dm.d1 >= lk::kKnobCc0 && dm.d1 < lk::kKnobCc0 + 8 &&
-                    midimap::G().Turn(launchkey.KnobPage(), dm.d1 - lk::kKnobCc0, static_cast<int>(dm.d2) - 64)) continue;
+                    midimap::G().Turn(launchkey.KnobLayer(), dm.d1 - lk::kKnobCc0, static_cast<int>(dm.d2) - 64)) continue;
                 launchkey.Handle(dm, app, nowSec);
             }
+            while (midiCtx.keysCcRing.Pop(dm)) LaunchkeyDaw::ShowUnknown(app, dm, "KEYS PORT");   // Mac test: which buttons send what
             if (const int pv = midiCtx.pitch.exchange(-1, std::memory_order_relaxed); pv >= 0) LaunchkeyDaw::Pitch(app, pv);   // the LIVE filter
             launchkey.Update(app, nowSec);   // pad lights and the screen at rest, sent only when they change
             if (launchkey.Connected()) {     // MIDI LEARN: its notes and a learned knob's own name and value on the screen

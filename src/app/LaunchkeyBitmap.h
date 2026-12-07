@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "core/TrackEq.h"
 
 namespace t8::lk {
 
@@ -169,6 +170,25 @@ inline void DrawBar(Bitmap& bm, float level) {
     const int fill = l + 2 + static_cast<int>(std::lround(std::clamp(level, 0.0f, 1.0f) * (r - l - 4)));
     if (level > 0.0f) bm.Fill(l + 2, t + 2, fill, b - 2);
     for (int i = 1; i < 4; ++i) { const int x = l + (r - l) * i / 4; bm.VLine(x, b + 2, b + 5); }
+}
+
+// The channel EQ's response (TrackEq.h, the curve the CHANNEL row draws): 20 Hz .. 20 kHz across, +18 dB .. -18 dB down, the 0 dB
+// line dotted; `band` 0..3 = LOW CUT, LOW, MID, HIGH: its frequency as a dotted line (the band the turned knob belongs to).
+inline void DrawEq(Bitmap& bm, const TrackEqParams& p, int band) {
+    const float top = static_cast<float>(kPicTop), span = static_cast<float>(kPicBottom - kPicTop);
+    auto yOf = [&](double db) { return static_cast<int>(std::lround(top + (18.0f - std::clamp(static_cast<float>(db), -18.0f, 18.0f)) / 36.0f * span)); };
+    auto xOf = [](float hz) { return static_cast<int>(std::lround(std::log(std::clamp(hz, 20.0f, 20000.0f) / 20.0f) / std::log(1000.0f) * (kScreenW - 1))); };
+    const int zero = yOf(0.0);
+    for (int x = 0; x < kScreenW; x += 4) bm.Set(x, zero);
+    int px = -1, py = 0;
+    for (int x = 0; x < kScreenW; ++x) {
+        const double f = 20.0 * std::pow(1000.0, static_cast<double>(x) / (kScreenW - 1));
+        const int y = yOf(TrackEqResponseDb(p, 48000.0, f));
+        if (px >= 0) bm.Line(px, py, x, y);
+        px = x; py = y;
+    }
+    const float hz = band == 0 ? p.hpfHz : band == 1 ? p.lowHz : band == 2 ? p.midHz : p.highHz;
+    if (band >= 0 && !(band == 0 && !p.HpfOn())) bm.VLine(xOf(hz), kPicTop, kPicBottom, 2);
 }
 
 } // namespace t8::lk
