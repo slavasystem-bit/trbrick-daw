@@ -71,8 +71,10 @@ constexpr int kTrackLeftCc = 0x67, kTrackRightCc = 0x66;
 constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;               // the pad bank buttons (Ardour's Up / Down)
 constexpr int kPlayCc = 0x73, kRecCc = 0x75;                       // Ardour's Play / RecEnable (Mac test of 2026-12-07: they did nothing)
 constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x44;        // the arrows beside the knobs (Ardour's EncUp / EncDown)
+constexpr int kShiftCc = 0x3F;                                     // Shift (the reference: CC 3Fh, always on in DAW mode)
 constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
+constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
     if (pad >= 8 && pad < 8 + kNumSynthTracks + 2) return kNumDrumTracks + (pad - 8);
@@ -85,7 +87,10 @@ constexpr int kOff = 0, kDimWhite = 1, kWhite = 3, kAmber = 9, kAmberDim = 11, k
 // entry nearest to the instrument's colour on the screen (TrackColor: kick red, snare yellow, clap pink, closed HH cyan, open HH
 // blue, perc silver, bass teal, synth 2 green, synth 3 lime, chord violet, sampler orange). The exact colour follows as RGB
 // (PadRgb); the palette note stays first in case the RGB message is not taken. (Mac test of 2026-12-07: match the screen.)
-constexpr int kTrackColour[kNumTracks] = {5, 13, 57, 37, 41, 3, 33, 21, 17, 49, 9};
+// Mac test of 2026-12-07: the RGB message did not change the pads (the pads showed these palette colours), and bass / synth 2 /
+// synth 3 looked blue / green / lime instead of the person's green / light green / yellow. Now the palette entries the person named
+// for each instrument: top red, yellow, pink, light blue, blue, white; bottom green, light green, yellow, purple, orange.
+constexpr int kTrackColour[kNumTracks] = {5, 13, 57, 37, 41, 3, 21, 17, 13, 49, 9};
 inline int TrackPadColour(int track, bool selected) {
     const int c = kTrackColour[std::clamp(track, 0, kNumTracks - 1)];
     return c == kWhite ? (selected ? kWhite : kDimWhite) : (selected ? c : c + 2);
@@ -165,10 +170,12 @@ inline std::string Hz(float f) { char b[24]; if (f >= 1000.0f) std::snprintf(b, 
 inline std::string Ms(float sec) { char b[24]; if (sec >= 1.0f) std::snprintf(b, sizeof b, "%.2f s", sec); else std::snprintf(b, sizeof b, "%d ms", static_cast<int>(sec * 1000.0f + 0.5f)); return b; }
 inline std::string Pct(float v) { char b[16]; std::snprintf(b, sizeof b, "%d%%", static_cast<int>(v * 100.0f + 0.5f)); return b; }
 
-constexpr int kKnobSlots = 24;   // two pages of 8, then the EQ (FUNC)
+constexpr int kKnobSlots = 26;   // two pages of 8, the EQ (FUNC), then Shift + knobs 3 / 4
 constexpr int kEqSlot0 = 16;     // the EQ knobs: LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ
-inline bool IsMixSlot(int k) { return k == 2 || k == 3 || k >= 8; }   // LEVEL, PAN, the whole second page and the EQ
-inline bool IsEqSlot(int k) { return k >= kEqSlot0; }
+constexpr int kLfoSlot0 = 24;    // Shift + knob 3 / 4: LFO RATE / LFO DEPTH of the selected instrument (the person's map of 2026-12-07)
+inline bool IsMixSlot(int k) { return k == 2 || k == 3 || (k >= 8 && k < kLfoSlot0); }   // LEVEL, PAN, the whole second page and the EQ
+inline bool IsEqSlot(int k) { return k >= kEqSlot0 && k < kLfoSlot0; }
+inline bool IsLfoSlot(int k) { return k >= kLfoSlot0; }
 inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
 enum class KnobOwner { Drum, Synth, Chord, Sampler };
 inline KnobOwner OwnerOf(int track) {
@@ -186,7 +193,8 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
     // k = the knob's slot: 0-7 the first knob page, 8-15 the second (the person's map of 2026-12-07)
     static const char* kNames[kKnobSlots] = {"FILTER", "RESO", "LEVEL", "PAN", "ATTACK", "DECAY", "SUSTAIN", "RELEASE",
                                              "REVERB", "DELAY", "WIDTH", "SPREAD", "DRIVE", "CHORUS", "PAN RATE", "PAN DEPTH",
-                                             "LOW CUT", "LOW GAIN", "LOW FREQ", "MID GAIN", "MID FREQ", "Q", "HIGH GAIN", "HIGH FREQ"};
+                                             "LOW CUT", "LOW GAIN", "LOW FREQ", "MID GAIN", "MID FREQ", "Q", "HIGH GAIN", "HIGH FREQ",
+                                             "LFO RATE", "LFO DEPTH"};
     k = std::clamp(k, 0, kKnobSlots - 1);
     r.name = kNames[k];
     Pattern& pat = app.CurrentPattern();
@@ -224,6 +232,16 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
         return r;
     }
     const KnobOwner o = OwnerOf(track);
+    if (IsLfoSlot(k)) {   // the LFO of a synth, the chord or the sampler (drums have none)
+        if (o == KnobOwner::Drum) return r;
+        r.active = true;
+        const bool smp = o == KnobOwner::Sampler;
+        const SynthPatch* p = smp ? nullptr : &app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
+        const float rate = smp ? pat.samplerPatch.lfoRate : p->lfoRateHz, depth = smp ? pat.samplerPatch.lfoDepth : p->lfoDepth;
+        if (k == kLfoSlot0) { r.norm = LogNorm(rate, 0.05f, 20.0f); char b[16]; std::snprintf(b, sizeof b, "%.2f Hz", rate); r.text = b; }
+        else { r.norm = depth; r.text = Pct(depth); }
+        return r;
+    }
     // The person's map of 2026-12-07: on the sample instruments (drums, SAMPLER) knobs 5-8 are the sample's START, LENGTH, ATTACK, KEY
     // (the SAMPLE card's ranges), not the envelope
     if ((o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7) {
@@ -295,7 +313,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         DrawEq(bm, ep, kBand[k - kEqSlot0]);
         return true;
     }
-    if (IsMixSlot(k) || sampleKnob) { DrawBar(bm, kn.norm); return true; }
+    if (IsMixSlot(k) || sampleKnob || IsLfoSlot(k)) { DrawBar(bm, kn.norm); return true; }
     if (k <= 1) {
         if (o == KnobOwner::Sampler) {
             const SamplerPatch& sp = app.CurrentPattern().samplerPatch;
@@ -345,6 +363,20 @@ inline bool TurnKnob(AppState& app, int track, int k, int delta) {
         default: break;
     }
     const KnobOwner o = OwnerOf(track);
+    if (IsLfoSlot(k)) {   // LFO RATE 0.05..20 Hz, LFO DEPTH 0..1 (the sound panel's ranges)
+        const float rate = LogFrom(n, 0.05f, 20.0f);
+        if (o == KnobOwner::Sampler) {
+            SamplerPatch sp = pat.samplerPatch;
+            (k == kLfoSlot0 ? sp.lfoRate : sp.lfoDepth) = k == kLfoSlot0 ? rate : n;
+            app.PutSampleTarget(-1, sp);
+            return true;
+        }
+        const bool chord = o == KnobOwner::Chord;
+        SynthPatch& p = app.EditedPatch(chord, track - kNumDrumTracks);
+        (k == kLfoSlot0 ? p.lfoRateHz : p.lfoDepth) = k == kLfoSlot0 ? rate : n;
+        app.PushEditedPatchToEngine(chord, track - kNumDrumTracks);
+        return true;
+    }
     if ((o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7) {   // START, LENGTH, ATTACK, KEY of the sample
         const bool drum = o == KnobOwner::Drum;
         SampleEdit& e = tr.edit;
@@ -388,6 +420,32 @@ inline bool TurnKnob(AppState& app, int track, int k, int delta) {
     return true;
 }
 
+// The LFO of the instrument on / off (top pad 8, the person's map of 2026-12-07). Off = its target OFF; on = the target it had before
+// (`lastTarget`, CUTOFF the first time). Drums have no LFO: -1. Returns 1 = on, 0 = off.
+inline int LfoState(AppState& app, int track) {
+    const KnobOwner o = OwnerOf(std::clamp(track, 0, kNumTracks - 1));
+    if (o == KnobOwner::Drum) return -1;
+    if (o == KnobOwner::Sampler) return app.CurrentPattern().samplerPatch.lfoTarget != 0 ? 1 : 0;
+    return app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks).lfoTarget != LfoTarget::Off ? 1 : 0;
+}
+inline int ToggleLfo(AppState& app, int track, int& lastTarget) {
+    const KnobOwner o = OwnerOf(std::clamp(track, 0, kNumTracks - 1));
+    if (o == KnobOwner::Drum) return -1;
+    if (o == KnobOwner::Sampler) {
+        SamplerPatch sp = app.CurrentPattern().samplerPatch;
+        if (sp.lfoTarget != 0) { lastTarget = sp.lfoTarget; sp.lfoTarget = 0; }
+        else sp.lfoTarget = static_cast<uint8_t>(std::clamp(lastTarget, 1, 3));   // the sampler: CUTOFF, PITCH, VOLUME
+        app.PutSampleTarget(-1, sp);
+        return sp.lfoTarget != 0 ? 1 : 0;
+    }
+    const bool chord = o == KnobOwner::Chord;
+    SynthPatch& p = app.EditedPatch(chord, track - kNumDrumTracks);
+    if (p.lfoTarget != LfoTarget::Off) { lastTarget = static_cast<int>(p.lfoTarget); p.lfoTarget = LfoTarget::Off; }
+    else p.lfoTarget = static_cast<LfoTarget>(std::clamp(lastTarget, 1, 4));
+    app.PushEditedPatchToEngine(chord, track - kNumDrumTracks);
+    return p.lfoTarget != LfoTarget::Off ? 1 : 0;
+}
+
 } // namespace lk
 
 class LaunchkeyDaw {
@@ -401,7 +459,7 @@ public:
         padSent_.fill(-1);
         buttonsSent_ = -1;
         restText_.clear();
-        picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1; restPending_ = false;
+        picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1; restPending_ = false; shiftHeld_ = false;
         picAt_ = -100.0;
         Out(lk::DawMode(true));
         Out(lk::PadLayoutDaw());
@@ -436,7 +494,8 @@ public:
         const int type = m.Type();
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
-            const int k = EqMode() ? lk::kEqSlot0 + knob : knob + 8 * knobPage_;   // the slot: the second page = 8..15, the EQ = 16..23
+            // the slot: the second page = 8..15, the EQ = 16..23; Shift + knob 3 / 4 = LFO RATE / DEPTH (24, 25)
+            const int k = (shiftHeld_ && (knob == 2 || knob == 3)) ? lk::kLfoSlot0 + knob - 2 : EqMode() ? lk::kEqSlot0 + knob : knob + 8 * knobPage_;
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
             knobAt_ = now;
@@ -454,6 +513,7 @@ public:
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
         }
+        if (type == 0xB0 && m.d1 == lk::kShiftCc) { shiftHeld_ = m.d2 > 0; return; }   // Shift held: knobs 3 / 4 = the LFO
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc) {
             // FUNC = the knob pages round and round (the person, 2026-12-07: the arrows beside the knobs send nothing on a Mini):
             // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1
@@ -526,6 +586,16 @@ public:
         }
         if (type == 0x90 && m.d2 > 0 && padMode_ == 0) {   // a pad selects its instrument
             const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
+            if (pad == lk::kLfoPad) {   // the selected instrument's LFO on / off
+                const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+                if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
+                app.PushUndo();
+                const int on = lk::ToggleLfo(app, track, lfoLast_[static_cast<size_t>(track)]);
+                app.SetStatus(std::string("LAUNCHKEY LFO ") + (on ? "ON" : "OFF") + ": " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)])) +
+                              (on ? ". SHIFT + KNOB 3 = RATE, SHIFT + KNOB 4 = DEPTH" : ""));
+                TempScreen(on ? "LFO ON" : "LFO OFF", on ? "SHIFT+3 RATE 4 DEPTH" : "", now);
+                return;
+            }
             const int t = lk::PadTrack(pad);
             if (t >= 0) {
                 app.seqCursorTrack = t;
@@ -614,7 +684,10 @@ public:
             for (int pad = 0; pad < 16; ++pad) {
                 const int t = lk::PadTrack(pad);
                 const int note = pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8;
-                if (t < 0) Light(pad, note, lk::kOff, false);
+                if (pad == lk::kLfoPad) {   // white: the LFO is on, dim: off, dark: drums (none)
+                    const int st = lk::LfoState(app, sel);
+                    Light(pad, note, st > 0 ? lk::kWhite : st == 0 ? lk::kDimWhite : lk::kOff, false);
+                } else if (t < 0) Light(pad, note, lk::kOff, false);
                 else Light(pad, note, lk::TrackPadColour(t, t == sel), false, lk::TrackPadRgb(t, t == sel));
             }
         } else {
@@ -713,7 +786,7 @@ private:
         // flashing: steady off on channel 1, the colour on channel 2 (a velocity-0 note on channel 2 could read as a note off)
         Out(lk::PadLight(note, flash ? lk::kOff : colour, false));
         if (flash) Out(lk::PadLight(note, colour, true));
-        if (rgb[0] >= 0 && !flash) Out(lk::PadRgb(note, rgb));   // the exact colour of the screen over the nearest palette one
+        if (rgb[0] >= 0 && !flash && kSendPadRgb) Out(lk::PadRgb(note, rgb));   // off: the device did not take it (Mac test 2026-12-07)
     }
     void TempScreen(const std::string& a, const std::string& b, double now) {   // two lines on the global temporary screen for a moment
         Out(lk::ConfigureDisplay(0x21, 0x01));
@@ -741,6 +814,7 @@ private:
                            : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN + ENVELOPE / SAMPLE. FUNC = KNOBS 2");
         TempScreen(page ? "KNOBS 2: FX" : "KNOBS 1: SOUND", page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..", now);
     }
+    static constexpr bool kSendPadRgb = false;   // the RGB pad message (padID = the DAW note, assumed) changed nothing on a Mini
     void DropPicture() { heldTrack_ = -1; picKnob_ = -1; resendKnob_ = -1; restText_.clear(); }
     void ShowKnob(const lk::Knob& kn, int k, bool show) {
         const int target = 0x15 + k;
@@ -752,6 +826,9 @@ private:
 
     Send send_;
     bool connected_ = false;
+    bool shiftHeld_ = false;      // Shift (CC 3Fh) held: knobs 3 / 4 = LFO RATE / DEPTH
+    std::array<int, kNumTracks> lfoLast_ = MakeLfoLast();   // each instrument's LFO target before it was switched off (CUTOFF first)
+    static std::array<int, kNumTracks> MakeLfoLast() { std::array<int, kNumTracks> a{}; a.fill(1); return a; }
     bool eqOn_ = false;           // FUNC's third knob page: the knobs are the channel EQ of the selected instrument
     int padMode_ = 0;             // the pads (pad arrows): 0 = instruments, 1 = the LIVE mutes, fill and riser, 2 = scenes (top) and chords (bottom)
     std::string unknownSeen_;     // the last DAW-port message the app did not know (status line, tests)
