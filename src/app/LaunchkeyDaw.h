@@ -113,7 +113,8 @@ inline Bytes ButtonLight(int cc, int colour) { return {0xB0, static_cast<uint8_t
 
 inline Bytes DawMode(bool on) { return {0x9F, 0x0C, static_cast<uint8_t>(on ? 0x7F : 0x00)}; }
 inline Bytes PadLayoutDaw() { return {0xB6, 0x1D, 0x02}; }
-inline Bytes KnobModePlugin() { return {0xB6, 0x1E, 0x02}; }
+constexpr int kKnobModeCc = 0x1E, kKnobModePluginValue = 0x02;   // the knobs' mode (channel 7); 2 = Plugin
+inline Bytes KnobModePlugin() { return {0xB6, kKnobModeCc, kKnobModePluginValue}; }
 inline Bytes KnobsRelative() { return {0xB6, 0x45, 0x7F}; }
 // Display layout of a target (20h = the screen at rest, 15h-1Ch = the knobs): 1 = two lines (name, value), 2 = three lines.
 inline Bytes ConfigureDisplay(int target, int config) {   // config: bits 0-4 arrangement, bit 5/6 = the Launchkey's own screen on touch / change
@@ -397,8 +398,12 @@ public:
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
         }
-        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc)) {   // the knob pages
-            const int page = m.d1 == lk::kKnobPageDownCc ? 1 : 0;
+        // The device's own knob modes (Mixer / Plugin / Sends / Transport): if its arrows switch them, the device reports the new mode on
+        // CC 1Eh. We keep the knobs in Plugin mode (which sends CC 55h-5Ch) and take any other mode as "the other knob page".
+        const bool modeReport = type == 0xB0 && m.d1 == lk::kKnobModeCc && m.d2 != lk::kKnobModePluginValue;
+        if (modeReport) Out(lk::KnobModePlugin());
+        if (modeReport || (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc))) {   // the knob pages
+            const int page = modeReport ? 1 - knobPage_ : m.d1 == lk::kKnobPageDownCc ? 1 : 0;
             if (page != knobPage_) {
                 knobPage_ = page;
                 const char* what = page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..";
@@ -451,7 +456,17 @@ public:
                 return;
             }
         }
+        // Mac test of 2026-12-07: the arrows beside the knobs did nothing (their numbers come from Ardour's code, not from a Mini).
+        // A message the app does not know is written in the status line, so the person can read its number off the screen.
+        if ((type == 0xB0 || type == 0x90) && m.d2 > 0) {
+            char b[64];
+            std::snprintf(b, sizeof b, "LAUNCHKEY: UNKNOWN %s %02X (CH %d, VALUE %d)", type == 0xB0 ? "CC" : "NOTE", m.d1, m.Channel() + 1, m.d2);
+            unknownSeen_ = b;
+            app.SetStatus(unknownSeen_);
+            app.statusMessageTimer = 8.0f;   // long enough to read the number
+        }
     }
+    const std::string& UnknownSeen() const { return unknownSeen_; }
 
     // Once per frame: the pads' lights and the screen at rest, sent only when they change; the picture of the turned knob.
     void Update(AppState& app, double now) {
@@ -589,6 +604,7 @@ private:
     Send send_;
     bool connected_ = false;
     bool scenesPage_ = false;     // the pad page: false = instruments, true = scenes (top) and chords (bottom)
+    std::string unknownSeen_;     // the last DAW-port message the app did not know (status line, tests)
     int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH
     std::array<int, 16> padSent_{};
     std::string restText_;

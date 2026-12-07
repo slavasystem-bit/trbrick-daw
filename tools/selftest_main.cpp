@@ -9500,6 +9500,19 @@ int main(int argc, char** argv) {
                   lk::ReadKnob(app, kNumDrumTracks, 12).name == std::string("DRIVE") && lk::ReadKnob(app, 0, 12).active, "launchkey: page 2 names, also on a drum");
             dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 34.0);
             check(dk.KnobPage() == 0, "launchkey: the arrow above = knob page 1 again");
+            // Mac test of 2026-12-07: the arrows did nothing. If they switch the device's own knob mode, it reports it on CC 1Eh:
+            // the knobs go back to Plugin mode and the app's knob page changes
+            sent.clear();
+            { MidiMsg mr; mr.status = 0xB6; mr.d1 = 0x1E; mr.d2 = 0x01; dk.Handle(mr, app, 34.2); }
+            bool replug = false; for (const Bytes& b : sent) if (b == lk::KnobModePlugin()) replug = true;
+            check(dk.KnobPage() == 1 && replug, "launchkey: the device's own knob mode changed (CC 1Eh) = the other knob page, knobs back to Plugin mode");
+            { MidiMsg mr; mr.status = 0xB6; mr.d1 = 0x1E; mr.d2 = 0x02; dk.Handle(mr, app, 34.3); }
+            check(dk.KnobPage() == 1, "launchkey: the device confirming Plugin mode changes nothing");
+            { MidiMsg mr; mr.status = 0xB6; mr.d1 = 0x1E; mr.d2 = 0x04; dk.Handle(mr, app, 34.4); }
+            check(dk.KnobPage() == 0, "launchkey: another knob mode report = back to page 1");
+            dk.Handle(cc(0x2A, 127), app, 34.5);
+            check(dk.UnknownSeen().find("UNKNOWN CC 2A (CH 16") != std::string::npos && app.statusMessage.find("UNKNOWN CC 2A") != std::string::npos,
+                  "launchkey: an unknown button's number is written in the status line");
             // the pitch strip = the LIVE filter
             LaunchkeyDaw::Pitch(app, 0);
             check(app.engine.GetMixer().masterLpfAmount > 0.99f && app.engine.GetMixer().masterHpfAmount == 0.0f, "launchkey: pitch strip down = LIVE low-pass");
