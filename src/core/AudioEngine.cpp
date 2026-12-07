@@ -2,6 +2,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstring>
+#include <type_traits>
 
 namespace t8 {
 
@@ -265,8 +266,14 @@ void AudioEngine::ChordAuditionOff() {
     auditionVoice_.NoteOff();
 }
 
+static_assert(std::is_trivially_copyable<SynthPatch>::value, "the audition voice copies SynthPatch on the audio thread");
 void AudioEngine::Render(float* out, int numFrames, double samplesPerStep) {
     std::lock_guard<std::mutex> lock(mutex_);
+    // A chord played on the keys (the audition voice) follows the chord track's sound while it holds: a knob turned during the
+    // chord is heard at once, not only from the next chord (Mac test with the Launchkey, 2026-12-07). SynthPatch is plain data:
+    // the compare and the copy allocate nothing.
+    if (auditionVoice_.IsActive() && std::memcmp(&auditionVoice_.Patch(), &chordVoice_.Patch(), sizeof(SynthPatch)) != 0)
+        auditionVoice_.SetPatch(chordVoice_.Patch());
     // Advance the capture clock by exactly this block's frame count BEFORE
     // returning -- Sequencer::RenderAndAdvance renders each chunk up to the
     // next trigger boundary and only THEN fires the tick/ratchet that

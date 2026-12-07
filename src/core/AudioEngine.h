@@ -99,6 +99,7 @@ public:
     // and it is not written into a MIDI capture.
     void ChordAuditionOn(const int8_t* notes, int count, float velocity);
     void ChordAuditionOff();
+    const SynthPatch& ChordAuditionPatch() { std::lock_guard<std::mutex> lock(mutex_); return auditionVoice_.Patch(); }   // tests
 
     // Live-performance riser one-shots (see Risers.h) -- exposed so
     // AppState can load a kit's worth of samples and trigger

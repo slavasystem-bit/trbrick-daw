@@ -9320,6 +9320,19 @@ int main(int argc, char** argv) {
             keys.OnMessage(msg(0x80, 45, 0), app.engine, sm);
             energy(kSampleRate);
         }
+        {   // Mac test of 2026-12-07: a knob turned while a chord from the keys holds changed the sound only from the next chord
+            std::vector<float> sb(512 * 2);
+            const int8_t notes[3] = {60, 64, 67};
+            SynthPatch cp = app.engine.Chord().Patch();
+            cp.cutoffHz = 400.0f; app.engine.Chord().SetPatch(cp);
+            app.engine.ChordAuditionOn(notes, 3, 0.8f);
+            app.sequencer.RenderAndAdvance(sb.data(), 512, kSampleRate);
+            cp.cutoffHz = 6000.0f; app.engine.Chord().SetPatch(cp);   // the knob turns while the chord holds
+            app.sequencer.RenderAndAdvance(sb.data(), 512, kSampleRate);
+            check(std::fabs(app.engine.ChordAuditionPatch().cutoffHz - 6000.0f) < 1e-3f, "midi-keys: a held chord from the keys follows the chord sound at once (FILTER turned mid-chord)");
+            app.engine.ChordAuditionOff();
+            energy(kSampleRate);
+        }
         // a key held while the selection moves is released on the instrument it started on
         app.seqCursorTrack = kNumDrumTracks + 1; keys.SetTarget(kb.Build(app));
         keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);
