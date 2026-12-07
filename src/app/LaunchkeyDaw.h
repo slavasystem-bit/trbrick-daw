@@ -458,13 +458,15 @@ public:
         }
         // Mac test of 2026-12-07: the arrows beside the knobs did nothing (their numbers come from Ardour's code, not from a Mini).
         // A message the app does not know is written in the status line, so the person can read its number off the screen.
-        if ((type == 0xB0 || type == 0x90) && m.d2 > 0) {
-            char b[64];
-            std::snprintf(b, sizeof b, "LAUNCHKEY: UNKNOWN %s %02X (CH %d, VALUE %d)", type == 0xB0 ? "CC" : "NOTE", m.d1, m.Channel() + 1, m.d2);
-            unknownSeen_ = b;
-            app.SetStatus(unknownSeen_);
-            app.statusMessageTimer = 8.0f;   // long enough to read the number
-        }
+        if ((type == 0xB0 || type == 0x90) && m.d2 > 0) unknownSeen_ = ShowUnknown(app, m, "DAW PORT");
+    }
+    // Writes a message in the status line for 8 s (long enough to read the number); returns the text.
+    static std::string ShowUnknown(AppState& app, const MidiMsg& m, const char* port) {
+        char b[96];
+        std::snprintf(b, sizeof b, "LAUNCHKEY %s: UNKNOWN %s %02X (CH %d, VALUE %d)", port, m.Type() == 0xB0 ? "CC" : "NOTE", m.d1, m.Channel() + 1, m.d2);
+        app.SetStatus(std::string(b));
+        app.statusMessageTimer = 8.0f;
+        return b;
     }
     const std::string& UnknownSeen() const { return unknownSeen_; }
 

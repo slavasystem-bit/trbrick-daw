@@ -9511,7 +9511,7 @@ int main(int argc, char** argv) {
             { MidiMsg mr; mr.status = 0xB6; mr.d1 = 0x1E; mr.d2 = 0x04; dk.Handle(mr, app, 34.4); }
             check(dk.KnobPage() == 0, "launchkey: another knob mode report = back to page 1");
             dk.Handle(cc(0x2A, 127), app, 34.5);
-            check(dk.UnknownSeen().find("UNKNOWN CC 2A (CH 16") != std::string::npos && app.statusMessage.find("UNKNOWN CC 2A") != std::string::npos,
+            check(dk.UnknownSeen().find("DAW PORT: UNKNOWN CC 2A (CH 16") != std::string::npos && app.statusMessage.find("UNKNOWN CC 2A") != std::string::npos,
                   "launchkey: an unknown button's number is written in the status line");
             // the pitch strip = the LIVE filter
             LaunchkeyDaw::Pitch(app, 0);
