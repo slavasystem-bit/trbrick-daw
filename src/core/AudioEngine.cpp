@@ -258,6 +258,10 @@ void AudioEngine::ChordVoiceOff(int v) {
 void AudioEngine::ChordAuditionOn(const int8_t* notes, int count, float velocity) {
     std::lock_guard<std::mutex> lock(mutex_);
     auditionVoice_.SetPatch(chordVoice_.Patch());   // the sound of the chord track as it is now
+    // review of #103: also its SAMPLE engine's sample and tempo (else a chord from the keys on SAMPLE had no sample: silent).
+    // The sample is shared and immutable, held by the app's cache, so this only moves a reference.
+    if (auditionVoice_.Sample() != chordVoice_.Sample()) auditionVoice_.SetSample(chordVoice_.Sample());
+    auditionVoice_.SetTempo(sampleTempo_);
     auditionVoice_.NoteOn(notes, count, velocity, false);
 }
 
@@ -374,7 +378,10 @@ void AudioEngine::Render(float* out, int numFrames, double samplesPerStep) {
             std::memset(dry, 0, sizeof(float) * needed);
             chordVoice_.SetMod(mixer_.ParamOff(trackIndex, AutoParam::Cutoff) * AutoParamScale(5), mixer_.ParamOff(trackIndex, AutoParam::Resonance) * AutoParamScale(6));   // v44.38
             chordVoice_.Render(dry, numFrames, sampleRate_);
-            if (audition) auditionVoice_.Render(dry, numFrames, sampleRate_);
+            if (audition) {   // review of #103: the LIVE parameter rows (filter offsets) reach the chord from the keys too
+                auditionVoice_.SetMod(mixer_.ParamOff(trackIndex, AutoParam::Cutoff) * AutoParamScale(5), mixer_.ParamOff(trackIndex, AutoParam::Resonance) * AutoParamScale(6));
+                auditionVoice_.Render(dry, numFrames, sampleRate_);
+            }
             PumpApply(trackIndex, dry, numFrames);
             auto& ts = mixer_.tracks[trackIndex];
             ts.eqDsp.Process(dry, numFrames, TrackEqOf(ts));
