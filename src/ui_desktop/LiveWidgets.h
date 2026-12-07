@@ -3,6 +3,7 @@
 // (The fader that used to live here is ValueField with BarSpec, see ValueField.h.)
 #include "imgui.h"
 #include "Visual.h"
+#include "MidiLearn.h"
 #include <algorithm>
 
 namespace t8::desktop {
@@ -39,7 +40,10 @@ struct ToggleColors {
 inline ImVec4 ToggleLighten(ImVec4 c, float a) {
     return ImVec4(std::min(1.0f, c.x + a), std::min(1.0f, c.y + a), std::min(1.0f, c.z + a), c.w);
 }
-inline bool ToggleButton(const char* label, bool on, ImVec2 size = ImVec2(0, 0), const ToggleColors& tc = ToggleColors()) {
+inline ToggleColors ToggleTab();
+// `learnable`: MIDI LEARN part 2 (MidiLearn.h) - a Launchkey pad can press it. A tab look (ToggleTab: a choice between views) is
+// never learned: in MIDI MAP mode tabs still switch, so a knob on another tab can be reached.
+inline bool ToggleButton(const char* label, bool on, ImVec2 size = ImVec2(0, 0), const ToggleColors& tc = ToggleColors(), bool learnable = true) {
     ImVec4 base = on ? tc.on : tc.off;
     ImGui::PushStyleColor(ImGuiCol_Button, base);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ToggleLighten(base, on ? 0.07f : 0.07f));
@@ -47,6 +51,8 @@ inline bool ToggleButton(const char* label, bool on, ImVec2 size = ImVec2(0, 0),
     ImGui::PushStyleColor(ImGuiCol_Text, on ? tc.textOn : tc.textOff);
     bool pressed = ImGui::Button(label, size);
     ImGui::PopStyleColor(4);
+    const ImVec4 tab = ToggleTab().on;
+    if (learnable && !(tc.on.x == tab.x && tc.on.y == tab.y && tc.on.z == tab.z)) pressed = midilearn::Button(label, pressed);
     return pressed;
 }
 inline ToggleColors ToggleRed() { ToggleColors c; c.on = ImVec4(0.82f, 0.29f, 0.29f, 1.0f); c.textOn = ImVec4(1, 1, 1, 1); return c; }

@@ -474,6 +474,9 @@ int main(int argc, char** argv) {
                 // MIDI LEARN (app/MidiMap.h): a learned knob, or any knob while learning, goes to the program's knob instead
                 if (dm.Type() == 0xB0 && dm.d1 >= lk::kKnobCc0 && dm.d1 < lk::kKnobCc0 + 8 &&
                     midimap::G().Turn(launchkey.KnobLayer(), dm.d1 - lk::kKnobCc0, static_cast<int>(dm.d2) - 64)) continue;
+                // ... and a learned pad (or any pad while learning) presses the program's button
+                if (dm.Type() == 0x90 && dm.d2 > 0 && LaunchkeyDaw::PadOf(dm.d1) >= 0 &&
+                    midimap::G().Press(launchkey.PadLayer(), LaunchkeyDaw::PadOf(dm.d1))) continue;
                 launchkey.Handle(dm, app, nowSec);
             }
             while (midiCtx.keysCcRing.Pop(dm)) LaunchkeyDaw::ShowUnknown(app, dm, "KEYS PORT");   // Mac test: which buttons send what

@@ -24,9 +24,9 @@ private:
     void DrawMidiMapDialog(AppState& app);   // MIDI LEARN: Settings > MIDI Map... (the approved mockup midi_learn)
 
     bool openVersions_ = false, openBeats_ = false, openAudio_ = false, openMidiMap_ = false;
-    int midiMapLayer_ = 0;                   // the knob page the table shows
+    int midiMapLayer_ = 0;                   // the page the table shows: knob pages 0-1, then pad pages
     bool midiResetArmed_ = false;            // RESET ALL asks for a second click
-    char midiScreenBuf_[8][16] = {};         // the SCREEN NAME boxes of the shown page
+    char midiScreenBuf_[16][16] = {};        // the SCREEN NAME boxes of the shown page (16 pad rows)
     std::vector<std::string> backups_;
     std::string restoreArmed_;
     char newBeat_[48] = "";

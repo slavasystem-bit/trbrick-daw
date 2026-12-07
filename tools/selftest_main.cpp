@@ -6721,6 +6721,36 @@ int main(int argc, char** argv) {
         check(pc.find("midilearn::Item(") != std::string::npos && vf.find("midilearn::Item(") != std::string::npos &&
               readSource("src/ui_desktop/ContextPanel.cpp").find("midilearn::NextKey(\"c:p:\" + name)") != std::string::npos,
               "midi learn: the instrument cells and every value field can be learned (a patch cell by its name)");
+        // part 2: pads press the program's buttons
+        check(mm::PadTag(0, 2) == "P3" && mm::PadTag(1, 9) == "P10/L" && mm::PadTag(2, 0) == "P1/S", "midi learn pads: tags P3 / P10/L / P1/S");
+        mm::Binding fill; fill.key = "b:00001234"; fill.label = "FILL"; fill.area = "LIVE"; fill.tab = 2; fill.button = true;
+        mm::State ps;
+        ps.Tick(30.0);
+        check(!ps.Press(0, 3), "midi learn pads: an unlearned pad keeps its Launchkey job");
+        ps.Toggle();
+        ps.Arm(fill, false);
+        check(ps.Turn(0, 1, 1) && ps.map.Count() == 0 && !ps.armed.Empty(), "midi learn pads: a button armed + a knob turned = nothing learned (it asks for a pad)");
+        check(ps.Press(1, 7) && ps.map.AtPad(1, 7).key == fill.key && ps.map.AtPad(1, 7).button && ps.armed.Empty() && ps.noteTitle == "P8/L LEARNED",
+              "midi learn pads: armed button + a pressed pad = learned");
+        ps.Arm(env, false);
+        check(ps.Press(0, 0) && ps.map.AtPad(0, 0).Empty() && !ps.armed.Empty(), "midi learn pads: a knob armed + a pad pressed = nothing learned");
+        ps.armed = mm::Binding{};
+        ps.Press(0, 2);   // learning without a click: nothing
+        ps.Toggle();
+        check(!ps.Press(0, 7), "midi learn pads: the same pad on another pad page keeps its own job");
+        ps.Saw(fill.key, "FILL", "");
+        check(ps.Press(1, 7) && ps.TakePress(fill.key) && !ps.TakePress(fill.key), "midi learn pads: a learned pad presses its button once");
+        ps.Arm(fill, true); ps.Press(2, 15);
+        check(ps.map.AtPad(1, 7).Empty() && ps.map.AtPad(2, 15).key == fill.key && ps.map.TagOf(fill.key) == "P16/S", "midi learn pads: a button has one pad");
+        ps.map.Bind(0, 0, swing);
+        const std::string pser = ps.map.Serialize();
+        mm::Map pm; pm.Parse(pser);
+        check(pm.Serialize() == pser && pm.Count() == 2 && pm.AtPad(2, 15).button && pm.BindingOf(fill.key) != nullptr, "midi learn pads: pads are saved and read back");
+        check(pm.Forget(fill.key) == 1 && pm.Count() == 1, "midi learn pads: forget a pad");
+        const std::string lw = readSource("src/ui_desktop/LiveWidgets.h"), cp = readSource("src/ui_desktop/ChainPanel.cpp");
+        check(lw.find("midilearn::Button(") != std::string::npos && cp.find("midilearn::Button(buf, mouseUp, padName)") != std::string::npos &&
+              readSource("src/ui_desktop/HeaderPanel.cpp").find("\"PLAY###PLAY\"") != std::string::npos,
+              "midi learn pads: toggle buttons and scene pads can be learned (PLAY keeps one id while it reads STOP)");
     }
 
     // ---- v44.15 (U1a): redo, the rules of ValueField, the ratchet on raw widgets ------------------------------------------------

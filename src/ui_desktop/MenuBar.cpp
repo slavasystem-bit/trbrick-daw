@@ -223,17 +223,25 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
         ImGui::TextColored(vis::kOnV, "MIDI Map  -  Launchkey Mini MK4");
         ImGui::PushStyleColor(ImGuiCol_Text, vis::V4(vis::kTextDim));
         ImGui::TextWrapped("Remembered on this Mac for every project. Blue = learned by you (MIDI MAP, Cmd+M). The Launchkey's own buttons "
-                           "(PLAY, REC, FUNC, the arrows, Shift) stay as they are; in the EQ mode the knobs stay the EQ. The EQ, ARP and pad layers join this table with those Launchkey modes.");
+                           "(PLAY, REC, FUNC, the arrows, Shift) stay as they are; in the EQ mode the knobs stay the EQ. A pad you did not learn keeps its own job.");
         ImGui::PopStyleColor();
-        static const char* kPages[midimap::kLayers] = {"KNOBS - PAGE 1", "KNOBS - PAGE 2"};
-        if (Segmented("##mmpage", &midiMapLayer_, kPages, midimap::kLayers, 150.0f)) midiResetArmed_ = false;
-        if (ImGui::IsItemHovered()) Hint("The Launchkey's two knob pages (its FUNC button switches them).");
-        const int layer = std::clamp(midiMapLayer_, 0, midimap::kLayers - 1);
-        lk::Knob defaults[midimap::kKnobs];
+        // the table's pages: the two knob pages, then the three pad pages (the pad arrows)
+        static const char* kPages[midimap::kLayers + midimap::kPadLayers] = {"KNOBS 1", "KNOBS 2", "PADS: INSTRUMENTS", "PADS: LIVE", "PADS: SCENES"};
+        if (Segmented("##mmpage", &midiMapLayer_, kPages, midimap::kLayers + midimap::kPadLayers, 136.0f)) midiResetArmed_ = false;
+        if (ImGui::IsItemHovered()) Hint("KNOBS 1 / 2: the Launchkey's two knob pages (its FUNC button switches them). PADS: its three pad pages (the pad arrows).");
+        const int page = std::clamp(midiMapLayer_, 0, midimap::kLayers + midimap::kPadLayers - 1);
+        const bool pads = page >= midimap::kLayers;
+        const int layer = pads ? page - midimap::kLayers : page;
+        const int rows = pads ? midimap::kPads : midimap::kKnobs;
+        std::string defaults[midimap::kPads];
         {   // the Launchkey's own names for the selected instrument (a drum's first knobs are TUNE, DECAY)
             SceneLock lock(app.sequencer.PatternMutex(), "MIDI MAP");
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
-            for (int k = 0; k < midimap::kKnobs; ++k) defaults[k] = lk::ReadKnob(app, track, k + 8 * layer);
+            for (int k = 0; k < rows; ++k) {
+                if (pads) { defaults[k] = LaunchkeyDaw::PadDefault(app, layer, k); continue; }
+                const lk::Knob kn = lk::ReadKnob(app, track, k + 8 * layer);
+                defaults[k] = kn.active ? kn.name : "-";
+            }
         }
         const ImVec4 blue = vis::V4(vis::kLearn);
         auto pill = [&](const char* text, bool fixed) {
@@ -242,46 +250,58 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
             ImGui::TextColored(fixed ? vis::kOnV : vis::V4(vis::kTextDim), "%s", text);
             ImGui::PopFont();
         };
-        if (ImGui::BeginTable("##mmtable", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit)) {
-            ImGui::TableSetupColumn("LAUNCHKEY", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+        // 16 pad rows: the table scrolls inside a fixed height so the window still fits a small screen
+        const float tableH = pads ? std::min(ImGui::GetFrameHeightWithSpacing() * 10.5f, vp->WorkSize.y * 0.5f) : 0.0f;
+        if (ImGui::BeginTable("##mmtable", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit | (pads ? ImGuiTableFlags_ScrollY : 0),
+                              ImVec2(0, tableH))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("LAUNCHKEY", ImGuiTableColumnFlags_WidthFixed, 110.0f);
             ImGui::TableSetupColumn("DOES", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("SCREEN NAME", ImGuiTableColumnFlags_WidthFixed, 140.0f);
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 30.0f);
             ImGui::TableHeadersRow();
-            for (int k = 0; k < midimap::kKnobs; ++k) {
+            for (int k = 0; k < rows; ++k) {
                 ImGui::PushID(k);
-                midimap::Binding& b = mg.map.At(layer, k);
+                midimap::Binding& b = pads ? mg.map.AtPad(layer, k) : mg.map.At(layer, k);
+                const std::string tag = pads ? midimap::PadTag(layer, k) : midimap::KnobTag(layer, k);
+                char rowName[32];
+                if (pads) std::snprintf(rowName, sizeof rowName, "Pad %d %s", k % 8 + 1, k < 8 ? "top" : "low");
+                else std::snprintf(rowName, sizeof rowName, "Knob %d", k + 1);
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 ImGui::AlignTextToFramePadding();   // every row as tall as one with a SCREEN NAME box, the text in the middle
-                if (!b.Empty()) ImGui::TextColored(blue, "Knob %d", k + 1); else ImGui::Text("Knob %d", k + 1);
+                if (!b.Empty()) ImGui::TextColored(blue, "%s", rowName); else ImGui::TextUnformatted(rowName);
                 ImGui::TableSetColumnIndex(1);
                 ImGui::AlignTextToFramePadding();
                 if (b.Empty()) {
-                    ImGui::TextUnformatted(defaults[k].active ? defaults[k].name : "-");
-                    pill("selected instrument", false);
+                    ImGui::TextUnformatted(defaults[k].c_str());
+                    if (!pads) pill("selected instrument", false);
                 } else {
                     const std::string what = b.area.empty() ? b.label : b.area + "  " + b.label;
                     ImGui::TextColored(blue, "%s", what.c_str());
-                    pill(b.FollowsInstrument() ? "selected instrument" : "always this", !b.FollowsInstrument());
+                    pill(b.FollowsInstrument() ? "selected instrument" : pads ? "presses this button" : "always this", !b.FollowsInstrument());
                 }
                 ImGui::TableSetColumnIndex(2);
                 ImGui::AlignTextToFramePadding();
                 if (b.Empty()) {
-                    ImGui::TextDisabled("%s", defaults[k].active ? defaults[k].name : "-");
+                    ImGui::TextDisabled("%s", pads ? "" : defaults[k].c_str());
                 } else {
                     char* buf = midiScreenBuf_[k];
                     ImGui::SetNextItemWidth(130.0f);
                     const ImGuiID boxId = ImGui::GetID("##scr");
                     if (ImGui::GetActiveID() != boxId) std::snprintf(buf, 16, "%s", b.screen.c_str());
                     ImGui::InputText("##scr", buf, midimap::kScreenNameMax + 1, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll);
-                    if (ImGui::IsItemHovered()) Hint("The name on the Launchkey screen while this knob turns (up to %d letters, A-Z and digits).", midimap::kScreenNameMax);
+                    if (ImGui::IsItemHovered()) Hint("The name on the Launchkey screen when this %s works (up to %d letters, A-Z and digits).", pads ? "pad" : "knob", midimap::kScreenNameMax);
                     if (ImGui::IsItemDeactivatedAfterEdit()) { b.screen = midimap::ScreenName(buf); mg.dirty = true; }
                 }
                 ImGui::TableSetColumnIndex(3);
                 if (!b.Empty()) {
-                    if (MiniButton("X", 24.0f)) { mg.map.Clear(layer, k); mg.dirty = true; mg.message = midimap::KnobTag(layer, k) + " IS THE LAUNCHKEY'S OWN KNOB AGAIN"; }
-                    if (ImGui::IsItemHovered()) Hint("Back to the Launchkey's own knob (%s).", defaults[k].active ? defaults[k].name : "-");
+                    if (MiniButton("X", 24.0f)) {
+                        if (pads) mg.map.ClearPad(layer, k); else mg.map.Clear(layer, k);
+                        mg.dirty = true;
+                        mg.message = tag + (pads ? " IS THE LAUNCHKEY'S OWN PAD AGAIN" : " IS THE LAUNCHKEY'S OWN KNOB AGAIN");
+                    }
+                    if (ImGui::IsItemHovered()) Hint("Back to the Launchkey's own %s (%s).", pads ? "pad" : "knob", defaults[k].c_str());
                 }
                 ImGui::PopID();
             }
@@ -289,7 +309,7 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
         }
         ImGui::Spacing();
         if (ImGui::Button("LEARN...", ImVec2(110, 0))) { if (!mg.on) mg.Toggle(); ImGui::CloseCurrentPopup(); }
-        if (ImGui::IsItemHovered()) Hint("Closes this window and turns MIDI MAP on: click a knob of the program, then turn a knob on the Launchkey.");
+        if (ImGui::IsItemHovered()) Hint("Closes this window and turns MIDI MAP on: click a knob or a button of the program, then turn a knob / press a pad on the Launchkey.");
         ImGui::SameLine();
         const float right = ImGui::GetWindowContentRegionMax().x;
         const float resetW = 270.0f, closeW = 110.0f;
@@ -298,12 +318,12 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
         ImGui::PushStyleColor(ImGuiCol_Button, vis::V4(vis::kDangerBtn));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, vis::V4(vis::kDangerBtnHi));
         if (ImGui::Button(midiResetArmed_ ? "CLICK AGAIN: RESET ALL" : "RESET ALL TO LAUNCHKEY DEFAULT", ImVec2(resetW, 0))) {
-            if (midiResetArmed_) { mg.map.ResetAll(); mg.dirty = true; midiResetArmed_ = false; mg.message = "MIDI MAP: EVERY LAUNCHKEY KNOB IS ITS OWN AGAIN"; }
+            if (midiResetArmed_) { mg.map.ResetAll(); mg.dirty = true; midiResetArmed_ = false; mg.message = "MIDI MAP: EVERY LAUNCHKEY KNOB AND PAD IS ITS OWN AGAIN"; }
             else midiResetArmed_ = true;
         }
         ImGui::PopStyleColor(2);
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Forgets every knob you learned (both pages). Asks for a second click.");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Forgets every knob and pad you learned (all pages). Asks for a second click.");
         ImGui::SameLine();
         if (ImGui::Button("CLOSE", ImVec2(closeW, 0)) || t8::desktop::interaction::KeyCancel()) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();

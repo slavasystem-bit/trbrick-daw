@@ -169,7 +169,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         {
             ToggleColors blue;
             blue.on = vis::V4(vis::kLearnOn); blue.textOn = vis::kTextV;
-            if (ToggleButton(midilearn::On() ? "* MIDI MAP" : "MIDI MAP", midilearn::On(), ImVec2(mapW, 0), blue)) midimap::G().Toggle();
+            if (ToggleButton(midilearn::On() ? "* MIDI MAP" : "MIDI MAP", midilearn::On(), ImVec2(mapW, 0), blue, false)) midimap::G().Toggle();
             if (ImGui::IsItemHovered())
                 Hint("MIDI MAP (Cmd+M): click a knob of the program, then turn a knob on the Launchkey - that knob now turns it. Settings > MIDI Map... shows the whole map and resets it.");
         }
