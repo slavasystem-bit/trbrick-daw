@@ -76,6 +76,7 @@ constexpr int kShiftCc = 0x3F;                                     // Shift (the
 constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
+constexpr int kBrowseListPad = 14, kBrowseItemPad = 15;   // bottom pads 7 / 8 (instruments): choose a preset (kit) / a sound (sample); > confirms
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
     if (pad >= 8 && pad < 8 + kNumSynthTracks + 2) return kNumDrumTracks + (pad - 8);
@@ -535,6 +536,8 @@ public:
             return pad == 6 ? "Next fill" : pad == 7 ? "FILL" : pad == 14 ? "Next riser" : pad == 15 ? "RISER" : "-";
         }
         if (pad == lk::kLfoPad) return "LFO on / off";
+        if (pad == lk::kBrowseListPad) return "Preset list (> loads)";
+        if (pad == lk::kBrowseItemPad) return "Next sound (> loads)";
         return t >= 0 ? "Select " + name(t) : "-";
     }
     bool MuteMode() const { return padMode_ == 1; }    // the pad arrow down once: the pads are the LIVE mutes, fill and riser
@@ -604,6 +607,7 @@ public:
             const int mode = std::clamp(padMode_ + (m.d1 == lk::kPageDownCc ? 1 : -1), 0, 2);
             if (mode != padMode_) {
                 padMode_ = mode;
+                browse_.kind = 0;    // a waiting preset choice belongs to the instruments page
                 restText_.clear();   // the screen at rest changes with the page
                 DropPicture();       // and comes back over a held picture
                 if (eqOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1); }   // the EQ's curve stays
@@ -618,6 +622,11 @@ public:
         }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kPlayCc) { app.TransportToggle(); return; }   // like the PLAY button / Space
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kRecCc) { app.SetStatus(app.recorder.Toggle()); return; }   // like REC: the set to a WAV
+        if (type == 0xB0 && m.d2 > 0 && browse_.kind != 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {   // a choice waits
+            if (m.d1 == lk::kTrackRightCc) ConfirmBrowse(app, now);   // > = take it
+            else { browse_.kind = 0; app.SetStatus("LAUNCHKEY: CHOICE CANCELLED"); TempScreen("CANCELLED", "", now); }   // < = leave it
+            return;
+        }
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {
             const int dir = m.d1 == lk::kTrackRightCc ? 1 : -1;
             app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
@@ -657,8 +666,10 @@ public:
                 TempScreen(on ? "LFO ON" : "LFO OFF", on ? "SHIFT+3 RATE 4 DEPTH" : "", now);
                 return;
             }
+            if (pad == lk::kBrowseListPad || pad == lk::kBrowseItemPad) { StepBrowse(app, pad == lk::kBrowseListPad ? 1 : 2, now); return; }
             const int t = lk::PadTrack(pad);
             if (t >= 0) {
+                browse_.kind = 0;   // another instrument: a waiting choice is dropped
                 app.seqCursorTrack = t;
                 app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(t)])));
             }
@@ -753,6 +764,9 @@ public:
                 if (pad == lk::kLfoPad) {   // white: the LFO is on, dim: off, dark: drums (none)
                     const int st = lk::LfoState(app, sel);
                     Light(pad, note, st > 0 ? lk::kWhite : st == 0 ? lk::kDimWhite : lk::kOff, false);
+                } else if (pad == lk::kBrowseListPad || pad == lk::kBrowseItemPad) {   // white + flashing: the choice waits for >
+                    const bool on = browse_.kind == (pad == lk::kBrowseListPad ? 1 : 2) && browse_.track == sel;
+                    Light(pad, note, on ? lk::kWhite : lk::kDimWhite, on);
                 } else if (t < 0) Light(pad, note, lk::kOff, false);
                 else Light(pad, note, lk::TrackPadColour(t, t == sel), false, lk::TrackPadRgb(t, t == sel));
             }
@@ -902,6 +916,102 @@ private:
         if (flash) Out(lk::PadLight(note, colour, true));
         if (rgb[0] >= 0 && !flash && kSendPadRgb) Out(lk::PadRgb(note, rgb));   // off: the device did not take it (Mac test 2026-12-07)
     }
+public:
+    // Bottom pads 7 / 8 (the person's map of 2026-12-07): pad 7 = the preset list (synths and chord: the preset category; drums: the
+    // kit), pad 8 = the sound in it (synths: a preset of the category; drums: the drum's sample in its kit). The first press shows
+    // what would be chosen, each next press steps on; > takes it (one Undo step), < or another instrument leaves it. Under the scene lock.
+    struct Browse { int kind = 0, track = -1, cat = 0, item = 0; };   // kind 0 = nothing waits, 1 = pad 7's list, 2 = pad 8's list
+    static std::vector<int> CategoryPresets(int cat) {   // the built-in presets of category `cat` (indexes into AllSynthPresets())
+        std::vector<int> out;
+        const auto& all = AllSynthPresets();
+        for (size_t i = 0; i < all.size(); ++i) if (std::string(all[i].category) == kSynthCategories[std::clamp(cat, 0, kNumSynthCategories - 1)]) out.push_back(static_cast<int>(i));
+        return out;
+    }
+    static std::string KitShort(const std::string& path) { const size_t sl = path.find_last_of('/'); return sl == std::string::npos ? path : path.substr(sl + 1); }
+    void StepBrowse(AppState& app, int kind, double now) {
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const lk::KnobOwner o = lk::OwnerOf(track);
+        const bool again = browse_.track == track && browse_.kind != 0;   // the first press shows, the next ones step
+        const bool samePad = again && browse_.kind == kind;
+        char b[48];
+        if (o == lk::KnobOwner::Sampler) { app.SetStatus("LAUNCHKEY: THE SAMPLER HAS NO PRESETS HERE (SAMPLE BROWSER: SOUND PANEL)"); TempScreen("SAMPLER", "NO PRESETS", now); return; }
+        if (o == lk::KnobOwner::Drum) {
+            const int scene = app.project.currentPattern;
+            if (kind == 1) {
+                const auto& kits = app.KitFolders();
+                if (kits.empty()) { app.SetStatus("LAUNCHKEY: NO KITS IN kits/"); TempScreen("KIT", "NO KITS", now); return; }
+                int i = -1;
+                if (again && browse_.kind == 1) i = (browse_.item + 1) % static_cast<int>(kits.size());
+                else { for (size_t k = 0; k < kits.size(); ++k) if (kits[k] == app.TrackKitFolder(scene, track)) i = static_cast<int>(k); if (i < 0) i = 0; }
+                browse_ = {1, track, 0, i};
+                std::snprintf(b, sizeof b, "KIT %d/%d", i + 1, static_cast<int>(kits.size()));
+                app.SetStatus("LAUNCHKEY " + std::string(b) + ": " + lk::Upper(KitShort(kits[static_cast<size_t>(i)])) + ". > = LOAD, < = CANCEL");
+                TempScreen(b, lk::Upper(KitShort(kits[static_cast<size_t>(i)])), now);
+            } else {
+                const int n = app.SceneKitVariantCount(scene, track);
+                if (n <= 0) { app.SetStatus("LAUNCHKEY: THIS DRUM HAS NO SAMPLES IN ITS KIT"); TempScreen("SAMPLE", "NONE", now); return; }
+                const int cur = std::clamp(static_cast<int>(app.CurrentPattern().tracks[static_cast<size_t>(track)].defaultVariant), 0, n - 1);
+                const int i = samePad ? (browse_.item + 1) % n : cur;
+                browse_ = {2, track, 0, i};
+                std::snprintf(b, sizeof b, "SAMPLE %d/%d", i + 1, n);
+                app.SetStatus("LAUNCHKEY " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)])) + " " + b + ". > = TAKE, < = CANCEL");
+                TempScreen(b, i == cur ? "NOW PLAYING" : "> TAKE", now);
+            }
+            return;
+        }
+        // synths and the chord: pad 7 = the category, pad 8 = a preset in it
+        int cat = browse_.track == track ? browse_.cat : 0, item = browse_.track == track ? browse_.item : 0;
+        if (kind == 1) { if (again) { cat = (cat + 1) % kNumSynthCategories; item = 0; } }
+        else if (again) item += 1;   // after pad 7 (its first preset shown) or pad 8: the next preset
+        const std::vector<int> list = CategoryPresets(cat);
+        if (list.empty()) { browse_ = {0, track, cat, 0}; TempScreen(kSynthCategories[cat], "EMPTY", now); return; }
+        item = ((item % static_cast<int>(list.size())) + static_cast<int>(list.size())) % static_cast<int>(list.size());
+        browse_ = {kind, track, cat, item};
+        const std::string name = AllSynthPresets()[static_cast<size_t>(list[static_cast<size_t>(item)])].name;
+        std::snprintf(b, sizeof b, "%s %d/%d", kSynthCategories[cat], item + 1, static_cast<int>(list.size()));
+        app.SetStatus("LAUNCHKEY PRESET " + std::string(b) + ": " + lk::Upper(name) + ". PAD 7 = CATEGORY, PAD 8 = NEXT, > = LOAD, < = CANCEL");
+        TempScreen(b, lk::Upper(name), now);
+    }
+    // > while a choice waits: load it into the instrument it was made for.
+    void ConfirmBrowse(AppState& app, double now) {
+        const Browse c = browse_;
+        browse_.kind = 0;
+        if (c.track < 0 || c.track >= kNumTracks) return;
+        const lk::KnobOwner o = lk::OwnerOf(c.track);
+        Track& tr = app.CurrentPattern().tracks[static_cast<size_t>(c.track)];
+        if (o == lk::KnobOwner::Drum && c.kind == 1) {
+            const auto& kits = app.KitFolders();
+            if (c.item < 0 || c.item >= static_cast<int>(kits.size())) return;
+            const std::string kit = kits[static_cast<size_t>(c.item)];
+            const int keep = app.seqCursorTrack;
+            app.seqCursorTrack = c.track;   // LoadKitFolder changes the selected drum's own kit when it has one
+            app.LoadKitFolder(kit);
+            app.seqCursorTrack = keep;
+            TempScreen("KIT LOADED", lk::Upper(KitShort(kit)), now);
+        } else if (o == lk::KnobOwner::Drum) {
+            if (c.item < 0 || c.item >= app.SceneKitVariantCount(app.project.currentPattern, c.track)) return;
+            app.PushUndo();
+            for (Step& st : tr.steps) st.variant = kAutoVariant;   // every step follows it, like a pick in the sample browser
+            tr.defaultVariant = static_cast<uint8_t>(c.item);
+            char b[32];
+            std::snprintf(b, sizeof b, "SAMPLE %d", c.item + 1);
+            app.SetStatus("LAUNCHKEY " + lk::Upper(lk::TrackName(tr)) + ": " + b);
+            TempScreen(lk::Upper(lk::TrackName(tr)), b, now);
+        } else if (o == lk::KnobOwner::Synth || o == lk::KnobOwner::Chord) {
+            const std::vector<int> list = CategoryPresets(c.cat);
+            if (c.item < 0 || c.item >= static_cast<int>(list.size())) return;
+            const SynthPresetData& pr = AllSynthPresets()[static_cast<size_t>(list[static_cast<size_t>(c.item)])];
+            const bool chord = o == lk::KnobOwner::Chord;
+            const int idx = chord ? 0 : c.track - kNumDrumTracks;
+            app.PushSoundUndo();
+            app.EditedPatch(chord, idx) = pr.patch;
+            app.PushEditedPatchToEngine(chord, idx);
+            app.SetStatus("LAUNCHKEY " + lk::Upper(lk::TrackName(tr)) + ": " + lk::Upper(pr.name));
+            TempScreen("PRESET LOADED", lk::Upper(pr.name), now);
+        }
+    }
+    const Browse& BrowseState() const { return browse_; }
+private:
     void TempScreen(const std::string& a, const std::string& b, double now) {   // two lines on the global temporary screen for a moment
         Out(lk::ConfigureDisplay(0x21, 0x01));
         Out(lk::DisplayText(0x21, 0, a));
@@ -945,6 +1055,7 @@ private:
     std::array<int, kNumTracks> lfoLast_ = MakeLfoLast();   // each instrument's LFO target before it was switched off (CUTOFF first)
     static std::array<int, kNumTracks> MakeLfoLast() { std::array<int, kNumTracks> a{}; a.fill(1); return a; }
     bool eqOn_ = false;           // FUNC's third knob page: the knobs are the channel EQ of the selected instrument
+    Browse browse_;               // bottom pads 7 / 8: the preset / sound waiting for >
     int padMode_ = 0;             // the pads (pad arrows): 0 = instruments, 1 = the LIVE mutes, fill and riser, 2 = scenes (top) and chords (bottom)
     std::string unknownSeen_;     // the last DAW-port message the app did not know (status line, tests)
     int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH
