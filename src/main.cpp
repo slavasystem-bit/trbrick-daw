@@ -73,7 +73,7 @@ void OnMidiBytes(void* ctx, midi::PortKind kind, const uint8_t* bytes, int len) 
     if (kind != midi::PortKind::Keys) return;
     m->keysParser.Feed(bytes, len, [m](const MidiMsg& msg) {
         if (msg.Type() == 0xE0) { m->pitch.store(msg.d1 | (msg.d2 << 7), std::memory_order_relaxed); return; }   // the screen reads it
-        if (msg.Type() == 0xB0 && msg.d2 > 0 && msg.d1 != 1 && msg.d1 != 64 && msg.d1 < 120) m->keysCcRing.Push(msg);   // not mod / sustain / mode
+        if (msg.Type() == 0xB0 && (msg.d2 > 0 || msg.d1 == lk::kArpCc) && msg.d1 != 1 && msg.d1 != 64 && msg.d1 < 120) m->keysCcRing.Push(msg);   // not mod / sustain / mode
         m->keys.OnMessage(msg, *m->engine, *m->scene);
     });
 }
@@ -381,6 +381,7 @@ int main(int argc, char** argv) {
     midiCtx.engine = &app.engine;
     midiCtx.scene = &app.sequencer.PatternMutex();
     KeyTargetBuilder keyTargetBuilder;
+    midiCtx.keys.SetSequencer(&app.sequencer);   // a chord key while the loop plays ARP / STRUM / RHYTHM goes through PLAY
     midiCtx.keys.SetTarget(keyTargetBuilder.Build(app));
     midi::MidiInput midiIn;
     LaunchkeyDaw launchkey;
@@ -481,7 +482,10 @@ int main(int argc, char** argv) {
                     midimap::G().Press(launchkey.PadLayer(), LaunchkeyDaw::PadOf(dm.d1))) continue;
                 launchkey.Handle(dm, app, nowSec);
             }
-            while (midiCtx.keysCcRing.Pop(dm)) LaunchkeyDaw::ShowUnknown(app, dm, "KEYS PORT");   // Mac test: which buttons send what
+            while (midiCtx.keysCcRing.Pop(dm)) {   // Mac test: which buttons send what; the Arp button may come on this port instead
+                if (dm.Type() == 0xB0 && dm.d1 == lk::kArpCc) launchkey.Handle(dm, app, nowSec);
+                else LaunchkeyDaw::ShowUnknown(app, dm, "KEYS PORT");
+            }
             if (const int pv = midiCtx.pitch.exchange(-1, std::memory_order_relaxed); pv >= 0) LaunchkeyDaw::Pitch(app, pv);   // the LIVE filter
             launchkey.Update(app, nowSec);   // pad lights and the screen at rest, sent only when they change
             if (launchkey.Connected()) {     // MIDI LEARN: its notes and a learned knob's own name and value on the screen

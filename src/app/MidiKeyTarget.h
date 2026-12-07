@@ -2,6 +2,7 @@
 // The screen side of the MIDI keys (see MidiKeys.h): what the keys play, read from the app once per frame.
 #include "app/AppState.h"
 #include "app/MidiKeys.h"
+#include "core/ChordPerform.h"
 #include <algorithm>
 
 namespace t8 {
@@ -23,6 +24,10 @@ public:
             t.drum.tune = tr.drumTune; t.drum.decay = tr.drumDecay; t.drum.edit = tr.edit; t.drum.level = 0.9f;
             t.drum.keyRoot = app.project.randomizerKeyRoot;
             t.drumVariant = TrackSampleVariant(tr);
+        }
+        if (t.track == kChordTrackIndex && app.sequencer.IsPlaying()) {   // the played scene's PLAY layer (STACK held = auditioned, as before)
+            const ChordPlay& cp = app.project.patterns[static_cast<size_t>(std::clamp(app.sequencer.PlayPatternIndex(), 0, kNumPatterns - 1))].chordPlay;
+            t.chordViaPlay = !cp.IsDefault() && !ChordPlayIsHeldStack(cp);
         }
         return t;
     }
