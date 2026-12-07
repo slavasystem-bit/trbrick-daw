@@ -9588,6 +9588,27 @@ int main(int argc, char** argv) {
             check(dk.KnobPage() == 1, "launchkey: the device confirming Plugin mode changes nothing");
             { MidiMsg mr; mr.status = 0xB6; mr.d1 = 0x1E; mr.d2 = 0x04; dk.Handle(mr, app, 34.4); }
             check(dk.KnobPage() == 0, "launchkey: another knob mode report = back to page 1");
+            {   // the person's map of 2026-12-07: top pad 8 = the LFO on / off (white), Shift + knob 3 / 4 = LFO RATE / DEPTH
+                SynthPatch& bp = app.EditedPatch(false, 0);
+                bp.lfoTarget = LfoTarget::Off;
+                dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.41);
+                check(bp.lfoTarget == LfoTarget::Cutoff && app.seqCursorTrack == kNumDrumTracks, "launchkey: top pad 8 = BASS's LFO on (CUTOFF the first time)");
+                bp.lfoTarget = LfoTarget::Pitch;
+                dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.42);
+                check(bp.lfoTarget == LfoTarget::Off, "launchkey: top pad 8 again = the LFO off");
+                dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.43);
+                check(bp.lfoTarget == LfoTarget::Pitch, "launchkey: on again = the target it had (PITCH)");
+                const float r0 = bp.lfoRateHz, d0 = bp.lfoDepth, vol0b = bt.volume;
+                dk.Handle(cc(lk::kShiftCc, 127), app, 34.44);
+                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.45); dk.Handle(cc(0x55 + 3, 64 + 10), app, 34.46);
+                dk.Handle(cc(lk::kShiftCc, 0), app, 34.47);
+                check(bp.lfoRateHz > r0 && bp.lfoDepth > d0 && bt.volume == vol0b, "launchkey: Shift + knob 3 / 4 = LFO RATE / DEPTH (LEVEL untouched)");
+                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.48);
+                check(bt.volume > vol0b, "launchkey: Shift released: knob 3 = LEVEL again");
+                bt.volume = vol0b;
+                check(lk::LfoState(app, 0) < 0 && !lk::ReadKnob(app, 0, lk::kLfoSlot0).active, "launchkey: drums have no LFO");
+                bp.lfoTarget = LfoTarget::Off;
+            }
             dk.Handle(cc(0x2A, 127), app, 34.5);
             check(dk.UnknownSeen().find("DAW PORT: UNKNOWN CC 2A (CH 16") != std::string::npos && app.statusMessage.find("UNKNOWN CC 2A") != std::string::npos,
                   "launchkey: an unknown button's number is written in the status line");
@@ -9787,11 +9808,15 @@ int main(int argc, char** argv) {
                   "launchkey: the palette fallback is the nearest colour (kick red, snare yellow, chord violet, sampler orange)");
             dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); });
             app.seqCursorTrack = kChordTrackIndex; sent.clear(); dk.Update(app, 900.0);
-            bool rgbSel = false, rgbOther = false;
-            for (const Bytes& b : sent) { if (b == lk::PadRgb(lk::kPadLow0 + 3, chordRgb)) rgbSel = true; if (b == lk::PadRgb(lk::kPadTop0, lk::TrackPadRgb(0, false))) rgbOther = true; }
-            check(rgbSel && rgbOther, "launchkey: the instruments page sends each pad its RGB colour, the selected one bright");
+            bool palSel = false, palBass = false, noRgb = true;
+            for (const Bytes& b : sent) {
+                if (b == lk::PadLight(lk::kPadLow0 + 3, 49, false)) palSel = true;
+                if (b == lk::PadLight(lk::kPadLow0 + 0, 21 + 2, false)) palBass = true;
+                if (b.size() > 7 && b[0] == 0xF0 && b[6] == 0x01 && b[7] == 0x43) noRgb = false;
+            }
+            check(palSel && palBass && noRgb, "launchkey: the pads in the person's palette colours (chord purple, bass green, dimmer), no RGB message");
             sent.clear(); dk.Update(app, 900.1);
-            check(sent.empty(), "launchkey: the RGB colours are not sent again while nothing changes");
+            check(sent.empty(), "launchkey: the pad colours are not sent again while nothing changes");
             // Mac test of 2026-12-07: PLAY / REC did nothing
             app.sequencer.Stop();
             dk.Handle(cc(lk::kPlayCc, 127), app, 901.0); dk.Handle(cc(lk::kPlayCc, 0), app, 901.1);
