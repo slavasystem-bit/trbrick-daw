@@ -1,0 +1,11 @@
+## Launchkey screen: knob values instead of 0, the picture stays
+
+- Mac test with a real Launchkey Mini MK4 (2026-12-07): turning a knob showed 0 on the screen, the curve picture only flashed
+  now and then. The text messages put a "show" flag into bit 6 of the field byte, which the Novation reference does not define:
+  the Launchkey dropped the text and showed its own raw value (0 in relative mode). Now like launchkey-sdk and the reference:
+  configure the arrangement (again before each write, with the device's own auto screen off), fill the plain fields, then
+  bring the target up with configure 7Fh.
+- The person asked that the picture stay until a knob of another group is turned: pictures now go to the stationary screen
+  (the global temporary one disappears after the device's timeout) and stay there until another knob group draws its picture,
+  another instrument is selected or the pad page changes; then the screen at rest comes back. A knob with a picture no longer
+  brings up its own text screen over it (the picture's top line has the value).

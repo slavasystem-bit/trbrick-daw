@@ -89,16 +89,18 @@ inline Bytes PadLayoutDaw() { return {0xB6, 0x1D, 0x02}; }
 inline Bytes KnobModePlugin() { return {0xB6, 0x1E, 0x02}; }
 inline Bytes KnobsRelative() { return {0xB6, 0x45, 0x7F}; }
 // Display layout of a target (20h = the screen at rest, 15h-1Ch = the knobs): 1 = two lines (name, value), 2 = three lines.
-inline Bytes ConfigureDisplay(int target, int config) {
+inline Bytes ConfigureDisplay(int target, int config) {   // config: bits 0-4 arrangement, bit 5/6 = the Launchkey's own screen on touch / change
     Bytes b(std::begin(kSysex), std::end(kSysex));
     b.push_back(0x04); b.push_back(static_cast<uint8_t>(target & 0x7F)); b.push_back(static_cast<uint8_t>(config & 0x7F)); b.push_back(0xF7);
     return b;
 }
-// One text field of a target; `show` (bit 6 of the field byte) brings the target up on the screen with what it holds now.
-inline Bytes DisplayText(int target, int field, const std::string& text, bool show) {
+// One text field of a target. The field byte is the plain field number (Mac test of 2026-12-07: the old "show" bit 6 on the field
+// made the Launchkey ignore the text, the knob screen showed its own raw value 0). Like launchkey-sdk: configure the arrangement,
+// fill the fields, then bring the target up with ShowDisplay.
+inline Bytes DisplayText(int target, int field, const std::string& text) {
     Bytes b(std::begin(kSysex), std::end(kSysex));
     b.push_back(0x06); b.push_back(static_cast<uint8_t>(target & 0x7F));
-    b.push_back(static_cast<uint8_t>((field & 0x3F) | (show ? 0x40 : 0)));
+    b.push_back(static_cast<uint8_t>(field & 0x3F));
     int n = 0;
     for (char c : text) {
         if (n >= 16) break;   // the reference gives no limit per line; 16 characters fit a 128-pixel line
@@ -109,6 +111,8 @@ inline Bytes DisplayText(int target, int field, const std::string& text, bool sh
     b.push_back(0xF7);
     return b;
 }
+// Brings a target up on the screen with what it holds now (config 7Fh; 00h would cancel it).
+inline Bytes ShowDisplay(int target) { return ConfigureDisplay(target, 0x7F); }
 // A pad's light: channel 1 = steady, channel 2 = flashing (with the steady colour, one beat per period).
 inline Bytes PadLight(int note, int colour, bool flash) { return {static_cast<uint8_t>(flash ? 0x91 : 0x90), static_cast<uint8_t>(note & 0x7F), static_cast<uint8_t>(colour & 0x7F)}; }
 
@@ -280,7 +284,7 @@ public:
         connected_ = true;
         padSent_.fill(-1);
         restText_.clear();
-        picKnob_ = -1; resendKnob_ = -1;
+        picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1;
         picAt_ = -100.0;
         Out(lk::DawMode(true));
         Out(lk::PadLayoutDaw());
@@ -304,6 +308,7 @@ public:
             const int k = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
+            knobAt_ = now;
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
                 if (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8) app.PushUndo();   // one undo step per turn of a knob
@@ -314,7 +319,9 @@ public:
             // the picture alone, so the screen does not flicker between the two while the knob turns.
             const bool pic = lk::HasPicture(app, track, k);
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
-            ShowKnob(lk::ReadKnob(app, track, k), k, !pic || now - picAt_ > 1.0);
+            // A knob with a picture: no knob screen over it (the picture's top line has the value); the person's Mac test of
+            // 2026-12-07: the picture stays until a knob of another group draws its own.
+            ShowKnob(lk::ReadKnob(app, track, k), k, !pic);
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
         }
@@ -323,6 +330,7 @@ public:
             if (scenes != scenesPage_) {
                 scenesPage_ = scenes;
                 restText_.clear();   // the screen at rest changes with the page
+                heldTrack_ = -1;     // and comes back over a held picture
                 app.SetStatus(scenes ? "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)" : "LAUNCHKEY PADS: INSTRUMENTS");
             }
             return;
@@ -368,15 +376,17 @@ public:
             const int k = resend ? resendKnob_ : picKnob_, trk = resend ? resendTrack_ : picTrack_;
             lk::Bitmap bm;
             if (lk::KnobPicture(app, trk, k, bm)) {
-                Out(lk::BitmapMessage(0x21, bm));
-                Out(lk::ConfigureDisplay(0x21, 0x7F));   // bring it up (over the knob's text)
+                // On the stationary screen: it stays there (the global temporary one goes away after the device's timeout) until a
+                // knob of another group draws its picture, another instrument is selected or the pad page changes.
+                Out(lk::BitmapMessage(0x20, bm));
                 ++picturesSent_;
+                heldTrack_ = trk;
+                restText_.clear();   // when the picture goes, the screen at rest is written again
             }
             resendKnob_ = resend ? -1 : k; resendTrack_ = trk;
             picKnob_ = -1;
             picAt_ = now;
         }
-        const bool picUp = now - picAt_ < 1.0;   // review of #100: showing the screen at rest would cancel the picture
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -427,15 +437,19 @@ public:
             else std::snprintf(l3, sizeof l3, "LOW  CHORDS 1-8");
         }
         const std::string rest = line1 + "\n" + l2 + "\n" + l3;
-        if (rest != restText_) {
+        if (heldTrack_ >= 0 && heldTrack_ != std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)) heldTrack_ = -1;   // another instrument
+        if (heldTrack_ < 0 && rest != restText_) {   // text would replace the held picture
             restText_ = rest;
-            Out(lk::DisplayText(0x20, 0, line1, false));
-            Out(lk::DisplayText(0x20, 1, l2, false));
-            Out(lk::DisplayText(0x20, 2, l3, !picUp));
+            Out(lk::ConfigureDisplay(0x20, 0x02));   // three lines (again each time: a mode change on the device may reset it)
+            Out(lk::DisplayText(0x20, 0, line1));
+            Out(lk::DisplayText(0x20, 1, l2));
+            Out(lk::DisplayText(0x20, 2, l3));
+            if (now - knobAt_ > 1.5) Out(lk::ShowDisplay(0x20));   // not over a knob's screen: that would cancel it
         }
     }
 
     int PicturesSent() const { return picturesSent_; }
+    bool PictureHeld() const { return heldTrack_ >= 0; }
     static constexpr double kPicGap = 0.06;      // seconds between two pictures (~16 per second)
     static constexpr double kPicResend = 0.3;    // the last picture once more, this long after the turn
 
@@ -455,8 +469,11 @@ private:
         if (flash) Out(lk::PadLight(note, colour, true));
     }
     void ShowKnob(const lk::Knob& kn, int k, bool show) {
-        Out(lk::DisplayText(0x15 + k, 0, kn.name, false));
-        Out(lk::DisplayText(0x15 + k, 1, kn.text, show));
+        const int target = 0x15 + k;
+        Out(lk::ConfigureDisplay(target, 0x01));   // name + text value, and the Launchkey's own "raw value" screen off (bits 5, 6 clear)
+        Out(lk::DisplayText(target, 0, kn.name));
+        Out(lk::DisplayText(target, 1, kn.text));
+        if (show) Out(lk::ShowDisplay(target));
     }
 
     Send send_;
@@ -467,8 +484,10 @@ private:
     int undoKnob_ = -1, undoTrack_ = -1;
     double undoAt_ = -100.0;
     int picKnob_ = -1, picTrack_ = 0;   // the knob whose picture waits, -1 = none
+    double knobAt_ = -100.0;   // when a knob last turned
     int resendKnob_ = -1, resendTrack_ = 0;   // the last picture sent, to send once more; -1 = none
     double picAt_ = -100.0;
+    int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     int picturesSent_ = 0;
 };
 
