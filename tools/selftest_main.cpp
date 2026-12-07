@@ -76,6 +76,7 @@
 #include <new>
 #include <cstdlib>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <iostream>
 #include <cmath>
 #include <vector>
@@ -6751,6 +6752,47 @@ int main(int argc, char** argv) {
         check(lw.find("midilearn::Button(") != std::string::npos && cp.find("midilearn::Button(buf, mouseUp, padName)") != std::string::npos &&
               readSource("src/ui_desktop/HeaderPanel.cpp").find("\"PLAY###PLAY\"") != std::string::npos,
               "midi learn pads: toggle buttons and scene pads can be learned (PLAY keeps one id while it reads STOP)");
+    }
+
+    // ---- the Launchkey screen editor (approved mockup launchkey_screen_editor, app/LaunchkeyScreens.h) ----------------------------
+    {
+        namespace ls = t8::lkscreens;
+        ls::Tokens t;
+        t.v[0] = "Bass"; t.v[1] = "SUBTRACTIVE"; t.v[5] = "124"; t.v[7] = "PLAY"; t.v[3] = "\xd0\xa4ON";
+        check(ls::Expand("{INSTRUMENT} {BPM}", t) == "BASS 124" && ls::Expand("{bpm} BPM {NOPE}", t) == "124 BPM {NOPE}",
+              "screens: words in { } are filled in (any case), an unknown one stays");
+        check(ls::Expand("{INSTRUMENT} {ENGINE}", t) == "BASS SUBTRACTIVE" && ls::Expand("{ENGINE} {ENGINE}", t).size() == ls::kLineMax,
+              "screens: a line is cut at 16 letters");
+        check(ls::Expand("{SCENE NAME}", t) == "?ON", "screens: a Cyrillic letter becomes ? (the screen has none)");
+        ls::State st;
+        std::string l1 = "A", l2 = "B", l3 = "C";
+        ls::Rest(st, 0, t, l1, l2, l3);
+        check(l1 == "A" && l3 == "C", "screens: an unchanged rest screen keeps the program's text");
+        st.screens.rest[1].lines = {"SEM LIVE", "{BPM} BPM", ""};
+        ls::Rest(st, 1, t, l1, l2, l3);
+        check(l1 == "SEM LIVE" && l2 == "124 BPM" && l3.empty(), "screens: the person's rest lines replace the program's on that pad page");
+        t8::lk::Bitmap bm;
+        check(ls::Picture(st, 3, false, "PAN", "C", 0.5f, bm) == -1 && ls::NameFor(st, 3, false, "PAN") == "PAN", "screens: an unchanged knob = the program's own picture and name");
+        st.screens.knobs[3].name = "STEREO"; st.screens.knobs[3].pic = ls::Pic::BigNumber; st.screens.knobs[3].hold = 3.0f;
+        auto dots = [](const t8::lk::Bitmap& b, int y0) { int n = 0; for (int y = y0; y < t8::lk::kScreenH; ++y) for (int x = 0; x < t8::lk::kScreenW; ++x) n += b.Get(x, y); return n; };
+        check(ls::Picture(st, 3, false, "STEREO", "R50", 0.75f, bm) == 1 && dots(bm, 12) > 300 && ls::NameFor(st, 3, false, "PAN") == "STEREO" &&
+              ls::HoldSeconds(st, 3, false) == 3.0f, "screens: BIG NUMBER draws, the name and SHOW IT 3 s are the person's");
+        st.screens.knobs[3].group = ls::Group::Synths;
+        check(ls::Picture(st, 3, true, "PAN", "C", 0.5f, bm) == -1 && ls::NameFor(st, 3, true, "PAN") == "PAN" && ls::HoldSeconds(st, 3, true) == 0.0f,
+              "screens: a screen for the synths leaves the drums their own");
+        st.screens.knobs[5].pic = ls::Pic::Text;
+        check(ls::Picture(st, 5, false, "DECAY", "1 s", 0.2f, bm) == 0, "screens: TEXT ONLY = no picture (the knob's text screen)");
+        const std::string ser = st.screens.Serialize();
+        ls::Screens back; back.Parse(ser + "rest\t9\tx\ty\tz\nsomething new\n");
+        check(back.Serialize() == ser && back.Count() == 3 && back.knobs[3].group == ls::Group::Synths && back.rest[1].lines[1] == "{BPM} BPM",
+              "screens: the file reads back the same, unknown lines skipped");
+        const std::string dir = "selftest_lk_screens";
+        check(st.screens.Save(dir), "screens: saved to Library/launchkey_screens");
+        ls::Screens loaded; loaded.Load(dir);
+        check(loaded.Serialize() == ser, "screens: ... and loads again");
+        std::remove((dir + "/screens.txt").c_str()); ::rmdir(dir.c_str());
+        check(!loaded.Load("no_such_lk_screens") && loaded.Count() == 0, "screens: no file = the program's own screens");
+        check(ls::StandardRest(0)[2] == "{BPM} BPM {PLAY}", "screens: the editor starts from the program's own lines");
     }
 
     // ---- v44.15 (U1a): redo, the rules of ValueField, the ratchet on raw widgets ------------------------------------------------

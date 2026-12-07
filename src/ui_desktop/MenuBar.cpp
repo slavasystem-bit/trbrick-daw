@@ -8,6 +8,8 @@
 #include "app/AudioSettings.h"
 #include "app/LaunchkeyDaw.h"
 #include "app/MidiMap.h"
+#include "app/LaunchkeyScreens.h"
+#include "LaunchkeyScreenEditor.h"
 #include "Visual.h"
 #include <algorithm>
 #include <cstdio>
@@ -217,7 +219,8 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(760, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(900, 0), ImGuiCond_Always);   // six pages; the SCREEN page needs the room
+    lkscreens::G().preview.on = false;   // the screen editor sets it again while its page is shown
     if (ImGui::BeginPopupModal("MidiMapDialog", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
         midimap::State& mg = midimap::G();
         ImGui::TextColored(vis::kOnV, "MIDI Map  -  Launchkey Mini MK4");
@@ -226,9 +229,46 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
                            "(PLAY, REC, FUNC, the arrows, Shift) stay as they are; in the EQ mode the knobs stay the EQ. A pad you did not learn keeps its own job.");
         ImGui::PopStyleColor();
         // the table's pages: the two knob pages, then the three pad pages (the pad arrows)
-        static const char* kPages[midimap::kLayers + midimap::kPadLayers] = {"KNOBS 1", "KNOBS 2", "PADS: INSTRUMENTS", "PADS: LIVE", "PADS: SCENES"};
-        if (Segmented("##mmpage", &midiMapLayer_, kPages, midimap::kLayers + midimap::kPadLayers, 136.0f)) midiResetArmed_ = false;
-        if (ImGui::IsItemHovered()) Hint("KNOBS 1 / 2: the Launchkey's two knob pages (its FUNC button switches them). PADS: its three pad pages (the pad arrows).");
+        // ... and SCREEN: the Launchkey screen editor (approved mockup launchkey_screen_editor)
+        constexpr int kScreenPage = midimap::kLayers + midimap::kPadLayers;
+        static const char* kPages[kScreenPage + 1] = {"KNOBS 1", "KNOBS 2", "PADS: INSTRUMENTS", "PADS: LIVE", "PADS: SCENES", "SCREEN"};
+        if (Segmented("##mmpage", &midiMapLayer_, kPages, kScreenPage + 1, 142.0f)) { midiResetArmed_ = false; screenUi_.resetArmed = false; }
+        if (ImGui::IsItemHovered()) Hint("KNOBS 1 / 2: the Launchkey's two knob pages (its FUNC button switches them). PADS: its three pad pages (the pad arrows). SCREEN: what its screen shows.");
+        if (midiMapLayer_ == kScreenPage) {
+            DrawScreenEditor(app, screenUi_);
+            lkscreens::State& ls = lkscreens::G();
+            ImGui::Spacing();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(vis::kLiveOn), "LIVE ON THE LAUNCHKEY");
+            if (ImGui::IsItemHovered()) Hint("While this window is open, the screen chosen on the left is on the Launchkey too (when it is plugged in). Close the window: the Launchkey shows its usual screens again, with your changes.");
+            ImGui::SameLine();
+            const float right = ImGui::GetWindowContentRegionMax().x;
+            const float backW = 230.0f, resetW = 190.0f, closeW = 110.0f;
+            ImGui::SetCursorPosX(right - backW - resetW - closeW - 16.0f);
+            const int sel = screenUi_.sel;
+            const bool selKnob = sel >= lkscreens::kRestPages;
+            const bool selChanged = selKnob ? ls.screens.knobs[static_cast<size_t>(sel - lkscreens::kRestPages)].Changed()
+                                            : ls.screens.rest[static_cast<size_t>(std::clamp(sel, 0, lkscreens::kRestPages - 1))].Changed();
+            ImGui::BeginDisabled(!selChanged);
+            if (ImGui::Button("BACK TO STANDARD (this screen)", ImVec2(backW, 0))) {
+                if (selKnob) ls.screens.knobs[static_cast<size_t>(sel - lkscreens::kRestPages)] = lkscreens::KnobScreen{};
+                else ls.screens.rest[static_cast<size_t>(sel)] = lkscreens::RestScreen{};
+                ls.dirty = true; ++ls.version; screenUi_.shownSel = -1;
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(ls.screens.Count() == 0);
+            ImGui::PushStyleColor(ImGuiCol_Button, vis::V4(vis::kDangerBtn));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, vis::V4(vis::kDangerBtnHi));
+            if (ImGui::Button(screenUi_.resetArmed ? "CLICK AGAIN: RESET" : "RESET ALL SCREENS", ImVec2(resetW, 0))) {
+                if (screenUi_.resetArmed) { ls.screens.ResetAll(); ls.dirty = true; ++ls.version; screenUi_.resetArmed = false; screenUi_.shownSel = -1; app.SetStatus("LAUNCHKEY: EVERY SCREEN IS THE PROGRAM'S OWN AGAIN"); }
+                else screenUi_.resetArmed = true;
+            }
+            ImGui::PopStyleColor(2);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Every screen back to the program's own (texts, names, pictures). Asks for a second click.");
+            ImGui::SameLine();
+            if (ImGui::Button("CLOSE", ImVec2(closeW, 0)) || t8::desktop::interaction::KeyCancel()) ImGui::CloseCurrentPopup();
+        } else {
         const int page = std::clamp(midiMapLayer_, 0, midimap::kLayers + midimap::kPadLayers - 1);
         const bool pads = page >= midimap::kLayers;
         const int layer = pads ? page - midimap::kLayers : page;
@@ -326,6 +366,7 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Forgets every knob and pad you learned (all pages). Asks for a second click.");
         ImGui::SameLine();
         if (ImGui::Button("CLOSE", ImVec2(closeW, 0)) || t8::desktop::interaction::KeyCancel()) ImGui::CloseCurrentPopup();
+        }   // the table pages
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);

@@ -21,6 +21,7 @@
 // everything else here runs on the screen thread, under the scene lock while it changes the project.
 #include "app/AppState.h"
 #include "app/LaunchkeyBitmap.h"
+#include "app/LaunchkeyScreens.h"
 #include "app/MidiKeys.h"
 #include "ui_desktop/MixerSync.h"
 #include "ui_desktop/TrackStyle.h"
@@ -302,11 +303,15 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     const Knob kn = ReadKnob(app, track, k);
     if (!kn.active) return false;
     const KnobOwner o = OwnerOf(track);
+    // the screen editor (LaunchkeyScreens.h): the person's name, and their picture instead of the program's
+    const bool drumLike = o == KnobOwner::Drum || o == KnobOwner::Sampler;
+    const std::string nm = lkscreens::NameFor(lkscreens::G(), k, drumLike, kn.name);
+    if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLike, nm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
     const bool sampleKnob = (o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7;
     if (sampleKnob && k == 7) return false;   // KEY: the text alone
     if (o == KnobOwner::Drum && !IsMixSlot(k) && !sampleKnob) return false;
     bm.Clear();
-    DrawHeader(bm, kn.name, AsciiOnly(kn.text) ? kn.text : std::string("?"));
+    DrawHeader(bm, nm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
     if (IsEqSlot(k)) {   // the EQ's curve, the turned band's frequency marked
         const TrackEqParams ep = TrackEqOf(app.CurrentPattern().tracks[static_cast<size_t>(track)]);
         static const int kBand[8] = {0, 1, 1, 2, 2, 2, 3, 3};
@@ -484,6 +489,41 @@ public:
     static int PadOf(int note) {
         return (note >= lk::kPadTop0 && note < lk::kPadTop0 + 8) ? note - lk::kPadTop0 : (note >= lk::kPadLow0 && note < lk::kPadLow0 + 8) ? 8 + note - lk::kPadLow0 : -1;
     }
+    // The words the screen editor fills in ({INSTRUMENT}, {BPM}, ...; LaunchkeyScreens.h TokenNames order). Under the scene lock.
+    static lkscreens::Tokens Tokens(AppState& app) {
+        lkscreens::Tokens t;
+        const Sequencer& sq = app.sequencer;
+        const bool playing = sq.IsPlaying();
+        const int tr = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const Pattern& pat = app.CurrentPattern();
+        t.v[0] = lk::TrackName(pat.tracks[static_cast<size_t>(tr)]);
+        const lk::KnobOwner o = lk::OwnerOf(tr);
+        if (o == lk::KnobOwner::Synth || o == lk::KnobOwner::Chord) t.v[1] = SynthEngineTypeName(app.EditedPatch(o == lk::KnobOwner::Chord, tr - kNumDrumTracks).engineType);
+        const int scene = std::clamp(AppState::IsBrickSlot(app.project.currentPattern) ? app.project.liveScene : app.project.currentPattern, 0, kNumLiveScenes - 1);
+        const int shown = playing ? std::clamp(sq.PlayPatternIndex(), 0, kNumPatterns - 1) : scene;
+        char b[32];
+        std::snprintf(b, sizeof b, "%02d", shown + 1); t.v[2] = b;
+        t.v[3] = pat.name;
+        std::string sc = kScaleNames[std::clamp(app.project.randomizerScale, 0, kNumScales - 1)];
+        if (const size_t par = sc.find(" ("); par != std::string::npos) sc.resize(par);
+        t.v[4] = std::string(kKeyNames[std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1)]) + " " + sc;
+        std::snprintf(b, sizeof b, "%d", static_cast<int>(std::lround(playing ? sq.PlayBpm() : pat.bpm))); t.v[5] = b;
+        if (playing) {
+            const int spb = std::max(1, ClampGrid(app.project.patterns[static_cast<size_t>(shown)].stepsPerBeat));
+            const int tick = std::max(0, sq.GlobalTick());
+            std::snprintf(b, sizeof b, "%d.%d", 1 + tick / (4 * spb) % 1000, 1 + (tick / spb) % 4); t.v[6] = b;
+        } else {
+            t.v[6] = "-";
+        }
+        t.v[7] = playing ? "PLAY" : "STOP";
+        t.v[8] = FillName(app);
+        t.v[9] = RiserName(app);
+        int muted = 0;
+        { AppState::ArmScope arm(app, app.ArmedScene()); for (int i = 0; i < kNumTracks; ++i) if (app.SwMuted(-1, i)) ++muted; }
+        t.v[10] = std::to_string(muted);
+        t.v[11] = app.project.chordBankOn ? std::to_string(std::clamp(sq.ChordSceneCur(), 0, kNumChordScenes - 1) + 1) : std::string("-");
+        return t;
+    }
     // What pad `pad` of pad page `layer` does on its own (Settings > MIDI Map...). Reads track names: under the scene lock.
     static std::string PadDefault(AppState& app, int layer, int pad) {
         const int t = lk::PadTrack(pad);
@@ -530,7 +570,7 @@ public:
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
             // A knob with a picture: no knob screen over it (the picture's top line has the value); the person's Mac test of
             // 2026-12-07: the picture stays until a knob of another group draws its own.
-            ShowKnob(lk::ReadKnob(app, track, k), knob, !pic);
+            ShowKnob(lk::ReadKnob(app, track, k), knob, !pic, k, track);
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
         }
@@ -654,6 +694,8 @@ public:
     void Update(AppState& app, double now) {
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        if (Preview(app)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
+        if (heldTrack_ >= 0 && holdUntil_ > 0.0 && now > holdUntil_) { heldTrack_ = -1; restText_.clear(); holdUntil_ = -1.0; }   // SHOW IT: for a moment
         // A picture is 1.2 KB: at most one per kPicGap while a knob turns, and the last one always goes out so the final value shows.
         // Review of #100: the reference asks to wait for the device's answer (09 7F) before the next picture; this paces by time,
         // so a picture sent while the device was busy could be lost. The last one is sent once more kPicResend after the turn.
@@ -674,6 +716,9 @@ public:
                 Out(lk::BitmapMessage(0x20, bm));
                 ++picturesSent_;
                 heldTrack_ = trk;
+                { const lk::KnobOwner ow = lk::OwnerOf(trk);   // the screen editor's SHOW IT: a moment of N seconds, or until something else
+                  const float hold = lkscreens::HoldSeconds(lkscreens::G(), k, ow == lk::KnobOwner::Drum || ow == lk::KnobOwner::Sampler);
+                  holdUntil_ = hold > 0.0f ? now + hold : -1.0; }
                 restText_.clear();   // when the picture goes, the screen at rest is written again
                 restPending_ = false;
             }
@@ -770,6 +815,9 @@ public:
             if (app.project.chordBankOn) std::snprintf(l3, sizeof l3, "LOW  CHORD > %d", std::clamp(sq.ChordSceneCur(), 0, kNumChordScenes - 1) + 1);
             else std::snprintf(l3, sizeof l3, "LOW  CHORDS 1-8");
         }
+        if (lkscreens::G().screens.rest[static_cast<size_t>(std::clamp(padMode_, 0, 2))].Changed())   // the screen editor: the person's lines
+            { std::string a2 = l2, a3 = l3; lkscreens::Rest(lkscreens::G(), padMode_, Tokens(app), line1, a2, a3);
+              std::snprintf(l2, sizeof l2, "%s", a2.c_str()); std::snprintf(l3, sizeof l3, "%s", a3.c_str()); }
         const std::string rest = line1 + "\n" + l2 + "\n" + l3;
         if (heldTrack_ < 0 && rest != restText_) {   // text would replace the held picture
             restText_ = rest;
@@ -786,6 +834,49 @@ public:
     bool PictureHeld() const { return heldTrack_ >= 0; }
     static constexpr double kPicGap = 0.06;      // seconds between two pictures (~16 per second)
     static constexpr double kPicResend = 0.3;    // the last picture once more, this long after the turn
+
+    // The screen editor (Settings > MIDI Map... > SCREEN) is open: the screen it shows is on the device, sent again when it changes.
+    // Returns true while it is (the rest of Update waits). When the window closes, the screen at rest is written again.
+    bool Preview(AppState& app) {
+        const lkscreens::State& g = lkscreens::G();
+        if (!g.preview.on) {
+            if (previewWas_) { previewWas_ = false; previewSent_.clear(); heldTrack_ = -1; holdUntil_ = -1.0; restText_.clear(); }
+            return false;
+        }
+        previewWas_ = true;
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        std::array<std::string, 3> lines;
+        lk::Bitmap bm;
+        bool pic = false;
+        if (g.preview.knob) {
+            const int slot = std::clamp(g.preview.index, 0, lk::kKnobSlots - 1);
+            pic = lk::KnobPicture(app, track, slot, bm);
+            if (!pic) {
+                const lk::Knob kn = lk::ReadKnob(app, track, slot);
+                const lk::KnobOwner o = lk::OwnerOf(track);
+                lines = {lkscreens::NameFor(g, slot, o == lk::KnobOwner::Drum || o == lk::KnobOwner::Sampler, kn.name), kn.text, ""};
+            }
+        } else {
+            const int page = std::clamp(g.preview.index, 0, lkscreens::kRestPages - 1);
+            const lkscreens::RestScreen& r = g.screens.rest[static_cast<size_t>(page)];
+            const std::array<std::string, 3> tpl = r.Changed() ? r.lines : lkscreens::StandardRest(page);
+            const lkscreens::Tokens t = Tokens(app);
+            for (size_t i = 0; i < 3; ++i) lines[i] = lkscreens::Expand(tpl[i], t, r.Changed() ? lkscreens::kLineMax : 20);
+        }
+        std::string key;
+        if (pic) { const lk::Bytes msg = lk::BitmapMessage(0x20, bm); key.assign(msg.begin(), msg.end()); }
+        else key = "T" + lines[0] + "\n" + lines[1] + "\n" + lines[2];
+        if (key == previewSent_) return true;
+        previewSent_ = key;
+        if (pic) {
+            Out(lk::BitmapMessage(0x20, bm));
+        } else {
+            Out(lk::ConfigureDisplay(0x20, 0x02));
+            for (int i = 0; i < 3; ++i) Out(lk::DisplayText(0x20, i, lk::AsciiOnly(lines[static_cast<size_t>(i)]) ? lines[static_cast<size_t>(i)] : std::string("?")));
+        }
+        Out(lk::ShowDisplay(0x20));
+        return true;
+    }
 
     // Review of #101: the screen at rest written while a knob screen was up is brought up later, else a picture under it stayed.
     void BringUpRest(double now) {
@@ -837,10 +928,11 @@ private:
     }
     static constexpr bool kSendPadRgb = false;   // the RGB pad message (padID = the DAW note, assumed) changed nothing on a Mini
     void DropPicture() { heldTrack_ = -1; picKnob_ = -1; resendKnob_ = -1; restText_.clear(); }
-    void ShowKnob(const lk::Knob& kn, int k, bool show) {
+    void ShowKnob(const lk::Knob& kn, int k, bool show, int slot, int track) {
         const int target = 0x15 + k;
+        const lk::KnobOwner o = lk::OwnerOf(track);
         Out(lk::ConfigureDisplay(target, 0x01));   // name + text value, and the Launchkey's own "raw value" screen off (bits 5, 6 clear)
-        Out(lk::DisplayText(target, 0, kn.name));
+        Out(lk::DisplayText(target, 0, lkscreens::NameFor(lkscreens::G(), slot, o == lk::KnobOwner::Drum || o == lk::KnobOwner::Sampler, kn.name)));   // the screen editor's name
         Out(lk::DisplayText(target, 1, kn.text));
         if (show) Out(lk::ShowDisplay(target));
     }
@@ -865,6 +957,9 @@ private:
     bool restPending_ = false;   // the screen at rest was written but not yet brought up
     int buttonsSent_ = -1;       // the PLAY / REC lights last sent
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
+    double holdUntil_ = -1.0;            // the screen editor's SHOW IT: when a held picture goes, -1 = until something else
+    bool previewWas_ = false;            // the screen editor's preview was on the device
+    std::string previewSent_;            // what the preview last sent (sent again only when it changes)
     int picturesSent_ = 0;
 };
 

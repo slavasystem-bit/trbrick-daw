@@ -4,6 +4,7 @@
 // user's library and for the audio settings. Nothing here is a performance control. Call DrawMenuBar inside the shell window
 // (created with ImGuiWindowFlags_MenuBar).
 #include "app/AppState.h"
+#include "LaunchkeyScreenEditor.h"
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@ private:
     bool openVersions_ = false, openBeats_ = false, openAudio_ = false, openMidiMap_ = false;
     int midiMapLayer_ = 0;                   // the page the table shows: knob pages 0-1, then pad pages
     bool midiResetArmed_ = false;            // RESET ALL asks for a second click
+    ScreenEditorUi screenUi_;                // the SCREEN page (the Launchkey screen editor)
     char midiScreenBuf_[16][16] = {};        // the SCREEN NAME boxes of the shown page (16 pad rows)
     std::vector<std::string> backups_;
     std::string restoreArmed_;
