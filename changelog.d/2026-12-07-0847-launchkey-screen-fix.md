@@ -9,3 +9,6 @@
   (the global temporary one disappears after the device's timeout) and stay there until another knob group draws its picture,
   another instrument is selected or the pad page changes; then the screen at rest comes back. A knob with a picture no longer
   brings up its own text screen over it (the picture's top line has the value).
+- Self-check: "every shipped kit folder is described" failed on the person's Mac because the launcher keeps kits the person
+  added to `kits/` themselves. A kit folder without a description now fails only on GitHub (`CI` set, the folder holds just
+  the shipped kits); on a Mac it is listed as an INFO line.

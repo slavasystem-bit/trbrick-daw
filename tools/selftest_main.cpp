@@ -1594,8 +1594,15 @@ int main(int argc, char** argv) {
         bool noRisers = true; for (const auto& k : kits) if (k == "kits/risers") noRisers = false;
         check(noRisers && kits.size() >= 17, "kit list: the risers folder is not offered as a drum kit");
         check(FindKitInfo("acid_v2") && std::string(FindKitInfo("acid_v2")->category) == "ELECTRONIC" && FindKitInfo("808") && FindKitInfo("no_such_kit") == nullptr, "kit info: shipped kits have a category, unknown ones none");
-        bool all = true; for (const auto& k : kits) { std::string n = k.rfind("kits/", 0) == 0 ? k.substr(5) : k; if (!FindKitInfo(n)) all = false; }
-        check(all, "kit info: every shipped kit folder is described (category + tags)");
+        {   // On a performer's Mac the kits folder also holds kits they added themselves (the launcher keeps them), so a folder
+            // without a description fails only on GitHub (CI is set there), where the folder holds exactly the shipped kits.
+            // (Mac self-check of 2026-12-07 failed here on a kit of the person's own.)
+            std::string undescribed;
+            for (const auto& k : kits) { std::string n = k.rfind("kits/", 0) == 0 ? k.substr(5) : k; if (!FindKitInfo(n)) undescribed += (undescribed.empty() ? "" : ", ") + n; }
+            const bool strict = std::getenv("CI") != nullptr;
+            if (!undescribed.empty() && !strict) std::cout << "[INFO] kit info: kit folders of your own (no description needed): " << undescribed << "\n";
+            check(undescribed.empty() || !strict, "kit info: every shipped kit folder is described (category + tags)" + (undescribed.empty() ? std::string() : ": " + undescribed));
+        }
         ma.LoadKitFolder("kits/808");
         check(ma.CurrentPattern().kitFolder == "kits/808" && ma.SceneKitFolder(0) == "kits/808" && !ma.kitAuditionRequest, "kit load v44.5.4: LoadKitFolder switches the kit of the edited scene and stays silent (v44.2: no audition unless HEAR is pressed)");
     }
