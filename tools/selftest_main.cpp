@@ -6653,6 +6653,76 @@ int main(int argc, char** argv) {
         }
     }
 
+    // ---- MIDI LEARN (approved mockup midi_learn, app/MidiMap.h): the person's own Launchkey knobs -------------------------------
+    {
+        namespace mm = t8::midimap;
+        check(mm::ScreenName("env amt") == "ENV AMT" && mm::ScreenName("verylongname") == "VERYLONG" && mm::ScreenName("") == "KNOB" &&
+              mm::ScreenName("\xd0\xa4\xd0\x9b") == "KNOB", "midi learn: the screen name is upper-case ASCII, at most 8 letters");
+        check(mm::KnobTag(0, 4) == "K5" && mm::KnobTag(1, 0) == "K1/2", "midi learn: knob tags K5 / K1/2 (second page)");
+        mm::Binding env; env.key = "c:p:ENV AMT"; env.label = "ENV AMT"; env.area = "SOUND FILTER"; env.tab = 2; env.panelTab = "FILTER";
+        mm::Binding swing; swing.key = "v:0000abcd"; swing.label = "SWING"; swing.area = "LIVE"; swing.tab = 2; swing.tool = 0;
+        mm::Map m;
+        check(m.Bind(0, 4, env).empty() && m.At(0, 4).screen == "ENV AMT" && m.At(0, 4).FollowsInstrument() && m.Count() == 1, "midi learn: bind a knob");
+        m.Bind(1, 2, env);
+        int fl = -1, fk = -1;
+        check(m.At(0, 4).Empty() && m.Find("c:p:ENV AMT", &fl, &fk) && fl == 1 && fk == 2 && m.Count() == 1, "midi learn: a program knob has one Launchkey knob (the old one lets go)");
+        check(m.Bind(1, 2, swing) == "ENV AMT" && !m.At(1, 2).FollowsInstrument(), "midi learn: a new learn replaces the old one and says what it was");
+        m.Bind(0, 0, env);
+        mm::Binding odd = swing; odd.key = "v:1"; odd.label = "A\tB"; m.Bind(0, 7, odd);
+        const std::string ser = m.Serialize();
+        mm::Map m2; m2.Parse(ser + "knob\t9\t0\tx\ty\tz\tw\t0\t0\t\nsomething new\n");
+        check(m2.Serialize() == ser && m2.Count() == 3 && m2.At(0, 0).panelTab == "FILTER" && m2.At(0, 0).tab == 2 && m2.At(0, 7).label == "A B",
+              "midi learn: the file reads back the same; tabs are cleaned, unknown lines skipped");
+        check(m2.Forget("c:p:ENV AMT") == 1 && m2.Count() == 2, "midi learn: forget");
+        m2.ResetAll();
+        check(m2.Count() == 0, "midi learn: reset all = the Launchkey's own map");
+        {
+            const std::string path = "selftest_midi_map.txt";
+            check(m.Save(path), "midi learn: the map is saved");
+            mm::Map m3; m3.Load(path);
+            check(m3.Serialize() == ser, "midi learn: ... and loads again");
+            std::remove(path.c_str());
+            mm::Map m4; m4.Bind(0, 1, env);
+            check(!m4.Load("no_such_midi_map.txt") && m4.Count() == 0, "midi learn: no file = no learned knobs");
+        }
+        // the state: learning, turns in flight, bringing a knob up
+        mm::State st;
+        st.Tick(10.0);
+        check(!st.Turn(0, 3, 1), "midi learn: an unlearned knob keeps its Launchkey default");
+        st.Toggle();
+        check(st.on && st.noteTitle == "MIDI LEARN", "midi learn: MIDI MAP on, the Launchkey screen says so");
+        check(st.Turn(0, 3, 1) && st.map.Count() == 0, "midi learn: in MIDI MAP mode with nothing clicked, a knob changes nothing");
+        st.Arm(env, false);
+        check(st.Turn(0, 3, 2) && st.map.At(0, 3).key == env.key && st.armed.Empty() && st.dirty && st.on && st.noteTitle == "K4 LEARNED",
+              "midi learn: armed + a turned knob = learned, MIDI MAP stays on");
+        st.Toggle(); st.dirty = false;
+        bool ng = false;
+        check(st.Turn(0, 3, 2) && st.wantPanelTab == "FILTER" && st.wantTab == 2, "midi learn: a learned knob not on the screen brings up its tab");
+        st.wantPanelTab.clear(); st.wantTab = 0;
+        st.Turn(0, 3, -1);
+        check(st.wantPanelTab.empty(), "midi learn: ... only once per turn");
+        st.Tick(10.02); st.Saw(env.key, "ENV AMT", "40%");
+        check(st.TakeDetents(env.key, &ng) == 1 && ng && st.TakeDetents(env.key, &ng) == 0, "midi learn: the knob takes the detents once (the first ones start an undo step)");
+        st.now = 10.3; st.Turn(0, 3, 1);
+        check(st.TakeDetents(env.key, &ng) == 1 && !ng, "midi learn: a turn within 0.8 s is the same gesture");
+        st.now = 11.5; st.Turn(0, 3, 1);
+        check(st.TakeDetents(env.key, &ng) == 1 && ng, "midi learn: after a pause a new gesture (a new undo step)");
+        st.map.Bind(0, 5, swing);
+        st.Tick(20.0); st.Turn(0, 5, 3);
+        st.Tick(20.2); st.Tick(20.4); st.Tick(20.8);
+        check(st.pending.empty() && st.message.find("NOT ON THE SCREEN") != std::string::npos, "midi learn: a turn whose knob never shows is dropped and explained");
+        st.message.clear();
+        st.Arm(swing, true);
+        st.Turn(1, 0, 1);
+        check(!st.on && st.armed.Empty() && st.map.At(1, 0).key == swing.key && st.map.At(0, 5).Empty(), "midi learn: Learn MIDI knob... from the menu learns once");
+        // every knob of the program reports itself through one place (ParamCell, ValueField -> MidiLearn.h)
+        auto readSource = [](const char* path) { std::ifstream in(path); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); };
+        const std::string pc = readSource("src/ui_desktop/ParamCell.h"), vf = readSource("src/ui_desktop/ValueField.h");
+        check(pc.find("midilearn::Item(") != std::string::npos && vf.find("midilearn::Item(") != std::string::npos &&
+              readSource("src/ui_desktop/ContextPanel.cpp").find("midilearn::NextKey(\"c:p:\" + name)") != std::string::npos,
+              "midi learn: the instrument cells and every value field can be learned (a patch cell by its name)");
+    }
+
     // ---- v44.15 (U1a): redo, the rules of ValueField, the ratchet on raw widgets ------------------------------------------------
     {
         namespace vfd = t8::desktop::valuefield_detail;

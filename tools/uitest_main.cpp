@@ -24,6 +24,7 @@
 #include "core/SampleLibrary.h"
 #include "ui_desktop/Shell.h"
 #include "ui_desktop/Visual.h"
+#include "app/MidiMap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,7 +77,7 @@ struct Runner {
     ShellPanels& panels;
     DesktopFonts fonts;
     ImVec2 size{1440.0f, 900.0f};
-    int lockMisses = 0, badAudio = 0, frames = 0, spaceFails = 0;
+    int lockMisses = 0, badAudio = 0, frames = 0, spaceFails = 0, learnFails = 0;
     int clicks = 0, clicksOnItems = 0, swept = 0;   // how many clicks landed on a button / field / grid cell (the test must really press things)
     std::vector<ImGuiID> pressed;        // every control that became active at least once
     std::vector<float> audio;
@@ -409,6 +410,46 @@ void SpaceKey(Runner& r) {
     app.sequencer.Stop(); r.Frames(2);
 }
 
+// MIDI LEARN (approved mockup midi_learn): a click in MIDI MAP mode picks a knob and changes nothing, a turned Launchkey knob then
+// turns it through the same code a drag goes through (one undo step), and a learned knob on a hidden tab brings that tab up.
+void MidiLearn(Runner& r) {
+    AppState& app = r.app;
+    midimap::State& mg = midimap::G();
+    auto fail = [&](const char* what) { ++r.learnFails; std::fprintf(stderr, "UITEST FAIL: midi learn: %s\n", what); };
+    g_phase = "midi learn";
+    app.uiTabRequest = 2; app.OpenTool(AppState::Tool::None); app.seqCursorTrack = kNumDrumTracks; r.Frames(3);   // LIVE, Bass
+    r.Key(ImGuiKey_M, true);
+    if (!mg.on) { fail("Cmd+M did not turn MIDI MAP on"); return; }
+    ImVec2 at(-1, -1);
+    for (const SeenControl& c : g_lastFrame) if (c.label == "##cell" && c.bb.Min.y > 500.0f) { at = c.bb.GetCenter(); break; }   // a cell of the instrument block
+    if (at.x < 0) { fail("no instrument cell on the screen"); return; }
+    const size_t undoBefore = app.undoStack.size();
+    r.Drag(at, ImVec2(at.x, at.y - 40.0f), 6);   // a drag in MIDI MAP mode only picks the knob
+    if (mg.armed.Empty() || mg.armed.key.rfind("c:", 0) != 0) { fail("a click on a cell did not arm it"); return; }
+    if (app.undoStack.size() != undoBefore) fail("a drag in MIDI MAP mode changed the value");
+    const std::string key = mg.armed.key;
+    const midimap::Seen* s0 = mg.Find(key);
+    const std::string before = s0 ? s0->text : std::string();
+    mg.Turn(0, 2, 1);   // the Launchkey's knob 3 turns: learned
+    if (mg.map.At(0, 2).key != key) fail("turning a knob did not learn it");
+    r.Key(ImGuiKey_Escape);
+    if (mg.on) fail("Esc did not leave MIDI MAP");
+    const int dir = before.find("100") != std::string::npos ? -1 : 1;
+    for (int i = 0; i < 6; ++i) { mg.Turn(0, 2, dir * 2); r.Frame(); }
+    r.Frames(2);
+    const midimap::Seen* s1 = mg.Find(key);
+    if (s1 == nullptr || s1->text == before) fail("the learned knob did not turn the cell");
+    if (app.undoStack.size() != undoBefore + 1) { char b[96]; std::snprintf(b, sizeof b, "one turn should be one undo step (got %d)", static_cast<int>(app.undoStack.size() - undoBefore)); fail(b); }
+    // a learned cell on another tab of the instrument block: the tab comes up and the cell turns
+    midimap::Binding cut; cut.key = "c:p:CUTOFF"; cut.label = "CUTOFF"; cut.tab = 2; cut.panelTab = "FILTER";
+    mg.map.Bind(1, 0, cut);
+    mg.Turn(1, 0, -3); r.Frames(4);
+    if (mg.Find("c:p:CUTOFF") == nullptr) fail("a learned cell on a hidden tab was not brought up");
+    if (!mg.pending.empty()) fail("a turn still waits after its knob came up");
+    mg.map.ResetAll(); mg.on = false; mg.armed = midimap::Binding{}; mg.message.clear();
+    r.Calm();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -455,6 +496,7 @@ int main(int argc, char** argv) {
     Runner r{app, panels, fonts};
     r.Frames(3);
     SpaceKey(r);
+    MidiLearn(r);
     Tour(r);
     Sweep(r);
     const int tourFrames = r.frames;
@@ -468,11 +510,12 @@ int main(int argc, char** argv) {
 
     std::printf("uitest: %d frames (tour + sweep %d, %d labelled controls pressed one by one; monkey %d seeds x %d), %d clicks (%d on a control), %zu different controls pressed, scene lock misses %d, bad audio blocks %d, Space failures %d\n",
                 r.frames, tourFrames, r.swept, seeds, frames, r.clicks, r.clicksOnItems, r.pressed.size(), r.lockMisses, r.badAudio, r.spaceFails);
+    std::printf("midi learn: %d failure(s)\n", r.learnFails);
     // a test that clicks into nothing proves nothing: at least one click in five must land on a control and many different ones must be pressed
     const bool reached = r.swept >= 100 && (seeds == 0 || (r.clicksOnItems * 5 > r.clicks && r.pressed.size() >= 50));
     if (!reached) std::printf("UITEST FAIL: the clicks did not reach the controls (is the screen drawn?)\n");
     if (app.orphanPopupsClosed > 0) std::printf("UITEST FAIL: %d popup(s) opened under one id and drawn under another (see 'closed a popup that was never drawn' above)\n", app.orphanPopupsClosed);
-    const bool ok = g_fit.problems == 0 && r.lockMisses == 0 && r.badAudio == 0 && r.spaceFails == 0 && app.orphanPopupsClosed == 0 && reached;
+    const bool ok = r.learnFails == 0 && g_fit.problems == 0 && r.lockMisses == 0 && r.badAudio == 0 && r.spaceFails == 0 && app.orphanPopupsClosed == 0 && reached;
     std::printf("fit: %d problem(s) (labels cut, text below %.0f pt, overlapping controls)\n", g_fit.problems, t8::desktop::vis::kMinTextPt);
     std::printf("%s\n", ok ? "UI TEST PASSED" : "UI TEST FAILED");
     return ok ? 0 : 1;

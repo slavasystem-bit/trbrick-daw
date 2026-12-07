@@ -6,6 +6,8 @@
 #include "imgui.h"
 #include "core/UserDirs.h"
 #include "app/AudioSettings.h"
+#include "app/LaunchkeyDaw.h"
+#include "app/MidiMap.h"
 #include "Visual.h"
 #include <algorithm>
 #include <cstdio>
@@ -181,6 +183,7 @@ void MenuBar::Draw(AppState& app) {
             if (Item("Restart Audio", nullptr, "Reopen the sound card and clear the effects. Use it if the sequence runs but nothing is heard (after the laptop slept or the headphones / speakers changed). Happens automatically in most cases."))
                 app.audioRestartRequested = true;
             if (Item("Audio...", nullptr, "Which output the sound goes to (speakers, headphones, a sound card) and the buffer size. Remembered between launches.")) openAudio_ = true;
+            if (Item("MIDI Map...", nullptr, "What each Launchkey knob does: the Launchkey's own map and the knobs you learned with MIDI MAP (Cmd+M). Reset one or all here. Remembered on this Mac for every project.")) openMidiMap_ = true;
             if (Item("Show Data Folder in Finder", nullptr, "Projects, Recordings and the Library live here.")) userdirs::Reveal(userdirs::Root());
             ImGui::EndMenu();
         }
@@ -198,9 +201,115 @@ void MenuBar::Draw(AppState& app) {
     if (openVersions_) { ImGui::OpenPopup("VersionsDialog"); openVersions_ = false; backups_ = ListProjectBackups(app.projectPath); restoreArmed_.clear(); }
     if (openBeats_) { ImGui::OpenPopup("BeatsDialog"); openBeats_ = false; deleteArmed_.clear(); }
     if (openAudio_) { ImGui::OpenPopup("AudioDialog"); openAudio_ = false; app.audioOutputsWanted = true; }
+    if (openMidiMap_) { ImGui::OpenPopup("MidiMapDialog"); openMidiMap_ = false; midiResetArmed_ = false; }
     DrawVersionsDialog(app);
     DrawBeatsDialog(app);
     DrawAudioDialog(app);
+    DrawMidiMapDialog(app);
+}
+
+// MIDI LEARN (approved mockup midi_learn, part 4): the whole map of the Launchkey's knobs in one table. A row the person learned
+// is blue and can be renamed (the name on the Launchkey screen) or put back to the Launchkey's own knob (X); RESET ALL puts every
+// knob back (a second click confirms it). Saved at once, like Settings > Audio.
+void MenuBar::DrawMidiMapDialog(AppState& app) {
+    ImGui::PushFont(nullptr, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 4));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(760, 0), ImGuiCond_Always);
+    if (ImGui::BeginPopupModal("MidiMapDialog", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+        midimap::State& mg = midimap::G();
+        ImGui::TextColored(vis::kOnV, "MIDI Map  -  Launchkey Mini MK4");
+        ImGui::PushStyleColor(ImGuiCol_Text, vis::V4(vis::kTextDim));
+        ImGui::TextWrapped("Remembered on this Mac for every project. Blue = learned by you (MIDI MAP, Cmd+M). The Launchkey's own buttons "
+                           "(PLAY, REC, the arrows, Shift) stay as they are. The EQ, ARP and pad layers join this table with those Launchkey modes.");
+        ImGui::PopStyleColor();
+        static const char* kPages[midimap::kLayers] = {"KNOBS - PAGE 1", "KNOBS - PAGE 2"};
+        if (Segmented("##mmpage", &midiMapLayer_, kPages, midimap::kLayers, 150.0f)) midiResetArmed_ = false;
+        if (ImGui::IsItemHovered()) Hint("The Launchkey's two knob pages (the arrows beside its knobs switch them).");
+        const int layer = std::clamp(midiMapLayer_, 0, midimap::kLayers - 1);
+        lk::Knob defaults[midimap::kKnobs];
+        {   // the Launchkey's own names for the selected instrument (a drum's first knobs are TUNE, DECAY)
+            SceneLock lock(app.sequencer.PatternMutex(), "MIDI MAP");
+            const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            for (int k = 0; k < midimap::kKnobs; ++k) defaults[k] = lk::ReadKnob(app, track, k + 8 * layer);
+        }
+        const ImVec4 blue = vis::V4(vis::kLearn);
+        auto pill = [&](const char* text, bool fixed) {
+            ImGui::SameLine(0, 8);
+            ImGui::PushFont(nullptr, vis::kMinTextPt);
+            ImGui::TextColored(fixed ? vis::kOnV : vis::V4(vis::kTextDim), "%s", text);
+            ImGui::PopFont();
+        };
+        if (ImGui::BeginTable("##mmtable", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit)) {
+            ImGui::TableSetupColumn("LAUNCHKEY", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+            ImGui::TableSetupColumn("DOES", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("SCREEN NAME", ImGuiTableColumnFlags_WidthFixed, 140.0f);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 30.0f);
+            ImGui::TableHeadersRow();
+            for (int k = 0; k < midimap::kKnobs; ++k) {
+                ImGui::PushID(k);
+                midimap::Binding& b = mg.map.At(layer, k);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();   // every row as tall as one with a SCREEN NAME box, the text in the middle
+                if (!b.Empty()) ImGui::TextColored(blue, "Knob %d", k + 1); else ImGui::Text("Knob %d", k + 1);
+                ImGui::TableSetColumnIndex(1);
+                ImGui::AlignTextToFramePadding();
+                if (b.Empty()) {
+                    ImGui::TextUnformatted(defaults[k].active ? defaults[k].name : "-");
+                    pill("selected instrument", false);
+                } else {
+                    const std::string what = b.area.empty() ? b.label : b.area + "  " + b.label;
+                    ImGui::TextColored(blue, "%s", what.c_str());
+                    pill(b.FollowsInstrument() ? "selected instrument" : "always this", !b.FollowsInstrument());
+                }
+                ImGui::TableSetColumnIndex(2);
+                ImGui::AlignTextToFramePadding();
+                if (b.Empty()) {
+                    ImGui::TextDisabled("%s", defaults[k].active ? defaults[k].name : "-");
+                } else {
+                    char* buf = midiScreenBuf_[k];
+                    ImGui::SetNextItemWidth(130.0f);
+                    const ImGuiID boxId = ImGui::GetID("##scr");
+                    if (ImGui::GetActiveID() != boxId) std::snprintf(buf, 16, "%s", b.screen.c_str());
+                    ImGui::InputText("##scr", buf, midimap::kScreenNameMax + 1, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll);
+                    if (ImGui::IsItemHovered()) Hint("The name on the Launchkey screen while this knob turns (up to %d letters, A-Z and digits).", midimap::kScreenNameMax);
+                    if (ImGui::IsItemDeactivatedAfterEdit()) { b.screen = midimap::ScreenName(buf); mg.dirty = true; }
+                }
+                ImGui::TableSetColumnIndex(3);
+                if (!b.Empty()) {
+                    if (MiniButton("X", 24.0f)) { mg.map.Clear(layer, k); mg.dirty = true; mg.message = midimap::KnobTag(layer, k) + " IS THE LAUNCHKEY'S OWN KNOB AGAIN"; }
+                    if (ImGui::IsItemHovered()) Hint("Back to the Launchkey's own knob (%s).", defaults[k].active ? defaults[k].name : "-");
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("LEARN...", ImVec2(110, 0))) { if (!mg.on) mg.Toggle(); ImGui::CloseCurrentPopup(); }
+        if (ImGui::IsItemHovered()) Hint("Closes this window and turns MIDI MAP on: click a knob of the program, then turn a knob on the Launchkey.");
+        ImGui::SameLine();
+        const float right = ImGui::GetWindowContentRegionMax().x;
+        const float resetW = 270.0f, closeW = 110.0f;
+        ImGui::SetCursorPosX(right - resetW - closeW - 8.0f);
+        ImGui::BeginDisabled(mg.map.Count() == 0);
+        ImGui::PushStyleColor(ImGuiCol_Button, vis::V4(vis::kDangerBtn));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, vis::V4(vis::kDangerBtnHi));
+        if (ImGui::Button(midiResetArmed_ ? "CLICK AGAIN: RESET ALL" : "RESET ALL TO LAUNCHKEY DEFAULT", ImVec2(resetW, 0))) {
+            if (midiResetArmed_) { mg.map.ResetAll(); mg.dirty = true; midiResetArmed_ = false; mg.message = "MIDI MAP: EVERY LAUNCHKEY KNOB IS ITS OWN AGAIN"; }
+            else midiResetArmed_ = true;
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Forgets every knob you learned (both pages). Asks for a second click.");
+        ImGui::SameLine();
+        if (ImGui::Button("CLOSE", ImVec2(closeW, 0)) || t8::desktop::interaction::KeyCancel()) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopFont();
 }
 
 // N1 (LIVE-5 / LIVE-6): Settings > Audio. A change is saved at once and restarts the sound for a moment (the same path as
