@@ -49,6 +49,7 @@ constexpr ImU32 kLearnInk    = IM_COL32(13, 26, 44, 255);     // dark text on a 
 constexpr ImU32 kOledBg     = IM_COL32(0, 0, 0, 255);
 constexpr ImU32 kOledFrame  = IM_COL32(60, 64, 76, 255);
 constexpr ImU32 kOledDot    = IM_COL32(236, 240, 246, 255);
+constexpr ImU32 kOledBand   = IM_COL32(120, 124, 136, 90);    // MY DRAWING: where the program writes name and value
 constexpr ImU32 kLiveOn     = IM_COL32(94, 209, 122, 255);
 constexpr ImU32 kArmedTint   = IM_COL32(240, 184, 74, 46);
 constexpr ImU32 kDangerBtn   = IM_COL32(74, 33, 33, 255);     // a button that forgets things (RESET ALL)

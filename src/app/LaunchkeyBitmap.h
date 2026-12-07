@@ -42,6 +42,8 @@ public:
     }
     void Rect(int x0, int y0, int x1, int y1) { HLine(x0, x1, y0); HLine(x0, x1, y1); VLine(x0, y0, y1); VLine(x1, y0, y1); }
     void Fill(int x0, int y0, int x1, int y1) { for (int y = y0; y <= y1; ++y) HLine(x0, x1, y); }
+    void Put(int x, int y, bool on) { if (x >= 0 && x < kScreenW && y >= 0 && y < kScreenH) px_[static_cast<size_t>(y * kScreenW + x)] = on ? 1 : 0; }
+    void Invert() { for (uint8_t& p : px_) p = p ? 0 : 1; }
     int Count() const { int n = 0; for (uint8_t p : px_) n += p; return n; }
 
     // The 1216 data bytes of the bitmap message.
