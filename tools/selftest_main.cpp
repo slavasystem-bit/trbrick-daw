@@ -9513,6 +9513,70 @@ int main(int argc, char** argv) {
             dk.Handle(cc(0x2A, 127), app, 34.5);
             check(dk.UnknownSeen().find("DAW PORT: UNKNOWN CC 2A (CH 16") != std::string::npos && app.statusMessage.find("UNKNOWN CC 2A") != std::string::npos,
                   "launchkey: an unknown button's number is written in the status line");
+            // FUNC = the knob pages round and round (the person, 2026-12-07): 1 -> 2 -> EQ -> 1
+            dk.Handle(cc(lk::kFunctionCc, 127), app, 34.9);
+            check(!dk.EqMode() && dk.KnobPage() == 1, "launchkey: FUNC from knobs 1 = knobs 2");
+            dk.Handle(cc(lk::kFunctionCc, 127), app, 35.0);
+            check(dk.EqMode(), "launchkey: FUNC from knobs 2 = the EQ on the knobs");
+            bt.eqHpfHz = 20.0f; bt.eqLowDb = 0.0f; bt.eqMidDb = 0.0f;
+            check(lk::ReadKnob(app, kNumDrumTracks, lk::kEqSlot0).text == "OFF", "launchkey: EQ LOW CUT at 20 Hz reads OFF");
+            dk.Handle(cc(0x55 + 0, 64 + 30), app, 35.1);
+            check(bt.eqHpfHz > 50.0f && bt.eqHpfHz <= 500.0f && app.engine.GetMixer().tracks[kNumDrumTracks].eqHpfHz == bt.eqHpfHz,
+                  "launchkey: EQ knob 1 = LOW CUT, heard at once (the mixer has it)");
+            dk.Handle(cc(0x55 + 0, 64 - 60), app, 35.2);
+            check(bt.eqHpfHz == 20.0f, "launchkey: LOW CUT turned all the way down = off");
+            dk.Handle(cc(0x55 + 3, 64 + 20), app, 35.3);
+            check(std::fabs(bt.eqMidDb - 6.0f) < 0.05f && lk::ReadKnob(app, kNumDrumTracks, lk::kEqSlot0 + 3).text == "+6.0 dB", "launchkey: EQ knob 4 = MID GAIN, +6 dB");
+            dk.Handle(cc(0x55 + 3, 64 - 20), app, 35.4);
+            check(bt.eqMidDb == 0.0f, "launchkey: MID GAIN back lands on 0 dB");
+            const float mq0 = bt.eqMidQ, hh0 = bt.eqHighHz;
+            dk.Handle(cc(0x55 + 5, 64 + 10), app, 35.5); dk.Handle(cc(0x55 + 7, 64 - 10), app, 35.6);
+            check(bt.eqMidQ > mq0 && bt.eqHighHz < hh0, "launchkey: EQ knob 6 = Q, knob 8 = HIGH FREQ");
+            {
+                lk::Bitmap eqPic;
+                check(lk::KnobPicture(app, kNumDrumTracks, lk::kEqSlot0 + 3, eqPic) && lk::ReadKnob(app, 0, lk::kEqSlot0 + 1).active,
+                      "launchkey: the EQ knobs draw the EQ's curve, also on a drum");
+            }
+            dk.Handle(cc(lk::kKnobPageDownCc, 127), app, 36.5);
+            check(!dk.EqMode() && dk.KnobPage() == 1, "launchkey: a knob page arrow leaves the EQ for that page");
+            dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 37.0);
+            dk.Handle(cc(lk::kFunctionCc, 127), app, 37.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 37.2);
+            check(dk.EqMode(), "launchkey: FUNC twice from knobs 1 = the EQ");
+            dk.Handle(cc(lk::kFunctionCc, 127), app, 37.3);
+            check(!dk.EqMode() && dk.KnobPage() == 0, "launchkey: FUNC from the EQ = knobs 1");
+            // the pad arrows = what the pads do (the person, 2026-12-07): instruments -> LIVE mutes (top 7 / 8 = choose fill / FILL,
+            // bottom 7 / 8 = choose riser / RISER) -> scenes and chords
+            dk.Handle(cc(lk::kPageDownCc, 127), app, 38.1);
+            check(dk.MuteMode() && !dk.ScenesPage(), "launchkey: the pad arrow down = the LIVE mutes on the pads");
+            const int selBefore = app.seqCursorTrack;
+            const bool snMuted0 = app.SwMuted(-1, static_cast<int>(DrumSlot::Snare));
+            dk.Handle(note(lk::kPadTop0 + static_cast<int>(DrumSlot::Snare), 100), app, 38.2);
+            check(app.SwMuted(-1, static_cast<int>(DrumSlot::Snare)) != snMuted0 && app.seqCursorTrack == selBefore,
+                  "launchkey: in the LIVE mutes a pad mutes its instrument (and does not select it)");
+            dk.Handle(note(lk::kPadTop0 + static_cast<int>(DrumSlot::Snare), 100), app, 38.3);
+            check(app.SwMuted(-1, static_cast<int>(DrumSlot::Snare)) == snMuted0, "launchkey: the same pad again unmutes it");
+            app.liveFillSampleMode = false; app.rndBreakIndex = 0;
+            dk.Handle(note(lk::kPadTop0 + 6, 100), app, 38.4);
+            check(app.rndBreakIndex == 1, "launchkey: top pad 7 = the next fill");
+            const int riser0 = app.rndRiserIndex;
+            dk.Handle(note(lk::kPadLow0 + 6, 100), app, 38.5);
+            check(app.rndRiserIndex != riser0 || app.LiveRiserList().empty(), "launchkey: bottom pad 7 = the next riser");
+            {
+                sent.clear(); dk.Update(app, 1100.0);
+                bool fillLit = false;
+                for (const Bytes& b : sent) if (b == lk::PadLight(lk::kPadTop0 + 7, lk::kDimWhite, false)) fillLit = true;
+                check(fillLit, "launchkey: the FILL pad is lit in the LIVE mutes");
+            }
+            dk.Handle(cc(lk::kPageDownCc, 127), app, 38.9);
+            check(dk.ScenesPage() && !dk.MuteMode(), "launchkey: the pad arrow down again = scenes and chords");
+            dk.Handle(cc(lk::kPageDownCc, 127), app, 38.95);
+            check(dk.ScenesPage(), "launchkey: down at the last pad mode stays there");
+            dk.Handle(cc(lk::kPageUpCc, 127), app, 39.0); dk.Handle(cc(lk::kPageUpCc, 127), app, 39.05);
+            check(!dk.MuteMode() && !dk.ScenesPage(), "launchkey: the pad arrow up twice = the pads select instruments again");
+            dk.Handle(note(lk::kPadTop0 + static_cast<int>(DrumSlot::Snare), 100), app, 39.1);
+            check(app.seqCursorTrack == static_cast<int>(DrumSlot::Snare) && app.SwMuted(-1, static_cast<int>(DrumSlot::Snare)) == snMuted0,
+                  "launchkey: back to normal, a pad selects (no mute)");
+            app.seqCursorTrack = kNumDrumTracks;
             // the pitch strip = the LIVE filter
             LaunchkeyDaw::Pitch(app, 0);
             check(app.engine.GetMixer().masterLpfAmount > 0.99f && app.engine.GetMixer().masterHpfAmount == 0.0f, "launchkey: pitch strip down = LIVE low-pass");
@@ -9529,7 +9593,18 @@ int main(int argc, char** argv) {
         app.seqCursorTrack = static_cast<int>(DrumSlot::Snare);
         dk.Handle(cc(0x55, 64 + 3), app, 40.0);
         check(std::fabs(app.CurrentPattern().tracks[static_cast<size_t>(DrumSlot::Snare)].drumTune - 3.0f) < 1e-4f, "launchkey: on a drum knob 1 = TUNE in semitones");
-        check(!lk::ReadKnob(app, app.seqCursorTrack, 6).active, "launchkey: a drum has no SUSTAIN knob");
+        {   // the person's map of 2026-12-07: on a drum knobs 5-8 = START, LENGTH, ATTACK, KEY of its sample; 3 / 4 = LEVEL / PAN as everywhere
+            Track& sn = app.CurrentPattern().tracks[static_cast<size_t>(DrumSlot::Snare)];
+            check(lk::ReadKnob(app, app.seqCursorTrack, 2).name == std::string("LEVEL") && lk::ReadKnob(app, app.seqCursorTrack, 3).name == std::string("PAN"),
+                  "launchkey: on a drum knobs 3 / 4 = LEVEL / PAN too");
+            dk.Handle(cc(0x55 + 4, 64 + 20), app, 40.1); dk.Handle(cc(0x55 + 5, 64 - 30), app, 40.2); dk.Handle(cc(0x55 + 6, 64 + 30), app, 40.3);
+            dk.Handle(cc(0x55 + 7, 64 + 1), app, 40.4); dk.Handle(cc(0x55 + 7, 64 + 1), app, 40.45);
+            check(sn.edit.start > 0.15f && sn.edit.length < 0.75f && sn.edit.attackMs > 1.0f && sn.edit.attackMs <= 200.0f && sn.edit.keySemi == 2,
+                  "launchkey: drum knobs 5-8 = START, LENGTH, ATTACK, KEY (one semitone per detent)");
+            check(lk::ReadKnob(app, app.seqCursorTrack, 7).text == "+2 st" && !lk::HasPicture(app, app.seqCursorTrack, 7) && lk::HasPicture(app, app.seqCursorTrack, 4),
+                  "launchkey: KEY reads +2 st (text alone), START has a bar");
+            sn.edit = SampleEdit{};
+        }
         app.seqCursorTrack = kSamplerTrackIndex;
         const float sc0 = app.CurrentPattern().samplerPatch.cutoffHz;
         dk.Handle(cc(0x55, 64 - 30), app, 50.0);
@@ -9538,8 +9613,9 @@ int main(int argc, char** argv) {
         const float ca0 = app.CurrentPattern().chordPatch.attack;
         dk.Handle(cc(0x55 + 4, 64 + 20), app, 60.0);
         check(app.CurrentPattern().chordPatch.attack > ca0, "launchkey: on CHORD knob 5 = ATTACK of the chord sound");
-        for (int page = 0; page < 2; ++page) {   // every knob of both pages on every instrument, both ways, stays in range
-            dk.Handle(cc(page ? lk::kKnobPageDownCc : lk::kKnobPageUpCc, 127), app, 69.0 + page);
+        for (int page = 0; page < 3; ++page) {   // every knob of both pages and the EQ on every instrument, both ways, stays in range
+            if (page < 2) dk.Handle(cc(page ? lk::kKnobPageDownCc : lk::kKnobPageUpCc, 127), app, 69.0 + page);
+            else dk.Handle(cc(lk::kFunctionCc, 127), app, 69.0 + page);
             for (int k = 0; k < 8; ++k) for (int t2 = 0; t2 < kNumTracks; ++t2) {
                 app.seqCursorTrack = t2;
                 dk.Handle(cc(0x55 + k, 127), app, 70.0 + k + page * 10); dk.Handle(cc(0x55 + k, 1), app, 70.5 + k + page * 10);
@@ -9549,7 +9625,8 @@ int main(int argc, char** argv) {
         {
             const Track& t0 = app.CurrentPattern().tracks[0];
             check(t0.volume >= 0.0f && t0.volume <= 1.0f && t0.pan >= -1.0f && t0.pan <= 1.0f && t0.width >= 0.0f && t0.width <= 2.0f &&
-                  t0.autopanRate >= 0.05f && t0.autopanRate <= 8.0f, "launchkey: the channel knobs keep their ranges");
+                  t0.autopanRate >= 0.05f && t0.autopanRate <= 8.0f && t0.eqHpfHz >= 20.0f && t0.eqHpfHz <= 500.0f && t0.eqMidQ >= 0.3f && t0.eqMidQ <= 6.0f &&
+                  t0.eqHighHz >= 1500.0f && t0.eqHighHz <= 16000.0f && t0.eqLowDb >= -15.0f && t0.eqLowDb <= 15.0f && !dk.EqMode(), "launchkey: the channel and EQ knobs keep their ranges");
         }
         const SynthPatch& bp = app.EditedPatch(false, 0);
         check(bp.cutoffHz >= 100.0f && bp.cutoffHz <= 18000.0f && bp.attack >= 0.001f && bp.release >= 0.01f && bp.sustain >= 0.0f && bp.sustain <= 1.0f,
@@ -9575,7 +9652,7 @@ int main(int argc, char** argv) {
         check(app.seqCursorTrack == kChordTrackIndex && app.project.currentPattern == curScene, "launchkey: a pad with no instrument does nothing");
         app.sequencer.Stop();
         dk.Update(app, 1000.0); sent.clear();
-        dk.Handle(cc(lk::kPageDownCc, 127), app, 89.0);
+        dk.Handle(cc(lk::kPageDownCc, 127), app, 88.9); dk.Handle(cc(lk::kPageDownCc, 127), app, 89.0);   // instruments -> LIVE -> scenes
         dk.Update(app, 1000.0);
         bool hint = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20 && std::string(b.begin() + 9, b.end() - 1) == "PADS: SCN+CHORD") hint = true;
         check(dk.ScenesPage() && hint, "launchkey: DOWN turns the pads into scenes and chords, the screen says so");
@@ -9598,7 +9675,7 @@ int main(int argc, char** argv) {
         sent.clear(); dk.Update(app, 1000.0);
         check(sent.empty(), "launchkey: nothing is sent again while nothing changes");
         sent.clear();
-        dk.Handle(cc(lk::kPageUpCc, 127), app, 93.0);
+        dk.Handle(cc(lk::kPageUpCc, 127), app, 92.9); dk.Handle(cc(lk::kPageUpCc, 127), app, 93.0);
         sent.clear(); dk.Update(app, 1000.0);
         bool selLit = false, otherDim = false;
         for (const Bytes& b : sent) {
@@ -9606,15 +9683,17 @@ int main(int argc, char** argv) {
             if (b == lk::PadLight(lk::kPadTop0 + 0, lk::TrackPadColour(0, false), false)) otherDim = true;
         }
         check(!dk.ScenesPage() && selLit && otherDim, "launchkey: UP: the pads show the instruments again, the selected one bright");
-        {   // review of #99: the sampler's RELEASE moves the same both ways and reaches END; HIGH 12 says OFF at the bottom
+        {   // the sampler: knobs 5-8 = START, LENGTH, ATTACK, KEY (the person's map of 2026-12-07); HIGH 12 says OFF at the bottom
             app.seqCursorTrack = kSamplerTrackIndex;
-            app.CurrentPattern().samplerPatch.release = 1.0f;
-            const float n0 = lk::ReadKnob(app, kSamplerTrackIndex, 7).norm;
-            dk.Handle(cc(0x55 + 7, 65), app, 200.0); const float up = lk::ReadKnob(app, kSamplerTrackIndex, 7).norm - n0;
-            dk.Handle(cc(0x55 + 7, 63), app, 200.1); const float down = lk::ReadKnob(app, kSamplerTrackIndex, 7).norm - n0;
-            check(std::fabs(up - 0.01f) < 0.002f && std::fabs(down) < 0.002f, "launchkey: sampler RELEASE: one detent up and back lands where it started");
-            for (int i = 0; i < 150; ++i) dk.Handle(cc(0x55 + 7, 65), app, 201.0);
-            check(app.CurrentPattern().samplerPatch.ReleaseIsEnd(), "launchkey: turning RELEASE slowly up reaches END");
+            SamplerPatch& sp0 = app.CurrentPattern().samplerPatch;
+            sp0.start = 0.0f; sp0.decay = 1.0f; sp0.keySemi = 0;
+            const float n0 = lk::ReadKnob(app, kSamplerTrackIndex, 5).norm;
+            dk.Handle(cc(0x55 + 5, 63), app, 200.0); const float down = lk::ReadKnob(app, kSamplerTrackIndex, 5).norm - n0;
+            dk.Handle(cc(0x55 + 5, 65), app, 200.1); const float back = lk::ReadKnob(app, kSamplerTrackIndex, 5).norm - n0;
+            check(std::fabs(down + 0.01f) < 0.002f && std::fabs(back) < 0.002f, "launchkey: sampler LENGTH: one detent down and back lands where it started");
+            dk.Handle(cc(0x55 + 4, 64 + 10), app, 200.2); dk.Handle(cc(0x55 + 7, 63), app, 200.3);
+            check(app.CurrentPattern().samplerPatch.start > 0.05f && app.CurrentPattern().samplerPatch.keySemi == -1, "launchkey: sampler knob 5 = START, knob 8 = KEY");
+            app.CurrentPattern().samplerPatch.start = 0.0f; app.CurrentPattern().samplerPatch.keySemi = 0;
             app.CurrentPattern().samplerPatch.filterType = 3; app.CurrentPattern().samplerPatch.cutoffHz = 20.0f;
             check(lk::ReadKnob(app, kSamplerTrackIndex, 0).text == "OFF", "launchkey: HIGH 12 at the bottom says OFF like the panel");
             app.CurrentPattern().samplerPatch.cutoffHz = kSamplerFilterOpenHz;
@@ -9722,11 +9801,11 @@ int main(int argc, char** argv) {
                 check(pictures() == 0 && !dk.PictureHeld() && shows20(), "launchkey picture: another instrument right after FILTER: no old picture again, the screen at rest is brought up");
                 app.seqCursorTrack = kNumDrumTracks;
                 dk.Handle(cc(0x55, 64 + 1), app, 430.0); dk.Update(app, 430.0);
-                sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 430.1);
+                dk.Handle(cc(lk::kPageDownCc, 127), app, 430.05); sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 430.1);
                 for (int i = 0; i < 100; ++i) dk.Update(app, 430.1 + i * 0.05);
                 bool scn = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20 && std::string(b.begin() + 9, b.end() - 1) == "PADS: SCN+CHORD") scn = true;
                 check(pictures() == 0 && !dk.PictureHeld() && scn && shows20(), "launchkey picture: the pad page right after FILTER: the scenes text comes, no old picture");
-                dk.Handle(cc(lk::kPageUpCc, 127), app, 440.0); dk.Update(app, 445.0);
+                dk.Handle(cc(lk::kPageUpCc, 127), app, 439.9); dk.Handle(cc(lk::kPageUpCc, 127), app, 440.0); dk.Update(app, 445.0);
             }
             {   // the panel draws a 24 dB / ACID filter steeper; so does the picture
                 SynthPatch& bpp = app.EditedPatch(false, 0);

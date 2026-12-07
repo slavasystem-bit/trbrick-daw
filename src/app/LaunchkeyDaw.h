@@ -71,6 +71,7 @@ constexpr int kTrackLeftCc = 0x67, kTrackRightCc = 0x66;
 constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;               // the pad bank buttons (Ardour's Up / Down)
 constexpr int kPlayCc = 0x73, kRecCc = 0x75;                       // Ardour's Play / RecEnable (Mac test of 2026-12-07: they did nothing)
 constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x44;        // the arrows beside the knobs (Ardour's EncUp / EncDown)
+constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
@@ -164,8 +165,11 @@ inline std::string Hz(float f) { char b[24]; if (f >= 1000.0f) std::snprintf(b, 
 inline std::string Ms(float sec) { char b[24]; if (sec >= 1.0f) std::snprintf(b, sizeof b, "%.2f s", sec); else std::snprintf(b, sizeof b, "%d ms", static_cast<int>(sec * 1000.0f + 0.5f)); return b; }
 inline std::string Pct(float v) { char b[16]; std::snprintf(b, sizeof b, "%d%%", static_cast<int>(v * 100.0f + 0.5f)); return b; }
 
-constexpr int kKnobSlots = 16;   // two pages of 8
-inline bool IsMixSlot(int k) { return k == 2 || k == 3 || k >= 8; }   // LEVEL, PAN and the whole second page
+constexpr int kKnobSlots = 24;   // two pages of 8, then the EQ (FUNC)
+constexpr int kEqSlot0 = 16;     // the EQ knobs: LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ
+inline bool IsMixSlot(int k) { return k == 2 || k == 3 || k >= 8; }   // LEVEL, PAN, the whole second page and the EQ
+inline bool IsEqSlot(int k) { return k >= kEqSlot0; }
+inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
 enum class KnobOwner { Drum, Synth, Chord, Sampler };
 inline KnobOwner OwnerOf(int track) {
     if (track < kNumDrumTracks) return KnobOwner::Drum;
@@ -175,12 +179,14 @@ inline KnobOwner OwnerOf(int track) {
 }
 
 // Synth / chord ranges are the ones of the sound panel (SynthParams.cpp): CUTOFF 100..18000 Hz, RESO 0..0.99, ATTACK 1 ms..2 s,
-// DECAY / RELEASE 10 ms..2 s; the sampler's are its own (CUTOFF 20 Hz..OPEN, ATTACK 0..2 s, DECAY / RELEASE up to 4 s, RELEASE top = END).
+// DECAY / RELEASE 10 ms..2 s; the sampler's CUTOFF is 20 Hz..OPEN. Drums and the sampler: knobs 5-8 = the SAMPLE card's START 0..95 %,
+// LENGTH 2..100 %, ATTACK (drums 0..200 ms, the sampler 0..2 s), KEY -12..+12 semitones.
 inline Knob ReadKnob(AppState& app, int track, int k) {
     Knob r;
     // k = the knob's slot: 0-7 the first knob page, 8-15 the second (the person's map of 2026-12-07)
     static const char* kNames[kKnobSlots] = {"FILTER", "RESO", "LEVEL", "PAN", "ATTACK", "DECAY", "SUSTAIN", "RELEASE",
-                                             "REVERB", "DELAY", "WIDTH", "SPREAD", "DRIVE", "CHORUS", "PAN RATE", "PAN DEPTH"};
+                                             "REVERB", "DELAY", "WIDTH", "SPREAD", "DRIVE", "CHORUS", "PAN RATE", "PAN DEPTH",
+                                             "LOW CUT", "LOW GAIN", "LOW FREQ", "MID GAIN", "MID FREQ", "Q", "HIGH GAIN", "HIGH FREQ"};
     k = std::clamp(k, 0, kKnobSlots - 1);
     r.name = kNames[k];
     Pattern& pat = app.CurrentPattern();
@@ -204,11 +210,38 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
             case 12: r.norm = tr.insertDrive; r.text = Pct(tr.insertDrive); break;
             case 13: r.norm = tr.insertChorus; r.text = Pct(tr.insertChorus); break;
             case 14: { r.norm = LogNorm(tr.autopanRate, 0.05f, 8.0f); char b[16]; std::snprintf(b, sizeof b, "%.2f Hz", tr.autopanRate); r.text = b; break; }
-            default: r.norm = tr.autopanDepth; r.text = Pct(tr.autopanDepth); break;
+            case 15: r.norm = tr.autopanDepth; r.text = Pct(tr.autopanDepth); break;
+            // the EQ (the ranges of ChannelMix / TrackEq.h, the words of the CHANNEL row's EQ: OFF for the low cut at 20 Hz)
+            case 16: r.norm = LogNorm(tr.eqHpfHz, 20.0f, 500.0f); r.text = tr.eqHpfHz <= 20.5f ? std::string("OFF") : Hz(tr.eqHpfHz); break;
+            case 17: r.norm = (tr.eqLowDb + 15.0f) / 30.0f; r.text = Db(tr.eqLowDb); break;
+            case 18: r.norm = LogNorm(tr.eqLowHz, 30.0f, 500.0f); r.text = Hz(tr.eqLowHz); break;
+            case 19: r.norm = (tr.eqMidDb + 15.0f) / 30.0f; r.text = Db(tr.eqMidDb); break;
+            case 20: r.norm = LogNorm(tr.eqMidHz, 80.0f, 10000.0f); r.text = Hz(tr.eqMidHz); break;
+            case 21: { r.norm = LogNorm(tr.eqMidQ, 0.3f, 6.0f); char b[16]; std::snprintf(b, sizeof b, "%.2f", tr.eqMidQ); r.text = b; break; }
+            case 22: r.norm = (tr.eqHighDb + 15.0f) / 30.0f; r.text = Db(tr.eqHighDb); break;
+            default: r.norm = LogNorm(tr.eqHighHz, 1500.0f, 16000.0f); r.text = Hz(tr.eqHighHz); break;
         }
         return r;
     }
     const KnobOwner o = OwnerOf(track);
+    // The person's map of 2026-12-07: on the sample instruments (drums, SAMPLER) knobs 5-8 are the sample's START, LENGTH, ATTACK, KEY
+    // (the SAMPLE card's ranges), not the envelope
+    if ((o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7) {
+        static const char* kSmp[4] = {"START", "LENGTH", "ATTACK", "KEY"};
+        r.name = kSmp[k - 4];
+        r.active = true;
+        const bool drum = o == KnobOwner::Drum;
+        const SamplerPatch& sp = pat.samplerPatch;
+        const float start = drum ? tr.edit.start : sp.start, len = drum ? tr.edit.length : sp.decay, att = drum ? tr.edit.attackMs : sp.attackMs;
+        const int key = drum ? tr.edit.keySemi : sp.keySemi;
+        switch (k) {
+            case 4: r.norm = start / 0.95f; r.text = Pct(start); break;
+            case 5: r.norm = (len - 0.02f) / 0.98f; r.text = Pct(len); break;
+            case 6: r.norm = SqrtNorm(att, drum ? 200.0f : 2000.0f); r.text = Ms(att / 1000.0f); break;
+            default: { r.norm = (key + 12) / 24.0f; char b[16]; if (key == 0) std::snprintf(b, sizeof b, "0 st"); else std::snprintf(b, sizeof b, "%+d st", key); r.text = b; break; }
+        }
+        return r;
+    }
     if (o == KnobOwner::Drum) {
         if (k == 0) { r.name = "TUNE"; r.active = true; r.norm = (tr.drumTune + 24.0f) / 48.0f; char b[16]; std::snprintf(b, sizeof b, "%+d st", static_cast<int>(std::lround(tr.drumTune))); r.text = b; }
         else if (k == 1) { r.name = "DECAY"; r.active = true; r.norm = (tr.drumDecay - 0.25f) / 1.75f; r.text = Pct(tr.drumDecay); }
@@ -224,13 +257,7 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
                 r.text = (!hp && sp.cutoffHz >= kSamplerFilterOpenHz) ? std::string("OPEN") : (hp && sp.cutoffHz <= 20.0f) ? std::string("OFF") : Hz(sp.cutoffHz);
                 break;
             }
-            case 1: r.norm = sp.resonance / 0.99f; r.text = Pct(sp.resonance); break;
-            case 4: r.norm = SqrtNorm(sp.attackMs, 2000.0f); r.text = Ms(sp.attackMs / 1000.0f); break;
-            case 5: r.norm = SqrtNorm(sp.envDecay, 4.0f); r.text = Ms(sp.envDecay); break;
-            case 6: r.norm = sp.sustain; r.text = Pct(sp.sustain); break;
-            default:   // read with the scale TurnKnob writes with (review of #99: else up and down moved by different amounts)
-                r.norm = sp.ReleaseIsEnd() ? 1.0f : std::min(SqrtNorm(sp.release, kSamplerReleaseEnd * 0.98f), 0.99f);
-                r.text = sp.ReleaseIsEnd() ? std::string("END") : Ms(sp.release); break;
+            default: r.norm = sp.resonance / 0.99f; r.text = Pct(sp.resonance); break;   // 4-7: the sample knobs above
         }
         return r;
     }
@@ -249,20 +276,26 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
 }
 
 // The picture of knob k (part 3, LaunchkeyBitmap.h): false = none (a drum, an FM synth's filter knobs: the text alone).
-inline bool HasPicture(AppState& app, int track, int k) {
-    track = std::clamp(track, 0, kNumTracks - 1);
-    return ReadKnob(app, track, k).active && (OwnerOf(track) != KnobOwner::Drum || IsMixSlot(k));
-}
+inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm);
+inline bool HasPicture(AppState& app, int track, int k) { Bitmap scratch; return KnobPicture(app, track, k, scratch); }
 inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     track = std::clamp(track, 0, kNumTracks - 1);
     k = std::clamp(k, 0, kKnobSlots - 1);
     const Knob kn = ReadKnob(app, track, k);
     if (!kn.active) return false;
     const KnobOwner o = OwnerOf(track);
-    if (o == KnobOwner::Drum && !IsMixSlot(k)) return false;
+    const bool sampleKnob = (o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7;
+    if (sampleKnob && k == 7) return false;   // KEY: the text alone
+    if (o == KnobOwner::Drum && !IsMixSlot(k) && !sampleKnob) return false;
     bm.Clear();
     DrawHeader(bm, kn.name, AsciiOnly(kn.text) ? kn.text : std::string("?"));
-    if (IsMixSlot(k)) { DrawBar(bm, kn.norm); return true; }
+    if (IsEqSlot(k)) {   // the EQ's curve, the turned band's frequency marked
+        const TrackEqParams ep = TrackEqOf(app.CurrentPattern().tracks[static_cast<size_t>(track)]);
+        static const int kBand[8] = {0, 1, 1, 2, 2, 2, 3, 3};
+        DrawEq(bm, ep, kBand[k - kEqSlot0]);
+        return true;
+    }
+    if (IsMixSlot(k) || sampleKnob) { DrawBar(bm, kn.norm); return true; }
     if (k <= 1) {
         if (o == KnobOwner::Sampler) {
             const SamplerPatch& sp = app.CurrentPattern().samplerPatch;
@@ -299,9 +332,34 @@ inline bool TurnKnob(AppState& app, int track, int k, int delta) {
         case 13: desktop::SetChannelValue(app, track, &ChannelMix::insertChorus, n); return true;
         case 14: desktop::SetChannelValue(app, track, &ChannelMix::autopanRate, LogFrom(n, 0.05f, 8.0f)); return true;
         case 15: desktop::SetChannelValue(app, track, &ChannelMix::autopanDepth, n); return true;
+        case 16: desktop::SetChannelValue(app, track, &ChannelMix::eqHpfHz, n <= 0.0f ? 20.0f : LogFrom(n, 20.0f, 500.0f)); return true;
+        case 17: case 19: case 22: {   // a gain: 0 dB is easy to land on (flat = the band off)
+            const float db = n * 30.0f - 15.0f, v = std::fabs(db) < 0.3f ? 0.0f : db;
+            desktop::SetChannelValue(app, track, k == 17 ? &ChannelMix::eqLowDb : k == 19 ? &ChannelMix::eqMidDb : &ChannelMix::eqHighDb, v);
+            return true;
+        }
+        case 18: desktop::SetChannelValue(app, track, &ChannelMix::eqLowHz, LogFrom(n, 30.0f, 500.0f)); return true;
+        case 20: desktop::SetChannelValue(app, track, &ChannelMix::eqMidHz, LogFrom(n, 80.0f, 10000.0f)); return true;
+        case 21: desktop::SetChannelValue(app, track, &ChannelMix::eqMidQ, LogFrom(n, 0.3f, 6.0f)); return true;
+        case 23: desktop::SetChannelValue(app, track, &ChannelMix::eqHighHz, LogFrom(n, 1500.0f, 16000.0f)); return true;
         default: break;
     }
     const KnobOwner o = OwnerOf(track);
+    if ((o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7) {   // START, LENGTH, ATTACK, KEY of the sample
+        const bool drum = o == KnobOwner::Drum;
+        SampleEdit& e = tr.edit;
+        SamplerPatch sp = pat.samplerPatch;
+        const int key0 = drum ? e.keySemi : sp.keySemi;
+        const int8_t key = static_cast<int8_t>(std::clamp(key0 + (delta > 0 ? 1 : -1), -12, 12));   // one semitone per detent, like TUNE
+        switch (k) {
+            case 4: (drum ? e.start : sp.start) = std::clamp(n * 0.95f, 0.0f, 0.95f); break;
+            case 5: (drum ? e.length : sp.decay) = std::clamp(0.02f + n * 0.98f, 0.02f, 1.0f); break;
+            case 6: (drum ? e.attackMs : sp.attackMs) = SqrtFrom(n, drum ? 200.0f : 2000.0f); break;
+            default: (drum ? e.keySemi : sp.keySemi) = key; break;
+        }
+        if (!drum) app.PutSampleTarget(-1, sp);   // a drum's edit is read by the kit sync (KEY: the shifted copy is made off the audio thread)
+        return true;
+    }
     if (o == KnobOwner::Drum) {
         if (k == 0) tr.drumTune = std::clamp(std::round(tr.drumTune) + static_cast<float>(delta), -24.0f, 24.0f);
         else tr.drumDecay = std::clamp(0.25f + n * 1.75f, 0.25f, 2.0f);
@@ -311,11 +369,7 @@ inline bool TurnKnob(AppState& app, int track, int k, int delta) {
         SamplerPatch sp = pat.samplerPatch;
         switch (k) {
             case 0: sp.cutoffHz = n >= 0.999f ? kSamplerFilterOpenHz : LogFrom(n, 20.0f, kSamplerFilterOpenHz); break;
-            case 1: sp.resonance = std::clamp(n * 0.99f, 0.0f, 0.99f); break;
-            case 4: sp.attackMs = SqrtFrom(n, 2000.0f); break;
-            case 5: sp.envDecay = std::clamp(SqrtFrom(n, 4.0f), 0.005f, 4.0f); break;
-            case 6: sp.sustain = n; break;
-            default: sp.release = n >= 0.999f ? kSamplerReleaseEnd : std::clamp(SqrtFrom(n, kSamplerReleaseEnd * 0.98f), 0.005f, kSamplerReleaseEnd * 0.98f); break;
+            default: sp.resonance = std::clamp(n * 0.99f, 0.0f, 0.99f); break;
         }
         app.PutSampleTarget(-1, sp);
         return true;
@@ -361,8 +415,10 @@ public:
     // Quitting: the Launchkey goes back to its own (standalone) mode.
     void Release() { if (connected_) Out(lk::DawMode(false)); Disconnect(); }
     bool Connected() const { return connected_; }
-    bool ScenesPage() const { return scenesPage_; }
+    bool ScenesPage() const { return padMode_ == 2; }
     int KnobPage() const { return knobPage_; }
+    bool EqMode() const { return eqOn_; }              // FUNC's third knob page: the channel EQ
+    bool MuteMode() const { return padMode_ == 1; }    // the pad arrow down once: the pads are the LIVE mutes, fill and riser
 
     // The pitch strip (14-bit pitch bend from the keys port, 0..16383): the LIVE filter (the XY pad's HPF / LPF), the middle = off,
     // down = low-pass, up = high-pass (the person's map of 2026-12-07). Screen thread.
@@ -380,7 +436,7 @@ public:
         const int type = m.Type();
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
-            const int k = knob + 8 * knobPage_;   // the slot: the second page = 8..15
+            const int k = EqMode() ? lk::kEqSlot0 + knob : knob + 8 * knobPage_;   // the slot: the second page = 8..15, the EQ = 16..23
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
             knobAt_ = now;
@@ -398,32 +454,44 @@ public:
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
         }
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc) {
+            // FUNC = the knob pages round and round (the person, 2026-12-07: the arrows beside the knobs send nothing on a Mini):
+            // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1
+            if (eqOn_) { eqOn_ = false; DropPicture(); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
+            if (knobPage_ == 0) { SetKnobPage(app, 1, now); return; }
+            eqOn_ = true;
+            const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            const std::string name = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
+            app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = KNOBS 1");
+            DropPicture();
+            picKnob_ = lk::kEqSlot0; picTrack_ = track;   // the EQ's curve at once, held while in the EQ
+            return;
+        }
         // The device's own knob modes (Mixer / Plugin / Sends / Transport): if its arrows switch them, the device reports the new mode on
         // CC 1Eh. We keep the knobs in Plugin mode (which sends CC 55h-5Ch) and take any other mode as "the other knob page".
         const bool modeReport = type == 0xB0 && m.d1 == lk::kKnobModeCc && m.d2 != lk::kKnobModePluginValue;
         if (modeReport) Out(lk::KnobModePlugin());
         if (modeReport || (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc))) {   // the knob pages
             const int page = modeReport ? 1 - knobPage_ : m.d1 == lk::kKnobPageDownCc ? 1 : 0;
-            if (page != knobPage_) {
-                knobPage_ = page;
-                const char* what = page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..";
-                app.SetStatus(page ? "LAUNCHKEY KNOBS 2: REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH"
-                                   : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN ATTACK DECAY SUSTAIN RELEASE");
-                Out(lk::ConfigureDisplay(0x21, 0x01));   // for a moment on the screen: which page
-                Out(lk::DisplayText(0x21, 0, page ? "KNOBS 2: FX" : "KNOBS 1: SOUND"));
-                Out(lk::DisplayText(0x21, 1, what));
-                Out(lk::ShowDisplay(0x21));
-                knobAt_ = now;   // a temporary screen is up: the screen at rest waits
-            }
+            if (eqOn_) { eqOn_ = false; DropPicture(); knobPage_ = 1 - page; }   // out of the EQ onto the page asked for
+            SetKnobPage(app, page, now);
             return;
         }
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc)) {
-            const bool scenes = m.d1 == lk::kPageDownCc;
-            if (scenes != scenesPage_) {
-                scenesPage_ = scenes;
+            // The pad arrows = what the pads do (the person, 2026-12-07): instruments -> (down) the LIVE mutes, fill and riser -> (down)
+            // scenes and chords; up goes back
+            const int mode = std::clamp(padMode_ + (m.d1 == lk::kPageDownCc ? 1 : -1), 0, 2);
+            if (mode != padMode_) {
+                padMode_ = mode;
                 restText_.clear();   // the screen at rest changes with the page
                 DropPicture();       // and comes back over a held picture
-                app.SetStatus(scenes ? "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)" : "LAUNCHKEY PADS: INSTRUMENTS");
+                if (eqOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1); }   // the EQ's curve stays
+                static const char* kStatus[3] = {"LAUNCHKEY PADS: INSTRUMENTS",
+                                                 "LAUNCHKEY PADS: LIVE MUTES, TOP 7 = CHOOSE FILL, TOP 8 = FILL, LOW 7 = CHOOSE RISER, LOW 8 = RISER",
+                                                 "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)"};
+                static const char* kScreen[3] = {"PADS = INSTRUMENTS", "PADS = LIVE MUTES", "PADS = SCN + CHORD"};
+                app.SetStatus(kStatus[mode]);
+                TempScreen(kScreen[mode], mode == 1 ? "7 CHOOSE  8 PLAY" : mode == 2 ? "TOP SCENES LOW CHORDS" : "SELECT INSTRUMENT", now);
             }
             return;
         }
@@ -435,7 +503,28 @@ public:
             app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])));
             return;
         }
-        if (type == 0x90 && m.d2 > 0 && !scenesPage_) {   // a pad selects its instrument
+        if (type == 0x90 && m.d2 > 0 && MuteMode()) {   // the pad arrow down once: the LIVE panel's mute bars, fill and riser
+            const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
+            if (const int t = lk::PadTrack(pad); t >= 0) {   // like a click on the instrument's bar (NEXT BAR may queue it; a coming scene's own mutes)
+                AppState::ArmScope arm(app, app.ArmedScene());
+                app.LiveSwitch(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t));
+                return;
+            }
+            if (pad == 6) {   // the next fill (like > beside FILL): RANDOM, then the drum breaks; or the next own fill sample
+                if (app.liveFillSampleMode) app.StepLiveFill(1);
+                else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = (std::clamp(app.rndBreakIndex, 0, n - 1) + 1) % n; }
+                TempScreen("FILL", lk::Upper(FillName(app)), now);
+            } else if (pad == 7) {   // FILL (a second press while queued cancels, like the button)
+                if (app.LiveFillPending()) app.CancelLiveFill(); else app.ArmLiveFill();
+            } else if (pad == 14) {   // the next riser (like > beside RISER)
+                app.StepLiveRiser(1);
+                TempScreen("RISER", lk::Upper(RiserName(app)), now);
+            } else if (pad == 15) {   // RISER
+                if (app.sequencer.IsRiserPending()) app.CancelPendingRiser(); else app.TriggerRiser();
+            }
+            return;
+        }
+        if (type == 0x90 && m.d2 > 0 && padMode_ == 0) {   // a pad selects its instrument
             const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
             const int t = lk::PadTrack(pad);
             if (t >= 0) {
@@ -480,7 +569,10 @@ public:
         // Another instrument (pads, < >, or the screen): its picture is gone, also one that still waits or would be sent again
         // (review of #101: else the old curve came back after the switch).
         const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
-        if ((heldTrack_ >= 0 && heldTrack_ != cur) || (picKnob_ >= 0 && picTrack_ != cur) || (resendKnob_ >= 0 && resendTrack_ != cur)) DropPicture();
+        if ((heldTrack_ >= 0 && heldTrack_ != cur) || (picKnob_ >= 0 && picTrack_ != cur) || (resendKnob_ >= 0 && resendTrack_ != cur)) {
+            DropPicture();
+            if (EqMode()) { picKnob_ = lk::kEqSlot0; picTrack_ = cur; }   // in the EQ: the new instrument's curve
+        }
         const bool resend = picKnob_ < 0 && resendKnob_ >= 0 && now - picAt_ >= kPicResend;
         if ((picKnob_ >= 0 && now - picAt_ >= kPicGap) || resend) {
             const int k = resend ? resendKnob_ : picKnob_, trk = resend ? resendTrack_ : picTrack_;
@@ -501,7 +593,24 @@ public:
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
-        if (!scenesPage_) {   // instruments
+        if (MuteMode()) {   // the LIVE mutes: an instrument's colour while it plays, off when muted, flashing while a switch waits for the bar
+            AppState::ArmScope arm(app, app.ArmedScene());   // like the LIVE panel: a coming scene's own mutes
+            const int scene = app.project.currentPattern;
+            const bool anySolo = app.SwAnySolo(-1);
+            for (int pad = 0; pad < 16; ++pad) {
+                const int note = pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8;
+                const int t = lk::PadTrack(pad);
+                if (t >= 0) {
+                    const bool heard = app.TrackHasNotes(scene, t) && !app.SwMuted(-1, t) && !(anySolo && !app.SwSolo(-1, t));
+                    const bool queued = app.SwQueued(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t));
+                    if (heard || queued) Light(pad, note, lk::TrackPadColour(t, true), queued, queued ? std::array<int, 3>{-1, -1, -1} : lk::TrackPadRgb(t, true));
+                    else Light(pad, note, lk::kOff, false);
+                } else if (pad == 6 || pad == 14) Light(pad, note, lk::kDimWhite, false);   // choose
+                else if (pad == 7) Light(pad, note, app.LiveFillPending() || app.LiveFillActive() ? lk::kWhite : lk::kDimWhite, app.LiveFillPending());
+                else if (pad == 15) Light(pad, note, app.sequencer.IsRiserPending() || app.engine.Risers().AnyActive() ? lk::kWhite : lk::kDimWhite, app.sequencer.IsRiserPending());
+                else Light(pad, note, lk::kOff, false);
+            }
+        } else if (padMode_ == 0) {   // instruments
             for (int pad = 0; pad < 16; ++pad) {
                 const int t = lk::PadTrack(pad);
                 const int note = pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8;
@@ -529,11 +638,13 @@ public:
             Light(8 + c, lk::kPadLow0 + c, col, flash);
         }
         }
-        const int buttons = (playing ? 1 : 0) | (app.recorder.IsRecording() ? 2 : 0);   // PLAY green while playing, REC red while recording
+        // PLAY green while playing, REC red while recording, FUNC: the knob page
+        const int buttons = (playing ? 1 : 0) | (app.recorder.IsRecording() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0);
         if (buttons != buttonsSent_) {
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
             Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
+            Out(lk::ButtonLight(lk::kFunctionCc, EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const Pattern& pat = app.CurrentPattern();
@@ -548,7 +659,17 @@ public:
         const int scene = std::clamp(AppState::IsBrickSlot(app.project.currentPattern) ? app.project.liveScene : app.project.currentPattern, 0, kNumLiveScenes - 1);
         std::snprintf(l2, sizeof l2, "SCENE %02d %s", scene + 1, lk::AsciiOnly(pat.name) ? lk::Upper(pat.name).c_str() : "");   // a Cyrillic name would be ???s
         std::snprintf(l3, sizeof l3, "%d BPM %s", static_cast<int>(std::lround(playing ? sq.PlayBpm() : pat.bpm)), playing ? "PLAY" : "STOP");
-        if (scenesPage_) {   // approved mockup launchkey_oled (its Shift screen): what the pads mean now and what plays
+        if (EqMode()) line1 = "EQ  " + line1;   // the knobs are the EQ (FUNC)
+        if (MuteMode()) {   // the LIVE mutes: what the pads mean, the fill and the riser that the 8th pads play
+            char m1[32];
+            int muted = 0;
+            { AppState::ArmScope arm(app, app.ArmedScene()); for (int i = 0; i < kNumTracks; ++i) if (app.SwMuted(-1, i)) ++muted; }
+            std::snprintf(m1, sizeof m1, "LIVE  %d MUTED", muted);
+            line1 = m1;
+            std::snprintf(l2, sizeof l2, "FILL %s%s", app.LiveFillPending() ? "> " : "", lk::Upper(FillName(app)).substr(0, 14).c_str());
+            std::snprintf(l3, sizeof l3, "RISER %s%s", app.sequencer.IsRiserPending() ? "> " : "", lk::Upper(RiserName(app)).substr(0, 13).c_str());
+        }
+        if (ScenesPage()) {   // approved mockup launchkey_oled (its Shift screen): what the pads mean now and what plays
             const int ps = playing ? sq.PlayPatternIndex() : scene;
             line1 = "PADS: SCN+CHORD";
             if (ps >= 0 && ps < kNumLiveScenes) std::snprintf(l2, sizeof l2, "TOP  SCENE > %02d", ps + 1); else std::snprintf(l2, sizeof l2, "TOP  SCENES 1-8");
@@ -594,6 +715,32 @@ private:
         if (flash) Out(lk::PadLight(note, colour, true));
         if (rgb[0] >= 0 && !flash) Out(lk::PadRgb(note, rgb));   // the exact colour of the screen over the nearest palette one
     }
+    void TempScreen(const std::string& a, const std::string& b, double now) {   // two lines on the global temporary screen for a moment
+        Out(lk::ConfigureDisplay(0x21, 0x01));
+        Out(lk::DisplayText(0x21, 0, a));
+        Out(lk::DisplayText(0x21, 1, lk::AsciiOnly(b) ? b : std::string("?")));
+        Out(lk::ShowDisplay(0x21));
+        knobAt_ = now;   // a temporary screen is up: the screen at rest waits
+    }
+    // The names the LIVE panel shows beside FILL and RISER.
+    static std::string FillName(AppState& app) {
+        if (app.liveFillSampleMode) return app.project.liveFillSamples.empty() ? std::string("NO SAMPLES") : app.LiveFillPicked();
+        const auto& breaks = AllDrumBreaks();
+        return app.rndBreakIndex <= 0 || breaks.empty() ? std::string("RANDOM") : std::string(breaks[std::min<size_t>(static_cast<size_t>(app.rndBreakIndex - 1), breaks.size() - 1)].name);
+    }
+    static std::string RiserName(AppState& app) {
+        const int ri = app.rndRiserIndex - 1;
+        if (app.rndRiserIndex <= 0) return "RANDOM";
+        return ri < RiserPlayer::kMaxSounds && !app.engine.Risers().NameAt(ri).empty() ? app.engine.Risers().NameAt(ri) : std::string("NOT LOADED");
+    }
+    // Knob page 0 = FILTER RESO LEVEL PAN + the envelope / sample, 1 = REVERB .. PAN DEPTH: status line and a moment on the screen.
+    void SetKnobPage(AppState& app, int page, double now) {
+        if (page == knobPage_) return;
+        knobPage_ = page;
+        app.SetStatus(page ? "LAUNCHKEY KNOBS 2: REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH. FUNC = EQ"
+                           : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN + ENVELOPE / SAMPLE. FUNC = KNOBS 2");
+        TempScreen(page ? "KNOBS 2: FX" : "KNOBS 1: SOUND", page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..", now);
+    }
     void DropPicture() { heldTrack_ = -1; picKnob_ = -1; resendKnob_ = -1; restText_.clear(); }
     void ShowKnob(const lk::Knob& kn, int k, bool show) {
         const int target = 0x15 + k;
@@ -605,7 +752,8 @@ private:
 
     Send send_;
     bool connected_ = false;
-    bool scenesPage_ = false;     // the pad page: false = instruments, true = scenes (top) and chords (bottom)
+    bool eqOn_ = false;           // FUNC's third knob page: the knobs are the channel EQ of the selected instrument
+    int padMode_ = 0;             // the pads (pad arrows): 0 = instruments, 1 = the LIVE mutes, fill and riser, 2 = scenes (top) and chords (bottom)
     std::string unknownSeen_;     // the last DAW-port message the app did not know (status line, tests)
     int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH
     std::array<int, 16> padSent_{};
