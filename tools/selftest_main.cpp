@@ -9709,6 +9709,22 @@ int main(int argc, char** argv) {
                 check(lk::LfoState(app, 0) < 0 && !lk::ReadKnob(app, 0, lk::kLfoSlot0).active, "launchkey: drums have no LFO");
                 bp.lfoTarget = LfoTarget::Off;
             }
+            {   // the DAW follows the Launchkey (the person's map of 2026-12-07): a turned knob brings its tab up, LIVE mutes the LIVE tab
+                midimap::G().wantPanelTab.clear();
+                dk.Handle(cc(0x55 + 0, 64 + 1), app, 34.4801); dk.Handle(cc(0x55 + 0, 64 - 1), app, 34.4802);
+                check(midimap::G().wantPanelTab == "FILTER" && app.detailOpen, "launchkey: knob 1 on BASS brings up its FILTER tab");
+                dk.Handle(cc(0x55 + 5, 64 + 1), app, 34.4803); dk.Handle(cc(0x55 + 5, 64 - 1), app, 34.4804);
+                check(midimap::G().wantPanelTab == "ENV + LFO", "launchkey: knob 6 (DECAY) brings up ENV + LFO");
+                check(std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 4)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 2)) == "CHANNEL" &&
+                      std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kEqSlot0)) == "CHANNEL" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 6)) == "VOICE",
+                      "launchkey: drum sample knobs = VOICE, LEVEL / EQ = CHANNEL, sampler sample knobs = VOICE");
+                midimap::G().wantPanelTab.clear();
+                app.activeTab = 1; app.uiTabRequest = 0;
+                dk.Handle(cc(lk::kPageDownCc, 127), app, 34.4805);
+                check(app.uiTabRequest == 2, "launchkey: the pads on LIVE mutes bring up the LIVE tab");
+                dk.Handle(cc(lk::kPageUpCc, 127), app, 34.4806);
+                app.activeTab = 2; app.uiTabRequest = 0;
+            }
             {   // the person's map of 2026-12-07: bottom pad 7 = preset list, pad 8 = the sound in it, > confirms, < cancels
                 const auto& all = AllSynthPresets();
                 std::vector<int> bassList; for (size_t i = 0; i < all.size(); ++i) if (std::string(all[i].category) == "BASS") bassList.push_back(static_cast<int>(i));

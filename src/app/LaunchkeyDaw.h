@@ -23,6 +23,7 @@
 #include "app/LaunchkeyBitmap.h"
 #include "app/LaunchkeyScreens.h"
 #include "app/MidiKeys.h"
+#include "app/MidiMap.h"
 #include "ui_desktop/MixerSync.h"
 #include "ui_desktop/TrackStyle.h"
 #include <algorithm>
@@ -185,6 +186,15 @@ inline KnobOwner OwnerOf(int track) {
     if (track == kChordTrackIndex) return KnobOwner::Chord;
     if (track == kSamplerTrackIndex) return KnobOwner::Sampler;
     return KnobOwner::Synth;
+}
+// The instrument block's tab that shows knob slot `k` (ContextPanel's tab names): the DAW follows the Launchkey (the person's map,
+// 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
+inline const char* PanelTabFor(KnobOwner o, int k) {
+    if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
+    if (k >= 24) return "ENV + LFO";
+    if (o == KnobOwner::Drum) return "VOICE";
+    if (k < 2) return "FILTER";
+    return o == KnobOwner::Sampler ? "VOICE" : "ENV + LFO";
 }
 
 // Synth / chord ranges are the ones of the sound panel (SynthParams.cpp): CUTOFF 100..18000 Hz, RESO 0..0.99, ATTACK 1 ms..2 s,
@@ -569,6 +579,7 @@ public:
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 lk::TurnKnob(app, track, k, delta);
             }
+            if (before.active) { midimap::G().wantPanelTab = lk::PanelTabFor(lk::OwnerOf(track), k); app.detailOpen = true; }   // its tab comes up in the DAW
             const bool pic = lk::HasPicture(app, track, k);
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
             // A knob with a picture: no knob screen over it (the picture's top line has the value); the person's Mac test of
@@ -582,8 +593,10 @@ public:
             // FUNC = the knob pages round and round (the person, 2026-12-07: the arrows beside the knobs send nothing on a Mini):
             // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1
             if (eqOn_) { eqOn_ = false; DropPicture(); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
-            if (knobPage_ == 0) { SetKnobPage(app, 1, now); return; }
+            if (knobPage_ == 0) { SetKnobPage(app, 1, now); midimap::G().wantPanelTab = "CHANNEL"; return; }   // the sends and inserts are there
             eqOn_ = true;
+            midimap::G().wantPanelTab = "CHANNEL";   // the EQ curve is there
+            app.detailOpen = true;
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             const std::string name = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
             app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = KNOBS 1");
@@ -615,6 +628,7 @@ public:
                                                  "LAUNCHKEY PADS: LIVE MUTES, TOP 7 = CHOOSE FILL, TOP 8 = FILL, LOW 7 = CHOOSE RISER, LOW 8 = RISER",
                                                  "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)"};
                 static const char* kScreen[3] = {"PADS = INSTRUMENTS", "PADS = LIVE MUTES", "PADS = SCN + CHORD"};
+                if (mode == 1 && app.activeTab != 2) app.uiTabRequest = 2;   // the LIVE mutes: the LIVE tab comes up in the DAW
                 app.SetStatus(kStatus[mode]);
                 TempScreen(kScreen[mode], mode == 1 ? "7 CHOOSE  8 PLAY" : mode == 2 ? "TOP SCENES LOW CHORDS" : "SELECT INSTRUMENT", now);
             }
@@ -630,6 +644,7 @@ public:
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {
             const int dir = m.d1 == lk::kTrackRightCc ? 1 : -1;
             app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
+            app.detailOpen = true;
             app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])));
             return;
         }
@@ -671,6 +686,7 @@ public:
             if (t >= 0) {
                 browse_.kind = 0;   // another instrument: a waiting choice is dropped
                 app.seqCursorTrack = t;
+                app.detailOpen = true;   // its sound controls come up in the DAW
                 app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(t)])));
             }
             return;
