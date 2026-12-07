@@ -1594,8 +1594,15 @@ int main(int argc, char** argv) {
         bool noRisers = true; for (const auto& k : kits) if (k == "kits/risers") noRisers = false;
         check(noRisers && kits.size() >= 17, "kit list: the risers folder is not offered as a drum kit");
         check(FindKitInfo("acid_v2") && std::string(FindKitInfo("acid_v2")->category) == "ELECTRONIC" && FindKitInfo("808") && FindKitInfo("no_such_kit") == nullptr, "kit info: shipped kits have a category, unknown ones none");
-        bool all = true; for (const auto& k : kits) { std::string n = k.rfind("kits/", 0) == 0 ? k.substr(5) : k; if (!FindKitInfo(n)) all = false; }
-        check(all, "kit info: every shipped kit folder is described (category + tags)");
+        {   // On a performer's Mac the kits folder also holds kits they added themselves (the launcher keeps them), so a folder
+            // without a description fails only on GitHub (CI is set there), where the folder holds exactly the shipped kits.
+            // (Mac self-check of 2026-12-07 failed here on a kit of the person's own.)
+            std::string undescribed;
+            for (const auto& k : kits) { std::string n = k.rfind("kits/", 0) == 0 ? k.substr(5) : k; if (!FindKitInfo(n)) undescribed += (undescribed.empty() ? "" : ", ") + n; }
+            const bool strict = std::getenv("CI") != nullptr;
+            if (!undescribed.empty() && !strict) std::cout << "[INFO] kit info: kit folders of your own (no description needed): " << undescribed << "\n";
+            check(undescribed.empty() || !strict, "kit info: every shipped kit folder is described (category + tags)" + (undescribed.empty() ? std::string() : ": " + undescribed));
+        }
         ma.LoadKitFolder("kits/808");
         check(ma.CurrentPattern().kitFolder == "kits/808" && ma.SceneKitFolder(0) == "kits/808" && !ma.kitAuditionRequest, "kit load v44.5.4: LoadKitFolder switches the kit of the edited scene and stays silent (v44.2: no audition unless HEAR is pressed)");
     }
@@ -9410,9 +9417,10 @@ int main(int argc, char** argv) {
     {   // Launchkey part 2: DAW mode, knobs, pads, < >, the screen (app/LaunchkeyDaw.h)
         using lk::Bytes;
         check(lk::DawMode(true) == Bytes({0x9F, 0x0C, 0x7F}) && lk::DawMode(false) == Bytes({0x9F, 0x0C, 0x00}), "launchkey: DAW mode on / off (Novation reference)");
-        const Bytes txt = lk::DisplayText(0x20, 1, "ABC\x01", true);
-        check(txt == Bytes({0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x06, 0x20, 0x41, 'A', 'B', 'C', '?', 0xF7}), "launchkey: screen text = Mini header, 06h, target, field + show bit, ASCII only, F7");
-        check(lk::DisplayText(0x20, 0, std::string(40, 'X'), false).size() == 6 + 3 + 16 + 1, "launchkey: a line is cut to 16 characters");
+        const Bytes txt = lk::DisplayText(0x20, 1, "ABC\x01");
+        check(txt == Bytes({0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x06, 0x20, 0x01, 'A', 'B', 'C', '?', 0xF7}), "launchkey: screen text = Mini header, 06h, target, plain field number, ASCII only, F7");
+        check(lk::ShowDisplay(0x15) == Bytes({0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x04, 0x15, 0x7F, 0xF7}), "launchkey: bring a screen up = configure 7Fh");
+        check(lk::DisplayText(0x20, 0, std::string(40, 'X')).size() == 6 + 3 + 16 + 1, "launchkey: a line is cut to 16 characters");
         check(lk::ConfigureDisplay(0x15, 0x01) == Bytes({0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x04, 0x15, 0x01, 0xF7}), "launchkey: configure display message");
 
         MidiMsgRing ring; MidiMsg mm;
@@ -9442,8 +9450,18 @@ int main(int argc, char** argv) {
         check(app.undoStack.size() == undo0 + 1, "launchkey: one turn of a knob is one undo step");
         dk.Handle(cc(0x55, 64 - 10), app, 12.0);
         check(app.undoStack.size() == undo0 + 2 && app.EditedPatch(false, 0).cutoffHz < cut0 * 1.2f, "launchkey: turning back later is a new undo step and closes the filter");
-        bool showed = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x15 && (b[8] & 0x40)) showed = true;
-        check(showed, "launchkey: a turned knob shows its name and value on the screen");
+        {   // Mac test of 2026-12-07: the knob screen showed 0; now: arrangement (auto screen off), name, value, then bring up
+            int cfg = -1, nameAt = -1, valAt = -1, showAt = -1;
+            for (int i = 0; i < static_cast<int>(sent.size()); ++i) {
+                const Bytes& b = sent[static_cast<size_t>(i)];
+                if (b == lk::ConfigureDisplay(0x15, 0x01) && cfg < 0) cfg = i;
+                if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x15 && b[8] == 0x00 && nameAt < 0) nameAt = i;
+                if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x15 && b[8] == 0x01 && valAt < 0) valAt = i;
+                if (b == lk::ShowDisplay(0x15) && showAt < 0) showAt = i;
+                if (b.size() > 8 && (b[6] == 0x06) && (b[8] & 0x40)) cfg = -1000;   // no field byte may carry bit 6
+            }
+            check(cfg >= 0 && cfg < nameAt && nameAt < valAt && showAt < 0, "launchkey: a turned knob: its layout, name, value (FILTER has a picture: its knob screen is not brought up)");
+        }
         const float sus0 = app.EditedPatch(false, 0).sustain;
         dk.Handle(cc(0x55 + 6, 64 - 20), app, 20.0);
         check(app.EditedPatch(false, 0).sustain < sus0, "launchkey: knob 7 = SUSTAIN");
@@ -9512,6 +9530,7 @@ int main(int argc, char** argv) {
         int lights = 0; bool rest = false;
         for (const Bytes& b : sent) { if (b.size() == 3 && (b[0] == 0x90 || b[0] == 0x91)) ++lights; if (b.size() > 8 && b[6] == 0x06 && b[7] == 0x20) rest = true; }
         check(lights >= 16 && rest, "launchkey: the first update lights all 16 pads and writes the screen at rest");
+        { bool up = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x20)) up = true; check(up, "launchkey: the screen at rest is brought up when no knob turns"); }
         bool amber = false; for (const Bytes& b : sent) if (b == lk::PadLight(lk::kPadLow0 + 4, lk::kAmber, false)) amber = true;
         check(amber, "launchkey: on the scenes page the edited chord slot is amber like on the screen");
         sent.clear(); dk.Update(app, 1000.0);
@@ -9576,19 +9595,18 @@ int main(int argc, char** argv) {
             app.seqCursorTrack = kNumDrumTracks;
             app.EditedPatch(false, 0).engineType = SynthEngineType::Subtractive;
             dk.Update(app, 300.0); sent.clear();
-            auto pictures = [&]() { int n2 = 0; for (const Bytes& b : sent) if (b.size() == 1225 && b[6] == 0x09 && b[7] == 0x21) ++n2; return n2; };
-            auto textShown = [&]() { for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x15 && (b[8] & 0x40)) return true; return false; };
+            auto pictures = [&]() { int n2 = 0; for (const Bytes& b : sent) if (b.size() == 1225 && b[6] == 0x09 && b[7] == 0x20) ++n2; return n2; };
+            auto textShown = [&]() { for (const Bytes& b : sent) if (b.size() == 10 && b[6] == 0x04 && b[7] >= 0x15 && b[7] <= 0x1C && b[8] == 0x7F) return true; return false; };
             dk.Handle(cc(0x55, 64 + 1), app, 301.0);
-            check(textShown(), "launchkey picture: the start of a turn shows the knob's text");
+            check(!textShown(), "launchkey picture: a knob with a picture brings up no knob screen over it");
             dk.Update(app, 301.0);
-            bool up = false; for (const Bytes& b : sent) if (b == lk::ConfigureDisplay(0x21, 0x7F)) up = true;
-            check(pictures() == 1 && up, "launchkey picture: FILTER sends its picture and brings it up");
+            check(pictures() == 1 && dk.PictureHeld(), "launchkey picture: FILTER sends its picture to the stationary screen (it stays there)");
             sent.clear();
             for (int i = 0; i < 10; ++i) { dk.Handle(cc(0x55, 64 + 1), app, 301.01 + i * 0.004); dk.Update(app, 301.01 + i * 0.004); }
             check(pictures() == 0 && !textShown(), "launchkey picture: a fast turn: no second picture within the gap, no text flicker");
             dk.Update(app, 301.2);
             lk::Bitmap want; lk::KnobPicture(app, kNumDrumTracks, 0, want);
-            bool last = false; for (const Bytes& b : sent) if (b == lk::BitmapMessage(0x21, want)) last = true;
+            bool last = false; for (const Bytes& b : sent) if (b == lk::BitmapMessage(0x20, want)) last = true;
             check(pictures() == 1 && last, "launchkey picture: the last value always goes out");
             sent.clear(); dk.Update(app, 301.3);
             check(pictures() == 0, "launchkey picture: no repeat right after the last one");
@@ -9596,13 +9614,33 @@ int main(int argc, char** argv) {
             check(pictures() == 1, "launchkey picture: the last picture once more 0.3 s after the turn (review of #100: it may have been lost)");
             sent.clear(); dk.Update(app, 302.0); dk.Update(app, 305.0);
             check(pictures() == 0, "launchkey picture: then nothing more while the knob rests");
-            {   // review of #100: while a picture is up, a change of the screen at rest is written without showing it
-                dk.Handle(cc(0x55 + 2, 64 + 1), app, 306.0); dk.Update(app, 306.0);
-                sent.clear(); app.CurrentPattern().bpm += 1.0f; dk.Update(app, 306.2);
-                bool shown = false, written = false;
-                for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) { written = true; if (b[8] & 0x40) shown = true; }
-                check(written && !shown, "launchkey picture: a new tempo mid-turn updates the screen at rest without cancelling the picture");
+            {   // the person's Mac test of 2026-12-07: the picture stays until a knob of another group draws its own
+                auto restWritten = [&]() { for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) return true; return false; };
+                sent.clear(); app.CurrentPattern().bpm += 1.0f; dk.Update(app, 320.0); dk.Update(app, 400.0);
+                check(dk.PictureHeld() && !restWritten() && pictures() == 0, "launchkey picture: it stays (no timeout), a new tempo does not replace it");
                 app.CurrentPattern().bpm -= 1.0f;
+                sent.clear(); dk.Handle(cc(0x55 + 4, 64 + 1), app, 401.0); dk.Update(app, 401.0);
+                lk::Bitmap env; lk::KnobPicture(app, kNumDrumTracks, 4, env);
+                bool envSent = false; for (const Bytes& b : sent) if (b == lk::BitmapMessage(0x20, env)) envSent = true;
+                check(envSent && dk.PictureHeld(), "launchkey picture: turning ATTACK replaces the filter picture with the envelope");
+                sent.clear(); dk.Handle(cc(lk::kTrackRightCc, 127), app, 402.0); dk.Update(app, 402.0);
+                check(!dk.PictureHeld() && restWritten(), "launchkey picture: another instrument brings the screen at rest back");
+                dk.Handle(cc(lk::kTrackLeftCc, 127), app, 403.0); dk.Update(app, 410.0);
+            }
+            {   // review of #101: FILTER, then another instrument or the pad page within the repeat / knob-screen time
+                auto shows20 = [&]() { for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x20)) return true; return false; };
+                app.seqCursorTrack = kNumDrumTracks;
+                dk.Handle(cc(0x55, 64 + 1), app, 420.0); dk.Update(app, 420.0);
+                sent.clear(); dk.Handle(cc(lk::kTrackRightCc, 127), app, 420.4);
+                for (int i = 0; i < 100; ++i) dk.Update(app, 420.4 + i * 0.05);
+                check(pictures() == 0 && !dk.PictureHeld() && shows20(), "launchkey picture: another instrument right after FILTER: no old picture again, the screen at rest is brought up");
+                app.seqCursorTrack = kNumDrumTracks;
+                dk.Handle(cc(0x55, 64 + 1), app, 430.0); dk.Update(app, 430.0);
+                sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 430.1);
+                for (int i = 0; i < 100; ++i) dk.Update(app, 430.1 + i * 0.05);
+                bool scn = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20 && std::string(b.begin() + 9, b.end() - 1) == "PADS: SCN+CHORD") scn = true;
+                check(pictures() == 0 && !dk.PictureHeld() && scn && shows20(), "launchkey picture: the pad page right after FILTER: the scenes text comes, no old picture");
+                dk.Handle(cc(lk::kPageUpCc, 127), app, 440.0); dk.Update(app, 445.0);
             }
             {   // the panel draws a 24 dB / ACID filter steeper; so does the picture
                 SynthPatch& bpp = app.EditedPatch(false, 0);
@@ -9614,9 +9652,9 @@ int main(int argc, char** argv) {
                 check(differ, "launchkey picture: a 24 dB synth filter is drawn steeper, like the panel");
             }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
-            sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 310.0); dk.Update(app, 310.0);
+            sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 510.0); dk.Update(app, 510.0);
             check(pictures() == 0 && textShown(), "launchkey picture: a drum's TUNE stays text");
-            sent.clear(); dk.Handle(cc(0x55 + 3, 64 + 1), app, 311.0); dk.Update(app, 311.0);
+            sent.clear(); dk.Handle(cc(0x55 + 3, 64 + 1), app, 511.0); dk.Update(app, 511.0);
             check(pictures() == 1, "launchkey picture: a drum's DELAY send has its bar");
             for (int t2 = 0; t2 < kNumTracks; ++t2) for (int k = 0; k < 8; ++k) {   // every knob of every instrument draws without trouble
                 lk::Bitmap any;

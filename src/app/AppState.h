@@ -1699,8 +1699,9 @@ struct AppState {
         while (i < len) {
             const bool strong = (i % tSpb == 0), mid = (tSpb % 2 == 0) && (i % (tSpb / 2) == 0);   // the beat; the 8th between (none on 1/8T)
             float p = noteProb * (strong ? 1.55f : mid ? 1.0f : 0.7f);
-            if (i == 0) p = 1.0f;                                  // the phrase starts on the one
-            if (chance(rng) < std::min(0.95f, p)) {
+            // the phrase starts on the one (the cap below made that 95 %: the "first note on the one" self-check failed 1 run in ~20)
+            const float roll = chance(rng);   // drawn also on the one, so the rest of the walk stays the same
+            if (i == 0 || roll < std::min(0.95f, p)) {
                 // step size in scale degrees
                 float r = chance(rng); int d;
                 if (r < 0.14f) d = 0;
