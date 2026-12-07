@@ -461,7 +461,7 @@ int main(int argc, char** argv) {
             MidiMsg dm;   // part 2: pads, knobs, buttons (each takes the scene lock itself)
             const double nowSec = static_cast<double>(SDL_GetTicks64()) / 1000.0;
             while (midiCtx.dawRing.Pop(dm)) launchkey.Handle(dm, app, nowSec);
-            launchkey.Update(app);   // pad lights and the screen at rest, sent only when they change
+            launchkey.Update(app, nowSec);   // pad lights and the screen at rest, sent only when they change
         }
         if (app.statusMessageTimer > 0.0f) app.statusMessageTimer -= static_cast<float>(dt);
         {

@@ -9494,9 +9494,9 @@ int main(int argc, char** argv) {
         dk.Handle(note(lk::kPadTop0 + 7, 100), app, 85.2);
         check(app.seqCursorTrack == kChordTrackIndex && app.project.currentPattern == curScene, "launchkey: a pad with no instrument does nothing");
         app.sequencer.Stop();
-        dk.Update(app); sent.clear();
+        dk.Update(app, 1000.0); sent.clear();
         dk.Handle(cc(lk::kPageDownCc, 127), app, 89.0);
-        dk.Update(app);
+        dk.Update(app, 1000.0);
         bool hint = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20 && std::string(b.begin() + 9, b.end() - 1) == "PADS: SCN+CHORD") hint = true;
         check(dk.ScenesPage() && hint, "launchkey: DOWN turns the pads into scenes and chords, the screen says so");
         dk.Handle(note(lk::kPadTop0 + 2, 100), app, 90.0);
@@ -9508,17 +9508,17 @@ int main(int argc, char** argv) {
         // lights and the screen at rest, only on change
         sent.clear();
         dk.Disconnect(); dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); }); sent.clear();
-        dk.Update(app);   // still the scenes page: scenes and chords
+        dk.Update(app, 1000.0);   // still the scenes page: scenes and chords
         int lights = 0; bool rest = false;
         for (const Bytes& b : sent) { if (b.size() == 3 && (b[0] == 0x90 || b[0] == 0x91)) ++lights; if (b.size() > 8 && b[6] == 0x06 && b[7] == 0x20) rest = true; }
         check(lights >= 16 && rest, "launchkey: the first update lights all 16 pads and writes the screen at rest");
         bool amber = false; for (const Bytes& b : sent) if (b == lk::PadLight(lk::kPadLow0 + 4, lk::kAmber, false)) amber = true;
         check(amber, "launchkey: on the scenes page the edited chord slot is amber like on the screen");
-        sent.clear(); dk.Update(app);
+        sent.clear(); dk.Update(app, 1000.0);
         check(sent.empty(), "launchkey: nothing is sent again while nothing changes");
         sent.clear();
         dk.Handle(cc(lk::kPageUpCc, 127), app, 93.0);
-        sent.clear(); dk.Update(app);
+        sent.clear(); dk.Update(app, 1000.0);
         bool selLit = false, otherDim = false;
         for (const Bytes& b : sent) {
             if (b == lk::PadLight(lk::kPadLow0 + 3, lk::TrackPadColour(kChordTrackIndex, true), false)) selLit = true;
@@ -9540,6 +9540,90 @@ int main(int argc, char** argv) {
             check(lk::ReadKnob(app, kSamplerTrackIndex, 0).text != "OPEN", "launchkey: HIGH 12 at the top is not OPEN");
         }
         check(lk::TrackPadColour(0, true) != lk::TrackPadColour(1, true) && lk::TrackPadColour(0, true) != lk::TrackPadColour(0, false), "launchkey: each instrument its own colour, selected brighter");
+        {   // part 3: pictures on the screen (LaunchkeyBitmap.h)
+            lk::Bitmap bm;
+            bm.Set(0, 0); bm.Set(6, 0); bm.Set(7, 0); bm.Set(127, 63);
+            const Bytes data = bm.Pack();
+            check(data.size() == 1216 && data[0] == 0x41 && data[1] == 0x40 && data[63 * 19 + 18] == 0x20,
+                  "launchkey picture: 19 bytes a row, 7 pixels a byte, the leftmost in bit 6");
+            const Bytes msg = lk::BitmapMessage(0x21, bm);
+            bool seven = true; for (size_t i = 1; i + 1 < msg.size(); ++i) if (msg[i] & 0x80) seven = false;
+            check(msg.size() == 1225 && msg[0] == 0xF0 && msg[5] == 0x13 && msg[6] == 0x09 && msg[7] == 0x21 && msg.back() == 0xF7 && seven,
+                  "launchkey picture: F0 00 20 29 02 13 09 21 <1216 bytes> F7, every data byte under 80h");
+            check(lk::BitmapMessage(0x15, bm).empty(), "launchkey picture: only the stationary / global screens take a picture");
+            lk::Bitmap tx; lk::DrawText(tx, 0, 0, "A");
+            check(tx.Get(2, 0) && !tx.Get(0, 0) && tx.Get(0, 6) && tx.Get(4, 3) && lk::Glyph('~') == lk::Glyph('?') && lk::TextWidth("1.2 KHZ") == 41,
+                  "launchkey picture: the small font draws A, unknown signs are ?");
+            auto marker = [](const lk::Bitmap& b) { for (int x = 0; x < lk::kScreenW; ++x) { int n2 = 0; for (int y = lk::kPicTop; y <= lk::kPicBottom; ++y) n2 += b.Get(x, y); if (n2 >= 20) return x; } return -1; };
+            lk::Bitmap f1, f2, f3, f4;
+            lk::DrawFilter(f1, 300.0f, 0.0f, lk::FilterShape::Low12); lk::DrawFilter(f2, 5000.0f, 0.0f, lk::FilterShape::Low12);
+            check(marker(f1) > 0 && marker(f2) > marker(f1) + 30, "launchkey picture: the cutoff line moves right as the filter opens");
+            lk::DrawFilter(f3, 1000.0f, 0.9f, lk::FilterShape::Low12); lk::DrawFilter(f4, 1000.0f, 0.0f, lk::FilterShape::Low12);
+            auto highest = [](const lk::Bitmap& b) { for (int y = lk::kPicTop; y <= lk::kPicBottom; ++y) for (int x = 0; x < lk::kScreenW; ++x) if (b.Get(x, y) && (x % 4) != 0) { int n2 = 0; for (int yy = lk::kPicTop; yy <= lk::kPicBottom; ++yy) n2 += b.Get(x, yy); if (n2 < 20) return y; } return 99; };
+            check(highest(f3) + 6 < highest(f4), "launchkey picture: resonance raises a bump above the flat part");
+            lk::Bitmap h1; lk::DrawFilter(h1, 1000.0f, 0.0f, lk::FilterShape::High12);
+            auto topAt = [](const lk::Bitmap& b, int x) { for (int y = lk::kPicTop; y <= lk::kPicBottom; ++y) if (b.Get(x, y)) return y; return -1; };
+            check(topAt(h1, 2) == lk::kPicBottom && topAt(h1, 125) >= 24 && topAt(h1, 125) <= 30 && topAt(f4, 2) >= 24 && topAt(f4, 2) <= 30,
+                  "launchkey picture: HIGH 12 is down on the left and flat on the right, LOW 12 the other way");
+            lk::Bitmap a0, a1;
+            lk::DrawAdsr(a0, 0.3f, 0.3f, 0.6f, 0.3f, -1); lk::DrawAdsr(a1, 0.3f, 0.3f, 0.6f, 0.3f, 0);
+            check(a1.Count() > a0.Count() + 20, "launchkey picture: the turned part of the envelope is thicker");
+            lk::Bitmap b0, b1; lk::DrawBar(b0, 0.2f); lk::DrawBar(b1, 0.8f);
+            check(b1.Count() > b0.Count() + 500, "launchkey picture: the level bar fills with the send");
+
+            // in use: a knob turn sends its picture with the next update, at most one per kPicGap, the last one always
+            dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); });
+            app.seqCursorTrack = kNumDrumTracks;
+            app.EditedPatch(false, 0).engineType = SynthEngineType::Subtractive;
+            dk.Update(app, 300.0); sent.clear();
+            auto pictures = [&]() { int n2 = 0; for (const Bytes& b : sent) if (b.size() == 1225 && b[6] == 0x09 && b[7] == 0x21) ++n2; return n2; };
+            auto textShown = [&]() { for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x15 && (b[8] & 0x40)) return true; return false; };
+            dk.Handle(cc(0x55, 64 + 1), app, 301.0);
+            check(textShown(), "launchkey picture: the start of a turn shows the knob's text");
+            dk.Update(app, 301.0);
+            bool up = false; for (const Bytes& b : sent) if (b == lk::ConfigureDisplay(0x21, 0x7F)) up = true;
+            check(pictures() == 1 && up, "launchkey picture: FILTER sends its picture and brings it up");
+            sent.clear();
+            for (int i = 0; i < 10; ++i) { dk.Handle(cc(0x55, 64 + 1), app, 301.01 + i * 0.004); dk.Update(app, 301.01 + i * 0.004); }
+            check(pictures() == 0 && !textShown(), "launchkey picture: a fast turn: no second picture within the gap, no text flicker");
+            dk.Update(app, 301.2);
+            lk::Bitmap want; lk::KnobPicture(app, kNumDrumTracks, 0, want);
+            bool last = false; for (const Bytes& b : sent) if (b == lk::BitmapMessage(0x21, want)) last = true;
+            check(pictures() == 1 && last, "launchkey picture: the last value always goes out");
+            sent.clear(); dk.Update(app, 301.3);
+            check(pictures() == 0, "launchkey picture: no repeat right after the last one");
+            dk.Update(app, 301.55);
+            check(pictures() == 1, "launchkey picture: the last picture once more 0.3 s after the turn (review of #100: it may have been lost)");
+            sent.clear(); dk.Update(app, 302.0); dk.Update(app, 305.0);
+            check(pictures() == 0, "launchkey picture: then nothing more while the knob rests");
+            {   // review of #100: while a picture is up, a change of the screen at rest is written without showing it
+                dk.Handle(cc(0x55 + 2, 64 + 1), app, 306.0); dk.Update(app, 306.0);
+                sent.clear(); app.CurrentPattern().bpm += 1.0f; dk.Update(app, 306.2);
+                bool shown = false, written = false;
+                for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) { written = true; if (b[8] & 0x40) shown = true; }
+                check(written && !shown, "launchkey picture: a new tempo mid-turn updates the screen at rest without cancelling the picture");
+                app.CurrentPattern().bpm -= 1.0f;
+            }
+            {   // the panel draws a 24 dB / ACID filter steeper; so does the picture
+                SynthPatch& bpp = app.EditedPatch(false, 0);
+                lk::Bitmap s12, s24;
+                bpp.filter24 = false; bpp.acid = false; lk::KnobPicture(app, kNumDrumTracks, 0, s12);
+                bpp.filter24 = true; lk::KnobPicture(app, kNumDrumTracks, 0, s24);
+                bpp.filter24 = false;
+                bool differ = false; for (int y = 0; y < lk::kScreenH; ++y) for (int x = 0; x < lk::kScreenW; ++x) if (s12.Get(x, y) != s24.Get(x, y)) differ = true;
+                check(differ, "launchkey picture: a 24 dB synth filter is drawn steeper, like the panel");
+            }
+            app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
+            sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 310.0); dk.Update(app, 310.0);
+            check(pictures() == 0 && textShown(), "launchkey picture: a drum's TUNE stays text");
+            sent.clear(); dk.Handle(cc(0x55 + 3, 64 + 1), app, 311.0); dk.Update(app, 311.0);
+            check(pictures() == 1, "launchkey picture: a drum's DELAY send has its bar");
+            for (int t2 = 0; t2 < kNumTracks; ++t2) for (int k = 0; k < 8; ++k) {   // every knob of every instrument draws without trouble
+                lk::Bitmap any;
+                const bool has = lk::KnobPicture(app, t2, k, any);
+                if (has != lk::HasPicture(app, t2, k) || (has && any.Count() < 30)) { check(false, "launchkey picture: knob " + std::to_string(k) + " of track " + std::to_string(t2)); }
+            }
+        }
         dk.Release();
         check(!dk.Connected(), "launchkey: quitting leaves DAW mode");
     }
