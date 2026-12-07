@@ -178,6 +178,7 @@ void AudioEngine::SamplerSetTempo(double bpm) {   // v44.53: also the tempo of t
     sampler_.SetTempo(bpm);
     for (SynthVoice& v : synths_) v.SetTempo(bpm);
     chordVoice_.SetTempo(bpm);
+    auditionVoice_.SetTempo(bpm);   // review of #105: a chord held on the keys follows a tempo change too
     sampleTempo_ = bpm;
 }
 void AudioEngine::SynthSampleSet(int slot, const SamplePtr& sample) {
@@ -256,14 +257,16 @@ void AudioEngine::ChordVoiceOff(int v) {
 }
 
 void AudioEngine::ChordAuditionOn(const int8_t* notes, int count, float velocity) {
+    // Review of #105: the audition voice can hold the last reference to its old sample (a retired KEY copy, the chord left SAMPLE or
+    // switched files). `old` keeps it alive until after the unlock, so a large sample is never freed while Render waits for mutex_.
+    SamplePtr old;
     std::lock_guard<std::mutex> lock(mutex_);
     auditionVoice_.SetPatch(chordVoice_.Patch());   // the sound of the chord track as it is now
     // review of #103: also its SAMPLE engine's sample and tempo (else a chord from the keys on SAMPLE had no sample: silent).
-    // The sample is shared and immutable, held by the app's cache, so this only moves a reference.
-    if (auditionVoice_.Sample() != chordVoice_.Sample()) auditionVoice_.SetSample(chordVoice_.Sample());
+    if (auditionVoice_.Sample() != chordVoice_.Sample()) { old = auditionVoice_.Sample(); auditionVoice_.SetSample(chordVoice_.Sample()); }
     auditionVoice_.SetTempo(sampleTempo_);
     auditionVoice_.NoteOn(notes, count, velocity, false);
-}
+}   // the lock goes first (declared last), then `old`
 
 void AudioEngine::ChordAuditionOff() {
     std::lock_guard<std::mutex> lock(mutex_);
