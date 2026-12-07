@@ -9559,6 +9559,30 @@ int main(int argc, char** argv) {
             check(lk::ReadKnob(app, kSamplerTrackIndex, 0).text != "OPEN", "launchkey: HIGH 12 at the top is not OPEN");
         }
         check(lk::TrackPadColour(0, true) != lk::TrackPadColour(1, true) && lk::TrackPadColour(0, true) != lk::TrackPadColour(0, false), "launchkey: each instrument its own colour, selected brighter");
+        {   // Mac test of 2026-12-07: the pads in the instruments' screen colours (TrackStyle.h)
+            const auto kickRgb = lk::TrackPadRgb(0, true), chordRgb = lk::TrackPadRgb(kChordTrackIndex, true), chordDim = lk::TrackPadRgb(kChordTrackIndex, false);
+            check(kickRgb[0] > 100 && kickRgb[1] < 50 && chordRgb[2] > chordRgb[1] && chordDim[2] < chordRgb[2] / 3,
+                  "launchkey: pad RGB = the instrument's screen colour (kick red, chord violet), dimmer when not selected");
+            check(lk::PadRgb(0x60, {1, 2, 3}) == Bytes({0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x01, 0x43, 0x60, 1, 2, 3, 0xF7}), "launchkey: pad RGB message (Novation reference)");
+            check(lk::TrackPadColour(0, true) == 5 && lk::TrackPadColour(1, true) == 13 && lk::TrackPadColour(kChordTrackIndex, true) == 49 && lk::TrackPadColour(kSamplerTrackIndex, true) == 9,
+                  "launchkey: the palette fallback is the nearest colour (kick red, snare yellow, chord violet, sampler orange)");
+            dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); });
+            app.seqCursorTrack = kChordTrackIndex; sent.clear(); dk.Update(app, 900.0);
+            bool rgbSel = false, rgbOther = false;
+            for (const Bytes& b : sent) { if (b == lk::PadRgb(lk::kPadLow0 + 3, chordRgb)) rgbSel = true; if (b == lk::PadRgb(lk::kPadTop0, lk::TrackPadRgb(0, false))) rgbOther = true; }
+            check(rgbSel && rgbOther, "launchkey: the instruments page sends each pad its RGB colour, the selected one bright");
+            sent.clear(); dk.Update(app, 900.1);
+            check(sent.empty(), "launchkey: the RGB colours are not sent again while nothing changes");
+            // Mac test of 2026-12-07: PLAY / REC did nothing
+            app.sequencer.Stop();
+            dk.Handle(cc(lk::kPlayCc, 127), app, 901.0); dk.Handle(cc(lk::kPlayCc, 0), app, 901.1);
+            const bool started = app.sequencer.IsPlaying();
+            sent.clear(); dk.Update(app, 901.2);
+            bool green = false; for (const Bytes& b : sent) if (b == lk::ButtonLight(lk::kPlayCc, lk::kGreen)) green = true;
+            dk.Handle(cc(lk::kPlayCc, 127), app, 902.0);
+            check(started && green && !app.sequencer.IsPlaying(), "launchkey: PLAY starts and stops like the PLAY button, its light green while playing");
+            check(lk::ButtonLight(lk::kRecCc, 5) == Bytes({0xB0, 0x75, 5}), "launchkey: REC light = CC 75h on channel 1");
+        }
         {   // part 3: pictures on the screen (LaunchkeyBitmap.h)
             lk::Bitmap bm;
             bm.Set(0, 0); bm.Set(6, 0); bm.Set(7, 0); bm.Set(127, 63);
