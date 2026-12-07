@@ -9331,6 +9331,14 @@ int main(int argc, char** argv) {
             app.sequencer.RenderAndAdvance(sb.data(), 512, kSampleRate);
             check(std::fabs(app.engine.ChordAuditionPatch().cutoffHz - 6000.0f) < 1e-3f, "midi-keys: a held chord from the keys follows the chord sound at once (FILTER turned mid-chord)");
             app.engine.ChordAuditionOff();
+            // review of #103: a chord from the keys on the SAMPLE engine gets the chord track's sample (it was silent)
+            auto smp = std::make_shared<SampleData>(); smp->channels = 1; smp->sampleRate = kSampleRate; smp->data.assign(4410, 0.5f);
+            app.engine.SynthSampleSet(kNumSynthTracks, smp);
+            app.engine.ChordAuditionOn(notes, 3, 0.8f);
+            check(app.engine.ChordAuditionSample() == app.engine.SynthSampleCurrent(kNumSynthTracks) && app.engine.ChordAuditionSample() != nullptr,
+                  "midi-keys: a chord from the keys plays the chord track's SAMPLE engine sample");
+            app.engine.ChordAuditionOff();
+            app.engine.SynthSampleSet(kNumSynthTracks, nullptr);
             energy(kSampleRate);
         }
         // a key held while the selection moves is released on the instrument it started on
