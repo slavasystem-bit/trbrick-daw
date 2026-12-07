@@ -9478,9 +9478,36 @@ int main(int argc, char** argv) {
         const float sus0 = app.EditedPatch(false, 0).sustain;
         dk.Handle(cc(0x55 + 6, 64 - 20), app, 20.0);
         check(app.EditedPatch(false, 0).sustain < sus0, "launchkey: knob 7 = SUSTAIN");
-        const float rv0 = app.CurrentPattern().tracks[kNumDrumTracks].reverbSend;
-        dk.Handle(cc(0x55 + 2, 64 + 10), app, 30.0);
-        check(app.CurrentPattern().tracks[kNumDrumTracks].reverbSend > rv0, "launchkey: knob 3 = REVERB send of the selected instrument");
+        {   // the person's map of 2026-12-07: knobs 3 / 4 = LEVEL / PAN; the arrows beside the knobs: page 2 = REVERB DELAY WIDTH SPREAD
+            // DRIVE CHORUS PAN RATE PAN DEPTH
+            Track& bt = app.CurrentPattern().tracks[kNumDrumTracks];
+            const float vol0 = bt.volume;
+            dk.Handle(cc(0x55 + 2, 64 - 10), app, 30.0);
+            check(bt.volume < vol0 - 0.05f, "launchkey: knob 3 = LEVEL of the selected instrument");
+            bt.pan = 0.0f;
+            dk.Handle(cc(0x55 + 3, 64 + 10), app, 31.0);
+            check(bt.pan > 0.15f && lk::ReadKnob(app, kNumDrumTracks, 3).text == "R20", "launchkey: knob 4 = PAN, written like the CHANNEL row (R20)");
+            dk.Handle(cc(0x55 + 3, 64 - 10), app, 31.1);
+            check(bt.pan == 0.0f && lk::ReadKnob(app, kNumDrumTracks, 3).text == "C", "launchkey: PAN back lands exactly in the middle (C)");
+            dk.Handle(cc(lk::kKnobPageDownCc, 127), app, 32.0);
+            check(dk.KnobPage() == 1, "launchkey: the arrow below beside the knobs = knob page 2");
+            const float rv0 = bt.reverbSend, wd0 = bt.width, ch0 = bt.insertChorus, pr0 = bt.autopanRate, pd0 = bt.autopanDepth;
+            dk.Handle(cc(0x55 + 0, 64 + 10), app, 33.0); dk.Handle(cc(0x55 + 2, 64 + 10), app, 33.1);
+            dk.Handle(cc(0x55 + 5, 64 + 10), app, 33.2); dk.Handle(cc(0x55 + 6, 64 + 10), app, 33.3); dk.Handle(cc(0x55 + 7, 64 + 10), app, 33.4);
+            check(bt.reverbSend > rv0 && bt.width > wd0 && bt.insertChorus > ch0 && bt.autopanRate > pr0 && bt.autopanDepth > pd0,
+                  "launchkey: page 2 knobs 1, 3, 6, 7, 8 = REVERB, WIDTH, CHORUS, PAN RATE, PAN DEPTH");
+            check(lk::ReadKnob(app, kNumDrumTracks, 9).name == std::string("DELAY") && lk::ReadKnob(app, kNumDrumTracks, 11).name == std::string("SPREAD") &&
+                  lk::ReadKnob(app, kNumDrumTracks, 12).name == std::string("DRIVE") && lk::ReadKnob(app, 0, 12).active, "launchkey: page 2 names, also on a drum");
+            dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 34.0);
+            check(dk.KnobPage() == 0, "launchkey: the arrow above = knob page 1 again");
+            // the pitch strip = the LIVE filter
+            LaunchkeyDaw::Pitch(app, 0);
+            check(app.engine.GetMixer().masterLpfAmount > 0.99f && app.engine.GetMixer().masterHpfAmount == 0.0f, "launchkey: pitch strip down = LIVE low-pass");
+            LaunchkeyDaw::Pitch(app, 16383);
+            check(app.engine.GetMixer().masterHpfAmount > 0.99f && app.engine.GetMixer().masterLpfAmount == 0.0f, "launchkey: pitch strip up = LIVE high-pass");
+            LaunchkeyDaw::Pitch(app, 8192 + 50);
+            check(app.engine.GetMixer().masterHpfAmount == 0.0f && app.engine.GetMixer().masterLpfAmount == 0.0f, "launchkey: pitch strip in the middle = the filter off");
+        }
 
         // FM has no filter; a drum's knob 1 is TUNE; the sampler; the chord track
         app.EditedPatch(false, 1).engineType = SynthEngineType::FM;
@@ -9498,9 +9525,18 @@ int main(int argc, char** argv) {
         const float ca0 = app.CurrentPattern().chordPatch.attack;
         dk.Handle(cc(0x55 + 4, 64 + 20), app, 60.0);
         check(app.CurrentPattern().chordPatch.attack > ca0, "launchkey: on CHORD knob 5 = ATTACK of the chord sound");
-        for (int k = 0; k < 8; ++k) for (int t2 = 0; t2 < kNumTracks; ++t2) {   // every knob of every instrument, both ways, stays in range
-            app.seqCursorTrack = t2;
-            dk.Handle(cc(0x55 + k, 127), app, 70.0 + k); dk.Handle(cc(0x55 + k, 1), app, 70.5 + k);
+        for (int page = 0; page < 2; ++page) {   // every knob of both pages on every instrument, both ways, stays in range
+            dk.Handle(cc(page ? lk::kKnobPageDownCc : lk::kKnobPageUpCc, 127), app, 69.0 + page);
+            for (int k = 0; k < 8; ++k) for (int t2 = 0; t2 < kNumTracks; ++t2) {
+                app.seqCursorTrack = t2;
+                dk.Handle(cc(0x55 + k, 127), app, 70.0 + k + page * 10); dk.Handle(cc(0x55 + k, 1), app, 70.5 + k + page * 10);
+            }
+        }
+        dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 89.5);
+        {
+            const Track& t0 = app.CurrentPattern().tracks[0];
+            check(t0.volume >= 0.0f && t0.volume <= 1.0f && t0.pan >= -1.0f && t0.pan <= 1.0f && t0.width >= 0.0f && t0.width <= 2.0f &&
+                  t0.autopanRate >= 0.05f && t0.autopanRate <= 8.0f, "launchkey: the channel knobs keep their ranges");
         }
         const SynthPatch& bp = app.EditedPatch(false, 0);
         check(bp.cutoffHz >= 100.0f && bp.cutoffHz <= 18000.0f && bp.attack >= 0.001f && bp.release >= 0.01f && bp.sustain >= 0.0f && bp.sustain <= 1.0f,
@@ -9693,7 +9729,7 @@ int main(int argc, char** argv) {
             check(pictures() == 0 && textShown(), "launchkey picture: a drum's TUNE stays text");
             sent.clear(); dk.Handle(cc(0x55 + 3, 64 + 1), app, 511.0); dk.Update(app, 511.0);
             check(pictures() == 1, "launchkey picture: a drum's DELAY send has its bar");
-            for (int t2 = 0; t2 < kNumTracks; ++t2) for (int k = 0; k < 8; ++k) {   // every knob of every instrument draws without trouble
+            for (int t2 = 0; t2 < kNumTracks; ++t2) for (int k = 0; k < lk::kKnobSlots; ++k) {   // every knob of every instrument draws without trouble
                 lk::Bitmap any;
                 const bool has = lk::KnobPicture(app, t2, k, any);
                 if (has != lk::HasPicture(app, t2, k) || (has && any.Count() < 30)) { check(false, "launchkey picture: knob " + std::to_string(k) + " of track " + std::to_string(t2)); }

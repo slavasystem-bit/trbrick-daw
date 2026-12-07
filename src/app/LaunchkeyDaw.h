@@ -68,8 +68,9 @@ constexpr int kKnobCc0 = 0x55;        // knobs 1-8: CC 55h-5Ch (relative: 64 = n
 constexpr int kPadTop0 = 0x60;        // top pads: notes 60h-67h
 constexpr int kPadLow0 = 0x70;        // bottom pads: notes 70h-77h
 constexpr int kTrackLeftCc = 0x67, kTrackRightCc = 0x66;
-constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;
-constexpr int kPlayCc = 0x73, kRecCc = 0x75;   // Ardour's Play / RecEnable (Mac test of 2026-12-07: they did nothing)   // the pad bank buttons (Ardour's Up / Down)
+constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;               // the pad bank buttons (Ardour's Up / Down)
+constexpr int kPlayCc = 0x73, kRecCc = 0x75;                       // Ardour's Play / RecEnable (Mac test of 2026-12-07: they did nothing)
+constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x44;        // the arrows beside the knobs (Ardour's EncUp / EncDown)
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
@@ -162,6 +163,8 @@ inline std::string Hz(float f) { char b[24]; if (f >= 1000.0f) std::snprintf(b, 
 inline std::string Ms(float sec) { char b[24]; if (sec >= 1.0f) std::snprintf(b, sizeof b, "%.2f s", sec); else std::snprintf(b, sizeof b, "%d ms", static_cast<int>(sec * 1000.0f + 0.5f)); return b; }
 inline std::string Pct(float v) { char b[16]; std::snprintf(b, sizeof b, "%d%%", static_cast<int>(v * 100.0f + 0.5f)); return b; }
 
+constexpr int kKnobSlots = 16;   // two pages of 8
+inline bool IsMixSlot(int k) { return k == 2 || k == 3 || k >= 8; }   // LEVEL, PAN and the whole second page
 enum class KnobOwner { Drum, Synth, Chord, Sampler };
 inline KnobOwner OwnerOf(int track) {
     if (track < kNumDrumTracks) return KnobOwner::Drum;
@@ -174,13 +177,34 @@ inline KnobOwner OwnerOf(int track) {
 // DECAY / RELEASE 10 ms..2 s; the sampler's are its own (CUTOFF 20 Hz..OPEN, ATTACK 0..2 s, DECAY / RELEASE up to 4 s, RELEASE top = END).
 inline Knob ReadKnob(AppState& app, int track, int k) {
     Knob r;
-    static const char* kNames[8] = {"FILTER", "RESO", "REVERB", "DELAY", "ATTACK", "DECAY", "SUSTAIN", "RELEASE"};
-    r.name = kNames[std::clamp(k, 0, 7)];
+    // k = the knob's slot: 0-7 the first knob page, 8-15 the second (the person's map of 2026-12-07)
+    static const char* kNames[kKnobSlots] = {"FILTER", "RESO", "LEVEL", "PAN", "ATTACK", "DECAY", "SUSTAIN", "RELEASE",
+                                             "REVERB", "DELAY", "WIDTH", "SPREAD", "DRIVE", "CHORUS", "PAN RATE", "PAN DEPTH"};
+    k = std::clamp(k, 0, kKnobSlots - 1);
+    r.name = kNames[k];
     Pattern& pat = app.CurrentPattern();
     const Track& tr = pat.tracks[static_cast<size_t>(std::clamp(track, 0, kNumTracks - 1))];
-    if (k == 2 || k == 3) {
-        const float v = k == 2 ? tr.reverbSend : tr.delaySend;
-        r.active = true; r.norm = v; r.text = Pct(v);
+    if (IsMixSlot(k)) {   // the channel: the same for every instrument
+        r.active = true;
+        switch (k) {
+            case 2: r.norm = tr.volume; r.text = Pct(tr.volume); break;
+            case 3: {
+                r.norm = (tr.pan + 1.0f) * 0.5f;
+                // the same words as the CHANNEL row (ContextPanel.cpp): C near the middle, else L / R and 0..100 (review of #104)
+                char b[16];
+                if (std::fabs(tr.pan) < 0.015f) std::snprintf(b, sizeof b, "C");
+                else std::snprintf(b, sizeof b, "%c%d", tr.pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(tr.pan) * 100.0f + 0.5f));
+                r.text = b; break;
+            }
+            case 8: r.norm = tr.reverbSend; r.text = Pct(tr.reverbSend); break;
+            case 9: r.norm = tr.delaySend; r.text = Pct(tr.delaySend); break;
+            case 10: r.norm = tr.width * 0.5f; r.text = Pct(tr.width); break;
+            case 11: r.norm = tr.spread; r.text = Pct(tr.spread); break;
+            case 12: r.norm = tr.insertDrive; r.text = Pct(tr.insertDrive); break;
+            case 13: r.norm = tr.insertChorus; r.text = Pct(tr.insertChorus); break;
+            case 14: { r.norm = LogNorm(tr.autopanRate, 0.05f, 8.0f); char b[16]; std::snprintf(b, sizeof b, "%.2f Hz", tr.autopanRate); r.text = b; break; }
+            default: r.norm = tr.autopanDepth; r.text = Pct(tr.autopanDepth); break;
+        }
         return r;
     }
     const KnobOwner o = OwnerOf(track);
@@ -226,18 +250,18 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
 // The picture of knob k (part 3, LaunchkeyBitmap.h): false = none (a drum, an FM synth's filter knobs: the text alone).
 inline bool HasPicture(AppState& app, int track, int k) {
     track = std::clamp(track, 0, kNumTracks - 1);
-    return ReadKnob(app, track, k).active && (OwnerOf(track) != KnobOwner::Drum || k == 2 || k == 3);
+    return ReadKnob(app, track, k).active && (OwnerOf(track) != KnobOwner::Drum || IsMixSlot(k));
 }
 inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     track = std::clamp(track, 0, kNumTracks - 1);
-    k = std::clamp(k, 0, 7);
+    k = std::clamp(k, 0, kKnobSlots - 1);
     const Knob kn = ReadKnob(app, track, k);
     if (!kn.active) return false;
     const KnobOwner o = OwnerOf(track);
-    if (o == KnobOwner::Drum && k != 2 && k != 3) return false;
+    if (o == KnobOwner::Drum && !IsMixSlot(k)) return false;
     bm.Clear();
     DrawHeader(bm, kn.name, AsciiOnly(kn.text) ? kn.text : std::string("?"));
-    if (k == 2 || k == 3) { DrawBar(bm, kn.norm); return true; }
+    if (IsMixSlot(k)) { DrawBar(bm, kn.norm); return true; }
     if (k <= 1) {
         if (o == KnobOwner::Sampler) {
             const SamplerPatch& sp = app.CurrentPattern().samplerPatch;
@@ -263,8 +287,19 @@ inline bool TurnKnob(AppState& app, int track, int k, int delta) {
     const float n = std::clamp(cur.norm + delta * 0.01f, 0.0f, 1.0f);
     Pattern& pat = app.CurrentPattern();
     Track& tr = pat.tracks[static_cast<size_t>(track)];
-    if (k == 2) { desktop::SetChannelValue(app, track, &ChannelMix::reverbSend, n); return true; }
-    if (k == 3) { desktop::SetChannelValue(app, track, &ChannelMix::delaySend, n); return true; }
+    switch (k) {   // the channel (MixerSync.h clamps each to its range)
+        case 2: desktop::SetChannelValue(app, track, &ChannelMix::volume, n); return true;
+        case 3: { const float v = n * 2.0f - 1.0f; desktop::SetChannelValue(app, track, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); return true; }   // the panel's snap
+        case 8: desktop::SetChannelValue(app, track, &ChannelMix::reverbSend, n); return true;
+        case 9: desktop::SetChannelValue(app, track, &ChannelMix::delaySend, n); return true;
+        case 10: desktop::SetChannelValue(app, track, &ChannelMix::width, n * 2.0f); return true;
+        case 11: desktop::SetChannelValue(app, track, &ChannelMix::spread, n); return true;
+        case 12: desktop::SetChannelValue(app, track, &ChannelMix::insertDrive, n); return true;
+        case 13: desktop::SetChannelValue(app, track, &ChannelMix::insertChorus, n); return true;
+        case 14: desktop::SetChannelValue(app, track, &ChannelMix::autopanRate, LogFrom(n, 0.05f, 8.0f)); return true;
+        case 15: desktop::SetChannelValue(app, track, &ChannelMix::autopanDepth, n); return true;
+        default: break;
+    }
     const KnobOwner o = OwnerOf(track);
     if (o == KnobOwner::Drum) {
         if (k == 0) tr.drumTune = std::clamp(std::round(tr.drumTune) + static_cast<float>(delta), -24.0f, 24.0f);
@@ -326,13 +361,25 @@ public:
     void Release() { if (connected_) Out(lk::DawMode(false)); Disconnect(); }
     bool Connected() const { return connected_; }
     bool ScenesPage() const { return scenesPage_; }
+    int KnobPage() const { return knobPage_; }
+
+    // The pitch strip (14-bit pitch bend from the keys port, 0..16383): the LIVE filter (the XY pad's HPF / LPF), the middle = off,
+    // down = low-pass, up = high-pass (the person's map of 2026-12-07). Screen thread.
+    static void Pitch(AppState& app, int value14) {
+        const int v = std::clamp(value14, 0, 16383) - 8192;
+        const float amt = std::fabs(static_cast<float>(v)) / (v < 0 ? 8192.0f : 8191.0f);
+        const float a = amt < 0.02f ? 0.0f : std::min(1.0f, amt);   // a small dead zone round the middle
+        app.SetMasterLpfAmount(v < 0 ? a : 0.0f);
+        app.SetMasterHpfAmount(v > 0 ? a : 0.0f);
+    }
 
     // One message from the DAW port. Screen thread; takes the scene lock itself.
     void Handle(const MidiMsg& m, AppState& app, double now) {
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
         const int type = m.Type();
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
-            const int k = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
+            const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
+            const int k = knob + 8 * knobPage_;   // the slot: the second page = 8..15
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
             knobAt_ = now;
@@ -342,14 +389,27 @@ public:
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 lk::TurnKnob(app, track, k, delta);
             }
-            // A knob with a picture: its text shows at the start of a turn only (so a missing picture still leaves the value), then
-            // the picture alone, so the screen does not flicker between the two while the knob turns.
             const bool pic = lk::HasPicture(app, track, k);
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
             // A knob with a picture: no knob screen over it (the picture's top line has the value); the person's Mac test of
             // 2026-12-07: the picture stays until a knob of another group draws its own.
-            ShowKnob(lk::ReadKnob(app, track, k), k, !pic);
+            ShowKnob(lk::ReadKnob(app, track, k), knob, !pic);
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
+            return;
+        }
+        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc)) {   // the knob pages
+            const int page = m.d1 == lk::kKnobPageDownCc ? 1 : 0;
+            if (page != knobPage_) {
+                knobPage_ = page;
+                const char* what = page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..";
+                app.SetStatus(page ? "LAUNCHKEY KNOBS 2: REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH"
+                                   : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN ATTACK DECAY SUSTAIN RELEASE");
+                Out(lk::ConfigureDisplay(0x21, 0x01));   // for a moment on the screen: which page
+                Out(lk::DisplayText(0x21, 0, page ? "KNOBS 2: FX" : "KNOBS 1: SOUND"));
+                Out(lk::DisplayText(0x21, 1, what));
+                Out(lk::ShowDisplay(0x21));
+                knobAt_ = now;   // a temporary screen is up: the screen at rest waits
+            }
             return;
         }
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc)) {
@@ -529,6 +589,7 @@ private:
     Send send_;
     bool connected_ = false;
     bool scenesPage_ = false;     // the pad page: false = instruments, true = scenes (top) and chords (bottom)
+    int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH
     std::array<int, 16> padSent_{};
     std::string restText_;
     int undoKnob_ = -1, undoTrack_ = -1;
@@ -537,8 +598,8 @@ private:
     double knobAt_ = -100.0;   // when a knob last turned
     int resendKnob_ = -1, resendTrack_ = 0;   // the last picture sent, to send once more; -1 = none
     double picAt_ = -100.0;
-    bool restPending_ = false;
-    int buttonsSent_ = -1;   // the PLAY / REC lights last sent   // the screen at rest was written but not yet brought up
+    bool restPending_ = false;   // the screen at rest was written but not yet brought up
+    int buttonsSent_ = -1;       // the PLAY / REC lights last sent
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     int picturesSent_ = 0;
 };

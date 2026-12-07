@@ -40,6 +40,7 @@
 #include "imgui_internal.h"
 #include "AppBootstrap.h" // FileExists/IsDir/CurrentDir/ChdirToProjectRoot/AudioCallback
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -60,6 +61,7 @@ struct MidiContext {
     MidiParser keysParser;     // only CoreMIDI's thread touches the two parsers
     MidiParser dawParser;
     MidiMsgRing dawRing;       // CoreMIDI's thread writes, the screen reads
+    std::atomic<int> pitch{-1};   // the pitch strip's latest value (0..16383), -1 = no new one; the screen takes it
     AudioEngine* engine = nullptr;
     SceneMutex* scene = nullptr;
 };
@@ -67,7 +69,10 @@ void OnMidiBytes(void* ctx, midi::PortKind kind, const uint8_t* bytes, int len) 
     MidiContext* m = static_cast<MidiContext*>(ctx);
     if (kind == midi::PortKind::Daw) { m->dawParser.Feed(bytes, len, [m](const MidiMsg& msg) { m->dawRing.Push(msg); }); return; }
     if (kind != midi::PortKind::Keys) return;
-    m->keysParser.Feed(bytes, len, [m](const MidiMsg& msg) { m->keys.OnMessage(msg, *m->engine, *m->scene); });
+    m->keysParser.Feed(bytes, len, [m](const MidiMsg& msg) {
+        if (msg.Type() == 0xE0) { m->pitch.store(msg.d1 | (msg.d2 << 7), std::memory_order_relaxed); return; }   // the screen reads it
+        m->keys.OnMessage(msg, *m->engine, *m->scene);
+    });
 }
 } // namespace
 
@@ -461,6 +466,7 @@ int main(int argc, char** argv) {
             MidiMsg dm;   // part 2: pads, knobs, buttons (each takes the scene lock itself)
             const double nowSec = static_cast<double>(SDL_GetTicks64()) / 1000.0;
             while (midiCtx.dawRing.Pop(dm)) launchkey.Handle(dm, app, nowSec);
+            if (const int pv = midiCtx.pitch.exchange(-1, std::memory_order_relaxed); pv >= 0) LaunchkeyDaw::Pitch(app, pv);   // the LIVE filter
             launchkey.Update(app, nowSec);   // pad lights and the screen at rest, sent only when they change
         }
         if (app.statusMessageTimer > 0.0f) app.statusMessageTimer -= static_cast<float>(dt);
