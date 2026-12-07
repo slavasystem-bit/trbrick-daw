@@ -23,6 +23,7 @@
 #include "app/LaunchkeyBitmap.h"
 #include "app/MidiKeys.h"
 #include "ui_desktop/MixerSync.h"
+#include "ui_desktop/TrackStyle.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -67,7 +68,8 @@ constexpr int kKnobCc0 = 0x55;        // knobs 1-8: CC 55h-5Ch (relative: 64 = n
 constexpr int kPadTop0 = 0x60;        // top pads: notes 60h-67h
 constexpr int kPadLow0 = 0x70;        // bottom pads: notes 70h-77h
 constexpr int kTrackLeftCc = 0x67, kTrackRightCc = 0x66;
-constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;   // the pad bank buttons (Ardour's Up / Down)
+constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;
+constexpr int kPlayCc = 0x73, kRecCc = 0x75;   // Ardour's Play / RecEnable (Mac test of 2026-12-07: they did nothing)   // the pad bank buttons (Ardour's Up / Down)
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
@@ -77,12 +79,36 @@ inline int PadTrack(int pad) {
 
 // Novation palette (velocity of a pad note). Unchecked on the MK4's pads.
 constexpr int kOff = 0, kDimWhite = 1, kWhite = 3, kAmber = 9, kAmberDim = 11, kGreen = 21, kGreenDim = 23, kPurple = 53, kPurpleDim = 55;
-// Each instrument's pad colour (bright when selected; the palette's darker shade of the same colour, +2, when not).
-constexpr int kTrackColour[kNumTracks] = {5, 9, 13, 17, 21, 37, 45, 49, 53, 57, 3};
+// Each instrument's pad colour (bright when selected; the palette's darker shade of the same colour, +2, when not): the palette
+// entry nearest to the instrument's colour on the screen (TrackColor: kick red, snare yellow, clap pink, closed HH cyan, open HH
+// blue, perc silver, bass teal, synth 2 green, synth 3 lime, chord violet, sampler orange). The exact colour follows as RGB
+// (PadRgb); the palette note stays first in case the RGB message is not taken. (Mac test of 2026-12-07: match the screen.)
+constexpr int kTrackColour[kNumTracks] = {5, 13, 57, 37, 41, 3, 33, 21, 17, 49, 9};
 inline int TrackPadColour(int track, bool selected) {
     const int c = kTrackColour[std::clamp(track, 0, kNumTracks - 1)];
     return c == kWhite ? (selected ? kWhite : kDimWhite) : (selected ? c : c + 2);
 }
+
+// The instrument's colour on the screen (TrackStyle.h), 0..127 a channel for the pad's RGB message; dimmer when not selected.
+inline std::array<int, 3> TrackPadRgb(int track, bool selected) {
+    const ImU32 c = desktop::TrackColor(std::clamp(track, 0, kNumTracks - 1));
+    const int r = static_cast<int>(c & 0xFF), g = static_cast<int>((c >> 8) & 0xFF), b = static_cast<int>((c >> 16) & 0xFF);
+    const int div = selected ? 2 : 10;   // 0..255 -> 0..127, a fifth of that for the others
+    return {r / div, g / div, b / div};
+}
+// Novation reference v2, "RGB colour": F0 00 20 29 02 13 01 43 <pad> <R> <G> <B> F7 (pad = the pad's DAW note, assumed;
+// the reference prints the pad numbers as a picture; channels 0..127 assumed). Not yet checked on the device.
+inline Bytes PadRgb(int note, const std::array<int, 3>& rgb) {
+    Bytes b(std::begin(kSysex), std::end(kSysex));
+    b.push_back(0x01); b.push_back(0x43); b.push_back(static_cast<uint8_t>(note & 0x7F));
+    for (int v : rgb) b.push_back(static_cast<uint8_t>(std::clamp(v, 0, 127)));
+    b.push_back(0xF7);
+    return b;
+}
+
+// A button's light: a CC on channel 1 with the button's number, the value = palette colour (reference: "the same indices colour
+// their LEDs").
+inline Bytes ButtonLight(int cc, int colour) { return {0xB0, static_cast<uint8_t>(cc & 0x7F), static_cast<uint8_t>(colour & 0x7F)}; }
 
 inline Bytes DawMode(bool on) { return {0x9F, 0x0C, static_cast<uint8_t>(on ? 0x7F : 0x00)}; }
 inline Bytes PadLayoutDaw() { return {0xB6, 0x1D, 0x02}; }
@@ -283,6 +309,7 @@ public:
         send_ = std::move(send);
         connected_ = true;
         padSent_.fill(-1);
+        buttonsSent_ = -1;
         restText_.clear();
         picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1; restPending_ = false;
         picAt_ = -100.0;
@@ -335,6 +362,8 @@ public:
             }
             return;
         }
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kPlayCc) { app.TransportToggle(); return; }   // like the PLAY button / Space
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kRecCc) { app.SetStatus(app.recorder.Toggle()); return; }   // like REC: the set to a WAV
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {
             const int dir = m.d1 == lk::kTrackRightCc ? 1 : -1;
             app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
@@ -398,7 +427,9 @@ public:
         if (!scenesPage_) {   // instruments
             for (int pad = 0; pad < 16; ++pad) {
                 const int t = lk::PadTrack(pad);
-                Light(pad, pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8, t < 0 ? lk::kOff : lk::TrackPadColour(t, t == sel), false);
+                const int note = pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8;
+                if (t < 0) Light(pad, note, lk::kOff, false);
+                else Light(pad, note, lk::TrackPadColour(t, t == sel), false, lk::TrackPadRgb(t, t == sel));
             }
         } else {
         for (int i = 0; i < 8; ++i) {   // scenes
@@ -420,6 +451,12 @@ public:
             if (!bank) col = empty ? lk::kOff : lk::kDimWhite;
             Light(8 + c, lk::kPadLow0 + c, col, flash);
         }
+        }
+        const int buttons = (playing ? 1 : 0) | (app.recorder.IsRecording() ? 2 : 0);   // PLAY green while playing, REC red while recording
+        if (buttons != buttonsSent_) {
+            buttonsSent_ = buttons;
+            Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
+            Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const Pattern& pat = app.CurrentPattern();
@@ -470,13 +507,15 @@ public:
 
 private:
     void Out(const lk::Bytes& b) { if (send_ && !b.empty()) send_(b.data(), static_cast<int>(b.size())); }
-    void Light(int idx, int note, int colour, bool flash) {
-        const int key = colour | (flash ? 0x80 : 0);
+    void Light(int idx, int note, int colour, bool flash, std::array<int, 3> rgb = {-1, -1, -1}) {
+        const int key = (colour & 0x7F) | (flash ? 0x80 : 0)   // colour, flash, then 7 bits per RGB channel (or none)
+                        | (rgb[0] >= 0 ? (1 << 8) | ((rgb[0] & 0x7F) << 9) | ((rgb[1] & 0x7F) << 16) | ((rgb[2] & 0x7F) << 23) : 0);
         if (padSent_[static_cast<size_t>(idx)] == key) return;
         padSent_[static_cast<size_t>(idx)] = key;
         // flashing: steady off on channel 1, the colour on channel 2 (a velocity-0 note on channel 2 could read as a note off)
         Out(lk::PadLight(note, flash ? lk::kOff : colour, false));
         if (flash) Out(lk::PadLight(note, colour, true));
+        if (rgb[0] >= 0 && !flash) Out(lk::PadRgb(note, rgb));   // the exact colour of the screen over the nearest palette one
     }
     void DropPicture() { heldTrack_ = -1; picKnob_ = -1; resendKnob_ = -1; restText_.clear(); }
     void ShowKnob(const lk::Knob& kn, int k, bool show) {
@@ -498,7 +537,8 @@ private:
     double knobAt_ = -100.0;   // when a knob last turned
     int resendKnob_ = -1, resendTrack_ = 0;   // the last picture sent, to send once more; -1 = none
     double picAt_ = -100.0;
-    bool restPending_ = false;   // the screen at rest was written but not yet brought up
+    bool restPending_ = false;
+    int buttonsSent_ = -1;   // the PLAY / REC lights last sent   // the screen at rest was written but not yet brought up
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     int picturesSent_ = 0;
 };
