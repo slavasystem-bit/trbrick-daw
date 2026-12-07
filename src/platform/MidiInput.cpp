@@ -154,7 +154,7 @@ bool MidiInput::Poll(bool force) {
 
 bool MidiInput::SendDaw(const uint8_t* bytes, int len) {
     if (!impl_->outPort || !impl_->dawOut || !bytes || len <= 0 || len > 1280) return false;   // the largest: a screen picture, 1225 bytes
-    Byte buf[1400];
+    alignas(4) Byte buf[1400];   // a MIDIPacketList (UInt32 fields)
     MIDIPacketList* list = reinterpret_cast<MIDIPacketList*>(buf);
     MIDIPacket* pkt = MIDIPacketListInit(list);
     pkt = MIDIPacketListAdd(list, sizeof buf, pkt, 0, static_cast<ByteCount>(len), bytes);

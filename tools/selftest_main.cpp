@@ -9590,8 +9590,29 @@ int main(int argc, char** argv) {
             lk::Bitmap want; lk::KnobPicture(app, kNumDrumTracks, 0, want);
             bool last = false; for (const Bytes& b : sent) if (b == lk::BitmapMessage(0x21, want)) last = true;
             check(pictures() == 1 && last, "launchkey picture: the last value always goes out");
-            sent.clear(); dk.Update(app, 302.0);
-            check(pictures() == 0, "launchkey picture: nothing more while the knob rests");
+            sent.clear(); dk.Update(app, 301.3);
+            check(pictures() == 0, "launchkey picture: no repeat right after the last one");
+            dk.Update(app, 301.55);
+            check(pictures() == 1, "launchkey picture: the last picture once more 0.3 s after the turn (review of #100: it may have been lost)");
+            sent.clear(); dk.Update(app, 302.0); dk.Update(app, 305.0);
+            check(pictures() == 0, "launchkey picture: then nothing more while the knob rests");
+            {   // review of #100: while a picture is up, a change of the screen at rest is written without showing it
+                dk.Handle(cc(0x55 + 2, 64 + 1), app, 306.0); dk.Update(app, 306.0);
+                sent.clear(); app.CurrentPattern().bpm += 1.0f; dk.Update(app, 306.2);
+                bool shown = false, written = false;
+                for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) { written = true; if (b[8] & 0x40) shown = true; }
+                check(written && !shown, "launchkey picture: a new tempo mid-turn updates the screen at rest without cancelling the picture");
+                app.CurrentPattern().bpm -= 1.0f;
+            }
+            {   // the panel draws a 24 dB / ACID filter steeper; so does the picture
+                SynthPatch& bpp = app.EditedPatch(false, 0);
+                lk::Bitmap s12, s24;
+                bpp.filter24 = false; bpp.acid = false; lk::KnobPicture(app, kNumDrumTracks, 0, s12);
+                bpp.filter24 = true; lk::KnobPicture(app, kNumDrumTracks, 0, s24);
+                bpp.filter24 = false;
+                bool differ = false; for (int y = 0; y < lk::kScreenH; ++y) for (int x = 0; x < lk::kScreenW; ++x) if (s12.Get(x, y) != s24.Get(x, y)) differ = true;
+                check(differ, "launchkey picture: a 24 dB synth filter is drawn steeper, like the panel");
+            }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
             sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 310.0); dk.Update(app, 310.0);
             check(pictures() == 0 && textShown(), "launchkey picture: a drum's TUNE stays text");

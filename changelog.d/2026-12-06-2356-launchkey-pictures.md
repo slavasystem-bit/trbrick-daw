@@ -9,6 +9,9 @@
   "bring up" (`04 21 7F`).
 - A picture is 1.2 KB, so at most one goes out every 60 ms while a knob turns, from the screen thread's update, and the last
   value always goes out. The knob's text still shows at the start of a turn (so the value is there even if the picture is not),
-  then only the picture, so the screen does not flicker. `MidiInput::SendDaw` now takes messages up to 1280 bytes.
+  then only the picture, so the screen does not flicker. The last picture goes out once more 0.3 s after the turn (the device
+  may drop one sent while it is busy: the reference asks to wait for its answer). While a picture is up, a change of the screen
+  at rest is written without showing it (showing it would cancel the picture). A synth with a 24 dB or ACID filter gets the
+  steeper curve, like the panel. `MidiInput::SendDaw` now takes messages up to 1280 bytes.
 - Not tried with a real Launchkey. The reference prints the bitmap message's last byte as "7Fh"; the app sends F7 (the end of
   every SysEx message, also what the open-source launchkey-sdk sends).

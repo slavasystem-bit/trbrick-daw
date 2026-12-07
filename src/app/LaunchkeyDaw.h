@@ -216,7 +216,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
             DrawFilter(bm, sp.cutoffHz, sp.resonance, open ? FilterShape::Open : hp ? FilterShape::High12 : sp.filterType == 0 ? FilterShape::Low12 : FilterShape::Low24);
         } else {
             const SynthPatch& p = app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
-            DrawFilter(bm, p.cutoffHz, p.resonance, FilterShape::Low12);
+            DrawFilter(bm, p.cutoffHz, p.resonance, (p.filter24 || p.acid) ? FilterShape::Low24 : FilterShape::Low12);   // like the panel
         }
         return true;
     }
@@ -280,7 +280,7 @@ public:
         connected_ = true;
         padSent_.fill(-1);
         restText_.clear();
-        picKnob_ = -1;
+        picKnob_ = -1; resendKnob_ = -1;
         picAt_ = -100.0;
         Out(lk::DawMode(true));
         Out(lk::PadLayoutDaw());
@@ -313,6 +313,7 @@ public:
             // A knob with a picture: its text shows at the start of a turn only (so a missing picture still leaves the value), then
             // the picture alone, so the screen does not flicker between the two while the knob turns.
             const bool pic = lk::HasPicture(app, track, k);
+            resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
             ShowKnob(lk::ReadKnob(app, track, k), k, !pic || now - picAt_ > 1.0);
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
@@ -360,16 +361,22 @@ public:
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
         // A picture is 1.2 KB: at most one per kPicGap while a knob turns, and the last one always goes out so the final value shows.
-        if (picKnob_ >= 0 && now - picAt_ >= kPicGap) {
+        // Review of #100: the reference asks to wait for the device's answer (09 7F) before the next picture; this paces by time,
+        // so a picture sent while the device was busy could be lost. The last one is sent once more kPicResend after the turn.
+        const bool resend = picKnob_ < 0 && resendKnob_ >= 0 && now - picAt_ >= kPicResend;
+        if ((picKnob_ >= 0 && now - picAt_ >= kPicGap) || resend) {
+            const int k = resend ? resendKnob_ : picKnob_, trk = resend ? resendTrack_ : picTrack_;
             lk::Bitmap bm;
-            if (lk::KnobPicture(app, picTrack_, picKnob_, bm)) {
+            if (lk::KnobPicture(app, trk, k, bm)) {
                 Out(lk::BitmapMessage(0x21, bm));
                 Out(lk::ConfigureDisplay(0x21, 0x7F));   // bring it up (over the knob's text)
                 ++picturesSent_;
             }
+            resendKnob_ = resend ? -1 : k; resendTrack_ = trk;
             picKnob_ = -1;
             picAt_ = now;
         }
+        const bool picUp = now - picAt_ < 1.0;   // review of #100: showing the screen at rest would cancel the picture
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -424,12 +431,13 @@ public:
             restText_ = rest;
             Out(lk::DisplayText(0x20, 0, line1, false));
             Out(lk::DisplayText(0x20, 1, l2, false));
-            Out(lk::DisplayText(0x20, 2, l3, true));
+            Out(lk::DisplayText(0x20, 2, l3, !picUp));
         }
     }
 
     int PicturesSent() const { return picturesSent_; }
-    static constexpr double kPicGap = 0.06;   // seconds between two pictures (~16 per second)
+    static constexpr double kPicGap = 0.06;      // seconds between two pictures (~16 per second)
+    static constexpr double kPicResend = 0.3;    // the last picture once more, this long after the turn
 
     static bool SceneHasNotes(const Pattern& p) {
         for (const Track& t : p.tracks) for (const Step& s : t.steps) if (s.active) return true;
@@ -459,6 +467,7 @@ private:
     int undoKnob_ = -1, undoTrack_ = -1;
     double undoAt_ = -100.0;
     int picKnob_ = -1, picTrack_ = 0;   // the knob whose picture waits, -1 = none
+    int resendKnob_ = -1, resendTrack_ = 0;   // the last picture sent, to send once more; -1 = none
     double picAt_ = -100.0;
     int picturesSent_ = 0;
 };
