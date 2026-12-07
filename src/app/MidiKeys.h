@@ -74,8 +74,9 @@ struct KeyTarget {
     int drumVariant = 0;
     int8_t chordNotes[kChordOcts][7][kMaxChordVoices] = {};   // CHORD: degree I..VII at each anchor octave
     uint8_t chordCount[kChordOcts][7] = {};
+    bool chordViaPlay = false;   // CHORD while the loop plays a PLAY mode (ARP, STRUM, RHYTHM): a key starts the chord through PLAY, in time
     bool operator==(const KeyTarget& o) const {
-        return track == o.track && drumVariant == o.drumVariant && drum.tune == o.drum.tune && drum.decay == o.drum.decay &&
+        return track == o.track && chordViaPlay == o.chordViaPlay && drumVariant == o.drumVariant && drum.tune == o.drum.tune && drum.decay == o.drum.decay &&
                drum.level == o.drum.level && drum.keyRoot == o.drum.keyRoot && drum.edit == o.drum.edit &&
                std::memcmp(chordNotes, o.chordNotes, sizeof chordNotes) == 0 && std::memcmp(chordCount, o.chordCount, sizeof chordCount) == 0;
     }
@@ -124,6 +125,8 @@ public:
         PanicOrdered(engine, scene);
     }
 
+    // Once at start (before any key): where a chord through PLAY is queued (Kind::ChordLive). Null = such chords are only auditioned.
+    void SetSequencer(Sequencer* s) { seq_ = s; }
     // For tests and the info line.
     int HeldCount() { std::lock_guard<std::mutex> lk(mu_); return heldN_; }
     KeyTarget Target() { std::lock_guard<std::mutex> lk(mu_); return target_; }
@@ -135,7 +138,7 @@ public:
 
 private:
     struct Held { int8_t note = 0; int8_t track = -1; };
-    enum class Kind { None, Drum, SynthOn, SynthOff, ChordOn, ChordOff, Sampler };
+    enum class Kind { None, Drum, SynthOn, SynthOff, ChordOn, ChordOff, ChordLive, Sampler };
     struct Action {
         Kind kind = Kind::None;
         int track = -1, note = 0;
@@ -180,6 +183,12 @@ private:
             const int o = ChordOctaveOf(note) - KeyTarget::kChordOctLo;
             const int count = target_.chordCount[o][deg];
             if (count <= 0) return out;
+            if (target_.chordViaPlay) {   // the Launchkey Arp mockup: the chord goes through the scene's PLAY (like a CHORD LAB click
+                Action& a = out.Add();    // while the loop plays): from the next beat until the next chord of the loop; a key up does nothing
+                a.kind = Kind::ChordLive; a.track = t; a.note = note; a.vel = vel; a.count = count;
+                std::memcpy(a.notes, target_.chordNotes[o][deg], sizeof a.notes);
+                return out;
+            }
             Remember(note, t, out);
             Action& a = out.Add();
             a.kind = Kind::ChordOn; a.track = t; a.note = note; a.vel = vel; a.count = count;
@@ -247,11 +256,13 @@ private:
                 case Kind::SynthOff: engine.SynthNoteOff(a.track - kNumDrumTracks); break;
                 case Kind::ChordOn:  engine.ChordAuditionOn(a.notes, a.count, a.vel); break;
                 case Kind::ChordOff: engine.ChordAuditionOff(); break;
+                case Kind::ChordLive: if (seq_) seq_->QueueLiveChord(a.notes, a.count, a.vel); else engine.ChordAuditionOn(a.notes, a.count, a.vel); break;
                 case Kind::None: break;
             }
         }
     }
 
+    Sequencer* seq_ = nullptr;                // set once before the MIDI thread starts (SetSequencer)
     std::mutex runMu_;                        // one key at a time from press to sound (taken before mu_ and the scene lock)
     std::mutex mu_;                           // the fields below
     KeyTarget target_;

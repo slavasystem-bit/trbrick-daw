@@ -9532,6 +9532,28 @@ int main(int argc, char** argv) {
         keys.OnMessage(msg(0x80, 67, 0), app.engine, sm);
         energy(kSampleRate * 3);
         check(energy(4096) < 1e-3, "midi-keys: releasing the chord's key ends the chord");
+        {   // the Launchkey Arp mockup: while the loop plays ARP (or STRUM / RHYTHM), a chord key goes through PLAY, in time
+            app.CurrentPattern().chordPlay.mode = static_cast<uint8_t>(ChordPlayMode::Arp);
+            check(!kb.Build(app).chordViaPlay, "midi-keys: stopped, a chord key is only heard (no PLAY without the loop)");
+            app.TransportToggle();
+            keys.SetTarget(kb.Build(app));
+            check(keys.Target().chordViaPlay, "midi-keys: the loop playing ARP = chord keys through PLAY");
+            keys.SetSequencer(&app.sequencer);
+            keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);
+            check(app.sequencer.LiveChordQueued() && keys.HeldCount() == 0, "midi-keys: a chord key queues the chord into PLAY (like a CHORD LAB click), nothing held");
+            keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);
+            check(app.sequencer.LiveChordQueued(), "midi-keys: its key up does not cancel it (it plays until the next chord of the loop)");
+            app.TransportToggle();
+            app.CurrentPattern().chordPlay = ChordPlay{};
+            app.CurrentPattern().chordPlay.octaves = 2;
+            app.TransportToggle();
+            check(!kb.Build(app).chordViaPlay, "midi-keys: STACK held (only OCTAVES) stays a held chord");
+            app.TransportToggle();
+            app.CurrentPattern().chordPlay = ChordPlay{};
+            keys.SetSequencer(nullptr);
+            keys.SetTarget(kb.Build(app));
+            energy(kSampleRate);
+        }
 
         // a drum: any key strikes it
         app.engine.Capture().Start();
@@ -9708,6 +9730,33 @@ int main(int argc, char** argv) {
                 bt.volume = vol0b;
                 check(lk::LfoState(app, 0) < 0 && !lk::ReadKnob(app, 0, lk::kLfoSlot0).active, "launchkey: drums have no LFO");
                 bp.lfoTarget = LfoTarget::Off;
+            }
+            {   // the Arp button (approved mockup launchkey_arp): the knobs = the CHORD's PLAY layer, CHORD selected, CHORD LAB open
+                ChordPlay& cp = app.CurrentPattern().chordPlay;
+                cp = ChordPlay{};
+                const int selWas = app.seqCursorTrack;
+                dk.Handle(cc(lk::kArpCc, 127), app, 34.47001);
+                check(dk.ArpOn() && app.seqCursorTrack == kChordTrackIndex && app.ChordLabOpen() && dk.KnobLayer() == -1,
+                      "launchkey: Arp = ARP knobs, CHORD selected, CHORD LAB open, no MIDI LEARN knobs");
+                dk.Handle(cc(0x55 + 0, 64 + 3), app, 34.47002);
+                check(cp.mode == static_cast<uint8_t>(ChordPlayMode::Arp), "launchkey: ARP knob 1 = MODE (STACK -> ARP after 3 detents)");
+                dk.Handle(cc(0x55 + 2, 64 - 30), app, 34.47003);
+                dk.Handle(cc(0x55 + 3, 64 + 3), app, 34.47004); dk.Handle(cc(0x55 + 4, 64 + 6), app, 34.47005); dk.Handle(cc(0x55 + 5, 64 + 3), app, 34.47006);
+                check(cp.gate == 70 && cp.octaves == 2 && cp.order == 2 && cp.smooth, "launchkey: GATE -30 %, OCTAVES 2, ORDER UP-DN, SMOOTH on");
+                lk::Bitmap abm;
+                check(lk::KnobPicture(app, kChordTrackIndex, lk::kArpSlot0 + 4, abm) && lk::ReadKnob(app, 0, lk::kArpSlot0 + 1).text == "1/16",
+                      "launchkey: ARP knobs have pictures, RATE reads 1/16");
+                const float cut0 = app.EditedPatch(true, 0).cutoffHz;
+                dk.Handle(cc(0x55 + 6, 64 + 10), app, 34.47007);
+                check(app.EditedPatch(true, 0).cutoffHz == cut0, "launchkey: ARP knobs 7 / 8 are free");
+                dk.Handle(cc(lk::kArpCc, 0), app, 35.5);   // a state report: off
+                check(!dk.ArpOn() && !app.ChordLabOpen() && cp.mode == static_cast<uint8_t>(ChordPlayMode::Arp), "launchkey: Arp off = knobs back, CHORD LAB closed, the chords keep ARP");
+                dk.Handle(cc(lk::kArpCc, 127), app, 35.6); dk.Handle(cc(lk::kArpCc, 0), app, 35.7);   // a press: on, then the release
+                check(dk.ArpOn(), "launchkey: a momentary Arp press = on (its release does not turn it off)");
+                dk.Handle(cc(lk::kArpCc, 127), app, 35.9); dk.Handle(cc(lk::kArpCc, 0), app, 36.0);
+                check(!dk.ArpOn(), "launchkey: the next press = off");
+                cp = ChordPlay{};
+                app.seqCursorTrack = selWas;
             }
             {   // the DAW follows the Launchkey (the person's map of 2026-12-07): a turned knob brings its tab up, LIVE mutes the LIVE tab
                 midimap::G().wantPanelTab.clear();
