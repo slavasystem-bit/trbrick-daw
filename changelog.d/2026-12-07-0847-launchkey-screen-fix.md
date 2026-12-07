@@ -15,3 +15,5 @@
 - Review of #101: another instrument or the pad page right after a knob picture no longer brings the old picture back
   (a waiting or repeated picture of the old instrument is dropped), and the screen at rest written while a knob screen was up
   is brought up once it is gone.
+- SIMPLE / COMPLEX melodic random: the first note was meant to be always on the one but was capped at 95 %, so the
+  self-check "first note on the one" failed about one run in twenty (seen on GitHub's Mac job). It is on the one now.
