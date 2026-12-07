@@ -12,3 +12,6 @@
 - Self-check: "every shipped kit folder is described" failed on the person's Mac because the launcher keeps kits the person
   added to `kits/` themselves. A kit folder without a description now fails only on GitHub (`CI` set, the folder holds just
   the shipped kits); on a Mac it is listed as an INFO line.
+- Review of #101: another instrument or the pad page right after a knob picture no longer brings the old picture back
+  (a waiting or repeated picture of the old instrument is dropped), and the screen at rest written while a knob screen was up
+  is brought up once it is gone.

@@ -284,7 +284,7 @@ public:
         connected_ = true;
         padSent_.fill(-1);
         restText_.clear();
-        picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1;
+        picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1; restPending_ = false;
         picAt_ = -100.0;
         Out(lk::DawMode(true));
         Out(lk::PadLayoutDaw());
@@ -330,7 +330,7 @@ public:
             if (scenes != scenesPage_) {
                 scenesPage_ = scenes;
                 restText_.clear();   // the screen at rest changes with the page
-                heldTrack_ = -1;     // and comes back over a held picture
+                DropPicture();       // and comes back over a held picture
                 app.SetStatus(scenes ? "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)" : "LAUNCHKEY PADS: INSTRUMENTS");
             }
             return;
@@ -371,6 +371,10 @@ public:
         // A picture is 1.2 KB: at most one per kPicGap while a knob turns, and the last one always goes out so the final value shows.
         // Review of #100: the reference asks to wait for the device's answer (09 7F) before the next picture; this paces by time,
         // so a picture sent while the device was busy could be lost. The last one is sent once more kPicResend after the turn.
+        // Another instrument (pads, < >, or the screen): its picture is gone, also one that still waits or would be sent again
+        // (review of #101: else the old curve came back after the switch).
+        const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        if ((heldTrack_ >= 0 && heldTrack_ != cur) || (picKnob_ >= 0 && picTrack_ != cur) || (resendKnob_ >= 0 && resendTrack_ != cur)) DropPicture();
         const bool resend = picKnob_ < 0 && resendKnob_ >= 0 && now - picAt_ >= kPicResend;
         if ((picKnob_ >= 0 && now - picAt_ >= kPicGap) || resend) {
             const int k = resend ? resendKnob_ : picKnob_, trk = resend ? resendTrack_ : picTrack_;
@@ -382,6 +386,7 @@ public:
                 ++picturesSent_;
                 heldTrack_ = trk;
                 restText_.clear();   // when the picture goes, the screen at rest is written again
+                restPending_ = false;
             }
             resendKnob_ = resend ? -1 : k; resendTrack_ = trk;
             picKnob_ = -1;
@@ -437,21 +442,26 @@ public:
             else std::snprintf(l3, sizeof l3, "LOW  CHORDS 1-8");
         }
         const std::string rest = line1 + "\n" + l2 + "\n" + l3;
-        if (heldTrack_ >= 0 && heldTrack_ != std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)) heldTrack_ = -1;   // another instrument
         if (heldTrack_ < 0 && rest != restText_) {   // text would replace the held picture
             restText_ = rest;
             Out(lk::ConfigureDisplay(0x20, 0x02));   // three lines (again each time: a mode change on the device may reset it)
             Out(lk::DisplayText(0x20, 0, line1));
             Out(lk::DisplayText(0x20, 1, l2));
             Out(lk::DisplayText(0x20, 2, l3));
-            if (now - knobAt_ > 1.5) Out(lk::ShowDisplay(0x20));   // not over a knob's screen: that would cancel it
+            restPending_ = true;   // brought up below, once no knob screen is up (that would cancel it)
         }
+        BringUpRest(now);
     }
 
     int PicturesSent() const { return picturesSent_; }
     bool PictureHeld() const { return heldTrack_ >= 0; }
     static constexpr double kPicGap = 0.06;      // seconds between two pictures (~16 per second)
     static constexpr double kPicResend = 0.3;    // the last picture once more, this long after the turn
+
+    // Review of #101: the screen at rest written while a knob screen was up is brought up later, else a picture under it stayed.
+    void BringUpRest(double now) {
+        if (restPending_ && heldTrack_ < 0 && now - knobAt_ > 1.5) { Out(lk::ShowDisplay(0x20)); restPending_ = false; }
+    }
 
     static bool SceneHasNotes(const Pattern& p) {
         for (const Track& t : p.tracks) for (const Step& s : t.steps) if (s.active) return true;
@@ -468,6 +478,7 @@ private:
         Out(lk::PadLight(note, flash ? lk::kOff : colour, false));
         if (flash) Out(lk::PadLight(note, colour, true));
     }
+    void DropPicture() { heldTrack_ = -1; picKnob_ = -1; resendKnob_ = -1; restText_.clear(); }
     void ShowKnob(const lk::Knob& kn, int k, bool show) {
         const int target = 0x15 + k;
         Out(lk::ConfigureDisplay(target, 0x01));   // name + text value, and the Launchkey's own "raw value" screen off (bits 5, 6 clear)
@@ -487,6 +498,7 @@ private:
     double knobAt_ = -100.0;   // when a knob last turned
     int resendKnob_ = -1, resendTrack_ = 0;   // the last picture sent, to send once more; -1 = none
     double picAt_ = -100.0;
+    bool restPending_ = false;   // the screen at rest was written but not yet brought up
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     int picturesSent_ = 0;
 };

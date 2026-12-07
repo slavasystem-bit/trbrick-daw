@@ -9627,6 +9627,21 @@ int main(int argc, char** argv) {
                 check(!dk.PictureHeld() && restWritten(), "launchkey picture: another instrument brings the screen at rest back");
                 dk.Handle(cc(lk::kTrackLeftCc, 127), app, 403.0); dk.Update(app, 410.0);
             }
+            {   // review of #101: FILTER, then another instrument or the pad page within the repeat / knob-screen time
+                auto shows20 = [&]() { for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x20)) return true; return false; };
+                app.seqCursorTrack = kNumDrumTracks;
+                dk.Handle(cc(0x55, 64 + 1), app, 420.0); dk.Update(app, 420.0);
+                sent.clear(); dk.Handle(cc(lk::kTrackRightCc, 127), app, 420.4);
+                for (int i = 0; i < 100; ++i) dk.Update(app, 420.4 + i * 0.05);
+                check(pictures() == 0 && !dk.PictureHeld() && shows20(), "launchkey picture: another instrument right after FILTER: no old picture again, the screen at rest is brought up");
+                app.seqCursorTrack = kNumDrumTracks;
+                dk.Handle(cc(0x55, 64 + 1), app, 430.0); dk.Update(app, 430.0);
+                sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 430.1);
+                for (int i = 0; i < 100; ++i) dk.Update(app, 430.1 + i * 0.05);
+                bool scn = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20 && std::string(b.begin() + 9, b.end() - 1) == "PADS: SCN+CHORD") scn = true;
+                check(pictures() == 0 && !dk.PictureHeld() && scn && shows20(), "launchkey picture: the pad page right after FILTER: the scenes text comes, no old picture");
+                dk.Handle(cc(lk::kPageUpCc, 127), app, 440.0); dk.Update(app, 445.0);
+            }
             {   // the panel draws a 24 dB / ACID filter steeper; so does the picture
                 SynthPatch& bpp = app.EditedPatch(false, 0);
                 lk::Bitmap s12, s24;
