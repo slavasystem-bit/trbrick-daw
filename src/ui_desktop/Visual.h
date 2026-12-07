@@ -45,6 +45,11 @@ constexpr ImU32 kLearnLine   = IM_COL32(90, 160, 255, 150);
 constexpr ImU32 kLearnTint   = IM_COL32(70, 140, 255, 40);
 constexpr ImU32 kLearnOn     = IM_COL32(29, 79, 143, 255);    // the lit MIDI MAP button
 constexpr ImU32 kLearnInk    = IM_COL32(13, 26, 44, 255);     // dark text on a blue / amber tag
+// The Launchkey screen editor: the device's black screen, its frame, its white dots; LIVE ON THE LAUNCHKEY
+constexpr ImU32 kOledBg     = IM_COL32(0, 0, 0, 255);
+constexpr ImU32 kOledFrame  = IM_COL32(60, 64, 76, 255);
+constexpr ImU32 kOledDot    = IM_COL32(236, 240, 246, 255);
+constexpr ImU32 kLiveOn     = IM_COL32(94, 209, 122, 255);
 constexpr ImU32 kArmedTint   = IM_COL32(240, 184, 74, 46);
 constexpr ImU32 kDangerBtn   = IM_COL32(74, 33, 33, 255);     // a button that forgets things (RESET ALL)
 constexpr ImU32 kDangerBtnHi = IM_COL32(102, 43, 43, 255);
