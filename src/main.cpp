@@ -14,6 +14,7 @@
 #include "app/AudioSettings.h"
 #include "app/MidiKeyTarget.h"
 #include "app/LaunchkeyDaw.h"
+#include "app/MidiMap.h"
 #include "platform/MidiInput.h"
 #include "ui_desktop/DesktopTheme.h"
 #include "ui_desktop/Shell.h"
@@ -384,6 +385,8 @@ int main(int argc, char** argv) {
     midi::MidiInput midiIn;
     LaunchkeyDaw launchkey;
     const bool midiOn = midiIn.Start(&OnMidiBytes, &midiCtx);
+    const std::string midiMapPath = userdirs::LibraryDir() + "/midi_map.txt";
+    midimap::G().map.Load(midiMapPath);   // MIDI LEARN: the person's own Launchkey knobs (no file = the Launchkey's own map)
     double midiRescanTimer = 2.0;   // the first frame looks for devices at once
 
     bool running = true;
@@ -467,10 +470,45 @@ int main(int argc, char** argv) {
             }
             MidiMsg dm;   // part 2: pads, knobs, buttons (each takes the scene lock itself)
             const double nowSec = static_cast<double>(SDL_GetTicks64()) / 1000.0;
-            while (midiCtx.dawRing.Pop(dm)) launchkey.Handle(dm, app, nowSec);
+            while (midiCtx.dawRing.Pop(dm)) {
+                // MIDI LEARN (app/MidiMap.h): a learned knob, or any knob while learning, goes to the program's knob instead
+                if (dm.Type() == 0xB0 && dm.d1 >= lk::kKnobCc0 && dm.d1 < lk::kKnobCc0 + 8 &&
+                    midimap::G().Turn(launchkey.KnobLayer(), dm.d1 - lk::kKnobCc0, static_cast<int>(dm.d2) - 64)) continue;
+                launchkey.Handle(dm, app, nowSec);
+            }
             while (midiCtx.keysCcRing.Pop(dm)) LaunchkeyDaw::ShowUnknown(app, dm, "KEYS PORT");   // Mac test: which buttons send what
             if (const int pv = midiCtx.pitch.exchange(-1, std::memory_order_relaxed); pv >= 0) LaunchkeyDaw::Pitch(app, pv);   // the LIVE filter
             launchkey.Update(app, nowSec);   // pad lights and the screen at rest, sent only when they change
+            if (launchkey.Connected()) {     // MIDI LEARN: its notes and a learned knob's own name and value on the screen
+                midimap::State& mg = midimap::G();
+                auto out = [&midiIn](const lk::Bytes& b) { if (!b.empty()) midiIn.SendDaw(b.data(), static_cast<int>(b.size())); };
+                if (!mg.noteTitle.empty()) {
+                    out(lk::ConfigureDisplay(0x21, 0x01));   // for a moment, like the knob page's own note
+                    out(lk::DisplayText(0x21, 0, mg.noteTitle));
+                    out(lk::DisplayText(0x21, 1, mg.noteLine1));
+                    out(lk::ShowDisplay(0x21));
+                }
+                if (mg.screenKnob >= 0 && nowSec - mg.screenAt < 1.5) {
+                    const midimap::Binding& b = mg.map.At(mg.screenLayer, mg.screenKnob);
+                    const midimap::Seen* seen = b.Empty() ? nullptr : mg.Find(b.key);
+                    if (seen != nullptr && seen->text != mg.screenSent) {
+                        const int target = 0x15 + mg.screenKnob;
+                        out(lk::ConfigureDisplay(target, 0x01));
+                        out(lk::DisplayText(target, 0, b.screen));
+                        out(lk::DisplayText(target, 1, seen->text));
+                        out(lk::ShowDisplay(target));
+                        mg.screenSent = seen->text;
+                    }
+                } else if (mg.screenKnob >= 0) {
+                    mg.screenKnob = -1; mg.screenSent.clear();
+                }
+            }
+            midimap::G().noteTitle.clear();
+        }
+        {   // MIDI LEARN: what it has to say goes to the info line; a changed map is saved at once
+            midimap::State& mg = midimap::G();
+            if (!mg.message.empty()) { app.SetStatus(mg.message); mg.message.clear(); }
+            if (mg.dirty) { mg.dirty = false; if (!mg.map.Save(midiMapPath)) app.SetStatus("CANNOT SAVE THE MIDI MAP (Library/midi_map.txt)"); }
         }
         if (app.statusMessageTimer > 0.0f) app.statusMessageTimer -= static_cast<float>(dt);
         {

@@ -55,11 +55,12 @@ inline void DrawHelpScreen(AppState& app) {
             {"1 ... 0   and   Cmd + left / right", "select an instrument"},
             {"Tab", "LIVE <-> TRACK"},
             {"M   C   F", "MIX LAB   CHORD LAB   MASTER FX (the same key or Esc closes)"},
+            {"Cmd + M", "MIDI MAP: click a knob, then turn a Launchkey knob (Esc ends)"},
             {"Option + up / down", "PITCH faster / slower 0.1% (Shift 1%); Option + left / right = push while held"},
             {"?   or   F1", "this screen"}};
         table("NUMBERS AND FADERS", numbers, 6);
         table("EDITING", editing, 7);
-        table("KEYS", keys, 11);
+        table("KEYS", keys, 12);
         ImGui::TextDisabled("Point at anything: the line at the bottom of the window says what it does.");
     }
     ImGui::End();

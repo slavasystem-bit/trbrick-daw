@@ -19,11 +19,13 @@
 #include "Interaction.h"
 #include "InfoLine.h"
 #include "LiveWidgets.h"
+#include "MidiLearn.h"
 #include "Visual.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace t8::desktop {
 
@@ -140,12 +142,28 @@ inline ValueResult ValueField(const char* id, float* value, const ValueSpec& sp,
     }
 
     ImGui::InvisibleButton("##vf", ImVec2(width, h));
-    const bool hovered = enabled && ImGui::IsItemHovered();
-    const bool active = enabled && ImGui::IsItemActive();
+    const std::string mlKey = midilearn::FieldKey(wid);
+    {   // MIDI LEARN (MidiLearn.h): the field reports itself; a learned Launchkey knob turns it like the wheel (a whole range in
+        // 100 detents, a whole number one by one), a turn = one gesture for the caller's undo
+        char num[32], txt[48];
+        std::snprintf(num, sizeof num, sp.fmt, static_cast<double>(*value * sp.scale));
+        if (sp.offText && *value <= sp.lo) std::snprintf(txt, sizeof txt, "%s", sp.offText);
+        else std::snprintf(txt, sizeof txt, "%s%s", num, sp.unit);
+        bool newGesture = false;
+        const int d = midilearn::Item(mlKey, midilearn::FieldLabel(id), txt, true, &newGesture, !sp.bar);
+        if (d != 0 && enabled && !midilearn::On()) {
+            const float w = sp.integer ? std::max(1.0f, sp.wheel) : (sp.hi - sp.lo) / 100.0f;
+            const float v = Snap(*value + d * w, sp);
+            if (v != *value) { r.started = newGesture; r.changed = r.finished = true; *value = v; }
+        }
+    }
+    const bool gestures = enabled && !midilearn::On();   // MIDI MAP mode: a click picks the field, it changes nothing (drawn as usual)
+    const bool hovered = gestures && ImGui::IsItemHovered();
+    const bool active = gestures && ImGui::IsItemActive();
     const ImGuiID kStart = ImGui::GetID("start"), kAcc = ImGui::GetID("acc"), kMoved = ImGui::GetID("moved"),
                   kSkip = ImGui::GetID("skip"), kBegan = ImGui::GetID("began");
 
-    if (enabled) {
+    if (gestures) {
         if (ImGui::IsItemActivated()) {
             st->SetFloat(kStart, *value); st->SetFloat(kAcc, 0.0f); st->SetInt(kMoved, 0); st->SetInt(kSkip, 0); st->SetInt(kBegan, 0);
             if (interaction::IsReset()) {   // Option+click: back to the default, and the press does not start a drag
@@ -222,12 +240,14 @@ inline ValueResult ValueField(const char* id, float* value, const ValueSpec& sp,
             dl->AddRectFilled(ImVec2(p0.x, my), ImVec2(p1.x, my + 2.0f), vis::kInset);
             dl->AddRectFilled(ImVec2(p0.x, my), ImVec2(p0.x + width * m, my + 2.0f), mc);
         }
+        midilearn::Overlay(mlKey, p0, p1);
         ImGui::PopID();
         return r;
     }
     if (sp.box) {
         const float norm = sp.hi > sp.lo ? std::clamp((*value - sp.lo) / (sp.hi - sp.lo), 0.0f, 1.0f) : 0.0f;
         vis::DrawKnob(dl, p0, p1, norm, false, hovered, active, !enabled);   // C5: the same rotary knob as the instrument cells
+        midilearn::Overlay(mlKey, p0, p1);
         ImGui::PopID();
         return r;
     }
@@ -245,6 +265,7 @@ inline ValueResult ValueField(const char* id, float* value, const ValueSpec& sp,
     else { char num[32]; std::snprintf(num, sizeof num, sp.fmt, static_cast<double>(*value * sp.scale)); std::snprintf(txt, sizeof txt, "%s%s", num, sp.unit); }
     const ImVec2 ts = ImGui::CalcTextSize(txt);
     dl->AddText(ImVec2(p0.x + (width - ts.x) * 0.5f, p0.y + (h - 3 - ts.y) * 0.5f + 1), enabled ? vis::kText : vis::kTextDim, txt);
+    midilearn::Overlay(mlKey, p0, p1);
     ImGui::PopID();
     return r;
 }

@@ -189,6 +189,7 @@ void ContextPanel::PatchCell(AppState& app, int ti, int paramIndex) {
     bool sel = (idx == KeyCell());
     char id[24];
     std::snprintf(id, sizeof(id), "p%d", paramIndex);
+    midilearn::NextKey("c:p:" + name);   // MIDI LEARN: a patch cell by its name (its row differs between engines)
     ParamCellResult r = ParamCell(id, cap.c_str(), val.c_str(), norm, sel, &accum_[std::min(idx, 95)],
                                   norm < 0.0f ? 9.0f : 3.0f, cellSize_);
     int steps = r.steps;
@@ -628,6 +629,7 @@ void ContextPanel::DrawDrum(AppState& app, int ti) {
         if (ToggleButton(kTabs[tb], drumTab_ == tb, ImVec2(78.0f, 0), ToggleTab())) { drumTab_ = tb; selCell_ = 0; }
     }
     ImGui::Dummy(ImVec2(1, 2));
+    midilearn::SetPanelTab(kTabs[drumTab_]);   // MIDI LEARN: where a learned cell is brought up again
     if (drumTab_ == 0) DrawDrumVoice(app, ti);
     else if (drumTab_ == 1) DrawChannel(app, ti, availW);
     else DrawAuto(app, ti, availW);
@@ -971,6 +973,7 @@ void ContextPanel::DrawSampler(AppState& app, int ti) {
         if (ToggleButton(kTabs[tb], samplerTab_ == tb, ImVec2(tb == 2 ? 96.0f : 78.0f, 0), ToggleTab())) { samplerTab_ = tb; selCell_ = 0; }
     }
     ImGui::Dummy(ImVec2(1, 2));
+    midilearn::SetPanelTab(kTabs[samplerTab_]);
     if (samplerTab_ == 0) DrawSamplerVoice(app, ti);
     else if (samplerTab_ == 1) DrawSamplerFilter(app, ti);
     else if (samplerTab_ == 2) DrawSamplerEnvLfo(app, ti);
@@ -1332,6 +1335,7 @@ void ContextPanel::DrawSound(AppState& app, int ti) {
         if (ToggleButton(tb == 0 && sampleEngine ? "SAMPLE" : kTabs[tb], on, ImVec2(tb == 2 ? 96.0f : 78.0f, 0), ToggleTab())) { synthTab_ = tb; selCell_ = 0; }
     }
     ImGui::Dummy(ImVec2(1, 2));
+    midilearn::SetPanelTab(kTabs[std::clamp(synthTab_, 0, 4)]);   // the SAMPLE tab is the OSC tab of a SAMPLE engine
 
     // cell width adapts to what the tab holds, so even an FM patch fits one row
     auto fit = [&](int nCells, int nGroups, float extra) {
@@ -1660,6 +1664,24 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
         if (t.type == TrackType::Chord) chordTab_ = 1;
         selCell_ = 0;
     }
+    {   // MIDI LEARN: a turned Launchkey knob whose cell is on another tab brings that tab up (its name, as it was learned)
+        midimap::State& mg = midimap::G();
+        if (!mg.wantPanelTab.empty()) {
+            const std::string w = mg.wantPanelTab;
+            mg.wantPanelTab.clear();
+            static const char* kSynth[5] = {"OSC", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};
+            static const char* kSampler[5] = {"VOICE", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};
+            static const char* kDrum[3] = {"VOICE", "CHANNEL", "AUTO"};
+            auto pick = [&](const char* const* names, int n, int* tab) { for (int i = 0; i < n; ++i) if (w == names[i]) { *tab = i; selCell_ = 0; } };
+            if (t.type == TrackType::Drum) pick(kDrum, 3, &drumTab_);
+            else if (t.type == TrackType::Sampler) pick(kSampler, 5, &samplerTab_);
+            else {
+                if (t.type == TrackType::Chord) chordTab_ = w == "CHORDS" ? 0 : 1;
+                pick(kSynth, 5, &synthTab_);
+            }
+        }
+    }
+    midilearn::SetPanelTab("");   // OUTPUT and the header have no tab
     ImGui::PushID("ContextPanel");
     DrawHeader(app, ti);
     ImGui::Dummy(ImVec2(1, 2));
@@ -1669,6 +1691,7 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
     } else if (t.type == TrackType::Sampler) {
         DrawSampler(app, ti);
     } else if (t.type == TrackType::Chord && chordTab_ == 0) {
+        midilearn::SetPanelTab("CHORDS");
         DrawChords(app, ti);
         // sends / insert FX / length for the chord track live in SOUND
     } else {
@@ -1677,6 +1700,7 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
 
     lastCellCount_ = cellCounter_;
     selCell_ = std::clamp(selCell_, 0, std::max(0, cellCounter_ - 1));
+    midilearn::SetPanelTab("");
     ImGui::PopID();
 
     // the preset browser belongs to the track it was opened for, not to the one selected now

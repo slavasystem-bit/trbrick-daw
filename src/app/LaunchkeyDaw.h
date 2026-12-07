@@ -475,7 +475,9 @@ public:
     bool Connected() const { return connected_; }
     bool ScenesPage() const { return padMode_ == 2; }
     int KnobPage() const { return knobPage_; }
-    bool EqMode() const { return eqOn_; }              // FUNC's third knob page: the channel EQ
+    bool EqMode() const { return eqOn_; }
+    // MIDI LEARN (app/MidiMap.h): the knob page a learned knob belongs to; -1 = the knobs are never learned now (the EQ, Shift held)
+    int KnobLayer() const { return (eqOn_ || shiftHeld_) ? -1 : knobPage_; }
     bool MuteMode() const { return padMode_ == 1; }    // the pad arrow down once: the pads are the LIVE mutes, fill and riser
 
     // The pitch strip (14-bit pitch bend from the keys port, 0..16383): the LIVE filter (the XY pad's HPF / LPF), the middle = off,

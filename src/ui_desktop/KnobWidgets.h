@@ -15,6 +15,7 @@
 #include "InfoLine.h"
 #include "Visual.h"
 #include "ValueField.h"
+#include "MidiLearn.h"
 #include <algorithm>
 
 namespace t8::desktop {
@@ -36,6 +37,7 @@ template <typename KnobFn>
 void KnobColumn(const char* label, const char* valueText, KnobFn&& drawKnob) {
     ImGui::BeginGroup();
     ImGui::TextDisabled("%s", label);
+    midilearn::NextLabel(label);   // MIDI LEARN: the knob is called by its caption
     drawKnob();
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) HintValue(label, valueText);   // C5: big readout in the info line
     ImGui::TextUnformatted(valueText);

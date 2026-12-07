@@ -9,6 +9,8 @@
 #include "ui_desktop/HelpScreen.h"
 #include "ui_desktop/DocumentDialogs.h"
 #include "ui_desktop/LiveLayout.h"
+#include "ui_desktop/MidiLearn.h"
+#include "ui_desktop/LiveWidgets.h"
 #include "imgui_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -44,6 +46,18 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
     app.DeckSync();   // LIVE decks: deck A follows the player, deck B moves on after GO
     app.TickTransport();
     app.RefreshChordLive();
+    {   // MIDI LEARN (MidiLearn.h): where the knobs drawn this frame live, and a turned knob that is not on the screen is brought up
+        midimap::State& mg = midimap::G();
+        mg.Tick(ImGui::GetTime());
+        if (mg.wantTab != 0) { if (mg.wantTab != app.activeTab) app.uiTabRequest = mg.wantTab; mg.wantTab = 0; }
+        if (mg.wantTool >= 0) { if (static_cast<int>(app.tool) != mg.wantTool) app.OpenTool(static_cast<AppState::Tool>(mg.wantTool)); mg.wantTool = -1; }
+        midilearn::Ctx& lc = midilearn::C();
+        lc.tab = app.activeTab;
+        lc.tool = static_cast<int>(app.tool);
+        lc.area = app.tool == AppState::Tool::MixLab ? "MIX LAB" : app.tool == AppState::Tool::ChordLab ? "CHORD LAB"
+                : app.tool == AppState::Tool::MasterFx ? "MASTER FX" : app.activeTab == 1 ? "TRACK" : "LIVE";
+        lc.panelTab.clear(); lc.nextKey.clear(); lc.nextLabel.clear();
+    }
 
     ImGui::PushFont(fonts.uiRegular);
 
@@ -148,7 +162,19 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
 
     {   // v44.57: the PITCH strip at the right end of the tab row (drawn first, the tab bar then starts where it did)
         const ImVec2 here = ImGui::GetCursorScreenPos();
-        const float pitchLeft = p.headerPanel.DrawPitch(app, ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - 8.0f);
+        // MIDI LEARN (approved mockup midi_learn): the MIDI MAP button at the right end; lit blue while the mode is on
+        const float rightEnd = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - 8.0f;
+        const float mapW = 88.0f;
+        ImGui::SetCursorScreenPos(ImVec2(rightEnd - mapW, here.y - 1.0f));
+        {
+            ToggleColors blue;
+            blue.on = vis::V4(vis::kLearnOn); blue.textOn = vis::kTextV;
+            if (ToggleButton(midilearn::On() ? "* MIDI MAP" : "MIDI MAP", midilearn::On(), ImVec2(mapW, 0), blue)) midimap::G().Toggle();
+            if (ImGui::IsItemHovered())
+                Hint("MIDI MAP (Cmd+M): click a knob of the program, then turn a knob on the Launchkey - that knob now turns it. Settings > MIDI Map... shows the whole map and resets it.");
+        }
+        ImGui::SetCursorScreenPos(here);
+        const float pitchLeft = p.headerPanel.DrawPitch(app, rightEnd - mapW - 14.0f);
         ImGui::SetCursorScreenPos(here);
         p.headerPanel.DrawDropouts(app, pitchLeft - 24.0f);   // N1: always visible (the header row has no room at 1440 px)
         ImGui::SetCursorScreenPos(here);
@@ -440,11 +466,13 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
     }
 
     DrawDocumentDialogs(app);   // U8b: Save changes? / name / Open / recovery
+    midilearn::DrawMenu();      // MIDI LEARN: the right-click menu of a knob
     {   // the info line: what is under the mouse, and how to use it (U2). Drawn into the bottom strip of the shell.
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
         const ImVec2 a(wp.x + 6.0f, wp.y + ws.y - 4.0f - kInfoLineHeight), b(wp.x + ws.x - 6.0f, wp.y + ws.y - 4.0f);
         ImGui::PushFont(nullptr, 14.0f);
+        if (midilearn::On()) { Hint("%s", midilearn::ModeText().c_str()); HintGestures(""); }   // MIDI MAP: the mode speaks, whatever is under the mouse
         DrawInfoLine(dl, a, b, ImGui::GetTime());
         ImGui::PopFont();
     }

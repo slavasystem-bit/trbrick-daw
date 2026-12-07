@@ -22,10 +22,12 @@
 #include "Visual.h"
 #include "Interaction.h"
 #include "InfoLine.h"
+#include "MidiLearn.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace t8::desktop {
 
@@ -132,6 +134,27 @@ inline ParamCellResult ParamCell(const char* id, const char* caption, const char
             res.steps = 1;
         }
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { res.clicked = true; res.steps = -1; }
+    }
+    {   // MIDI LEARN (MidiLearn.h): the cell reports itself; a learned Launchkey knob turns it like a drag (a list: 3 detents a step)
+        midilearn::Ctx& lc = midilearn::C();
+        const std::string key = lc.nextKey.empty() ? std::string("c:") + id : lc.nextKey;
+        lc.nextKey.clear();
+        bool newGesture = false;
+        const int d = midilearn::Item(key, caption ? caption : "", valueText ? valueText : "", !discrete, &newGesture);
+        midilearn::Overlay(key, p0, p1);
+        if (midilearn::On()) {   // MIDI MAP mode: a click picks the cell, it changes nothing
+            res.activated = false; res.reset = false; res.steps = 0;
+        } else if (d != 0) {
+            int add = d;
+            if (discrete) {
+                const ImGuiID kMl = ImGui::GetID("mlacc");
+                const int acc = st->GetInt(kMl, 0) + d;
+                add = acc / 3;
+                st->SetInt(kMl, acc - add * 3);
+            }
+            res.steps += add;
+            if (newGesture) res.activated = true;
+        }
     }
     ImGui::PopID();
     return res;

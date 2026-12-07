@@ -39,6 +39,15 @@ constexpr ImU32 kLcdBg     = IM_COL32(11, 14, 13, 255);
 constexpr ImU32 kLcdLine   = IM_COL32(43, 58, 51, 255);
 constexpr ImU32 kLcdText   = IM_COL32(159, 245, 220, 255);
 constexpr ImU32 kLcdDim    = IM_COL32(91, 143, 128, 255);
+// MIDI LEARN (approved mockup midi_learn): blue = can be learned / learned from the Launchkey; amber = waiting for a knob
+constexpr ImU32 kLearn       = IM_COL32(90, 160, 255, 255);
+constexpr ImU32 kLearnLine   = IM_COL32(90, 160, 255, 150);
+constexpr ImU32 kLearnTint   = IM_COL32(70, 140, 255, 40);
+constexpr ImU32 kLearnOn     = IM_COL32(29, 79, 143, 255);    // the lit MIDI MAP button
+constexpr ImU32 kLearnInk    = IM_COL32(13, 26, 44, 255);     // dark text on a blue / amber tag
+constexpr ImU32 kArmedTint   = IM_COL32(240, 184, 74, 46);
+constexpr ImU32 kDangerBtn   = IM_COL32(74, 33, 33, 255);     // a button that forgets things (RESET ALL)
+constexpr ImU32 kDangerBtnHi = IM_COL32(102, 43, 43, 255);
 // The same roles as ImVec4 for ImGui style colours (PushStyleColor, TextColored, ToggleColors).
 constexpr ImVec4 V4(ImU32 c) {
     return ImVec4(static_cast<float>((c >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f, static_cast<float>((c >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,

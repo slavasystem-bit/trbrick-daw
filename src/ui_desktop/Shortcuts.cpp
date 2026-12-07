@@ -1,6 +1,7 @@
 #include "ui_desktop/Shortcuts.h"
 #include "core/Persistence.h"
 #include "ui_desktop/MixerSync.h"
+#include "app/MidiMap.h"
 #include "imgui.h"
 #include "imgui_internal.h"   // SetKeyOwner (take a key for the frame)
 #include <algorithm>
@@ -45,6 +46,28 @@ void HandleShortcuts(AppState& app) {
         return;
     }
     if (app.helpOpen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { app.helpOpen = false; return; }
+    {   // MIDI LEARN (approved mockup midi_learn): Cmd+M = MIDI MAP on / off; while a knob waits, Esc stops waiting (and leaves
+        // the mode), Delete / Backspace forget the waiting knob's Launchkey knob
+        midimap::State& mg = midimap::G();
+        if (cmd && !shift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_M, false)) { mg.Toggle(); return; }
+        if (mg.on || !mg.armed.Empty()) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                if (mg.on) mg.Toggle(); else { mg.armed = midimap::Binding{}; mg.armedOnce = false; }
+                return;
+            }
+            if (!mg.armed.Empty() && (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
+                int l = 0, k = 0;
+                if (mg.map.Find(mg.armed.key, &l, &k)) {
+                    mg.map.Forget(mg.armed.key); mg.dirty = true;
+                    mg.message = midimap::KnobTag(l, k) + " IS THE LAUNCHKEY'S OWN KNOB AGAIN";
+                } else {
+                    mg.message = mg.armed.label + " HAS NO LAUNCHKEY KNOB";
+                }
+                for (ImGuiKey key : {ImGuiKey_Delete, ImGuiKey_Backspace}) ImGui::SetKeyOwner(key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockThisFrame);
+                return;
+            }
+        }
+    }
     // C1 (UI-1): Esc closes the open tool (MIX LAB, CHORD LAB, MASTER FX), then the PITCH fader strip (popups and text boxes take Esc first)
     // A drag in progress (a knob, a fader, a lane point) takes Esc first: it puts the value back (review of C1 part 2)
     const bool dragging = ImGui::IsAnyItemActive();
