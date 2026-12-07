@@ -9486,7 +9486,7 @@ int main(int argc, char** argv) {
             check(bt.volume < vol0 - 0.05f, "launchkey: knob 3 = LEVEL of the selected instrument");
             bt.pan = 0.0f;
             dk.Handle(cc(0x55 + 3, 64 + 10), app, 31.0);
-            check(bt.pan > 0.15f && lk::ReadKnob(app, kNumDrumTracks, 3).text == "R 10", "launchkey: knob 4 = PAN (R 10)");
+            check(bt.pan > 0.15f && lk::ReadKnob(app, kNumDrumTracks, 3).text == "R20", "launchkey: knob 4 = PAN, written like the CHANNEL row (R20)");
             dk.Handle(cc(0x55 + 3, 64 - 10), app, 31.1);
             check(bt.pan == 0.0f && lk::ReadKnob(app, kNumDrumTracks, 3).text == "C", "launchkey: PAN back lands exactly in the middle (C)");
             dk.Handle(cc(lk::kKnobPageDownCc, 127), app, 32.0);

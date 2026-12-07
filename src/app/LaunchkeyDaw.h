@@ -190,8 +190,10 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
             case 2: r.norm = tr.volume; r.text = Pct(tr.volume); break;
             case 3: {
                 r.norm = (tr.pan + 1.0f) * 0.5f;
-                const int v = static_cast<int>(std::lround(tr.pan * 50.0f));
-                char b[16]; if (v == 0) std::snprintf(b, sizeof b, "C"); else std::snprintf(b, sizeof b, "%s %d", v < 0 ? "L" : "R", std::abs(v));
+                // the same words as the CHANNEL row (ContextPanel.cpp): C near the middle, else L / R and 0..100 (review of #104)
+                char b[16];
+                if (std::fabs(tr.pan) < 0.015f) std::snprintf(b, sizeof b, "C");
+                else std::snprintf(b, sizeof b, "%c%d", tr.pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(tr.pan) * 100.0f + 0.5f));
                 r.text = b; break;
             }
             case 8: r.norm = tr.reverbSend; r.text = Pct(tr.reverbSend); break;
@@ -287,7 +289,7 @@ inline bool TurnKnob(AppState& app, int track, int k, int delta) {
     Track& tr = pat.tracks[static_cast<size_t>(track)];
     switch (k) {   // the channel (MixerSync.h clamps each to its range)
         case 2: desktop::SetChannelValue(app, track, &ChannelMix::volume, n); return true;
-        case 3: desktop::SetChannelValue(app, track, &ChannelMix::pan, std::fabs(n - 0.5f) < 0.004f ? 0.0f : n * 2.0f - 1.0f); return true;
+        case 3: { const float v = n * 2.0f - 1.0f; desktop::SetChannelValue(app, track, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); return true; }   // the panel's snap
         case 8: desktop::SetChannelValue(app, track, &ChannelMix::reverbSend, n); return true;
         case 9: desktop::SetChannelValue(app, track, &ChannelMix::delaySend, n); return true;
         case 10: desktop::SetChannelValue(app, track, &ChannelMix::width, n * 2.0f); return true;
@@ -586,8 +588,8 @@ private:
 
     Send send_;
     bool connected_ = false;
-    bool scenesPage_ = false;
-    int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH     // the pad page: false = instruments, true = scenes (top) and chords (bottom)
+    bool scenesPage_ = false;     // the pad page: false = instruments, true = scenes (top) and chords (bottom)
+    int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH
     std::array<int, 16> padSent_{};
     std::string restText_;
     int undoKnob_ = -1, undoTrack_ = -1;

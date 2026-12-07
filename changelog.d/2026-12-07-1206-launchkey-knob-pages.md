@@ -1,7 +1,7 @@
 ## Launchkey: LEVEL / PAN knobs, a second knob page, the pitch strip = LIVE filter
 
 - The person's map of 2026-12-07: knobs 3 and 4 are now LEVEL and PAN of the selected instrument (were REVERB / DELAY);
-  PAN shows L nn / C / R nn and lands exactly in the middle.
+  PAN shows C / L50 / R50 like the CHANNEL row and snaps to the middle like the panel.
 - The arrows beside the knobs (Ardour's EncUp 33h / EncDown 44h) switch to a second knob page: REVERB, DELAY, WIDTH,
   SPREAD, DRIVE, CHORUS, PAN RATE, PAN DEPTH (the channel's sends, stereo, insert drive / chorus and autopan, the same values
   as the mixer; also on the drums). The page shows for a moment on the screen and in the info line. All channel knobs draw a
