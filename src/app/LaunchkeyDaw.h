@@ -542,7 +542,7 @@ public:
         padSent_.fill(-1);
         buttonsSent_ = -1;
         restText_.clear();
-        picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1; restPending_ = false; shiftHeld_ = false; arpOn_ = false; arpOnAt_ = -100.0; arpMomentary_ = false;
+        picKnob_ = -1; resendKnob_ = -1; knobAt_ = -100.0; heldTrack_ = -1; restPending_ = false; arpOn_ = false; arpOnAt_ = -100.0; arpMomentary_ = false;
         picAt_ = -100.0;
         Out(lk::DawMode(true));
         Out(lk::PadLayoutDaw());
@@ -561,7 +561,7 @@ public:
     int KnobPage() const { return knobPage_; }
     bool EqMode() const { return eqOn_; }
     // MIDI LEARN (app/MidiMap.h): the knob page a learned knob belongs to; -1 = the knobs are never learned now (the EQ, Shift held)
-    int KnobLayer() const { return (eqOn_ || shiftHeld_ || arpOn_) ? -1 : knobPage_; }
+    int KnobLayer() const { return (eqOn_ || arpOn_) ? -1 : knobPage_; }
     bool ArpOn() const { return arpOn_; }
     // MIDI LEARN part 2: the pad page a learned pad belongs to (0 instruments, 1 LIVE mutes, 2 scenes + chords)
     int PadLayer() const { return padMode_; }
@@ -639,7 +639,7 @@ public:
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
             // the slot: the second page = 8..15, the EQ = 16..23; Shift + knob 3 / 4 = LFO RATE / DEPTH (24, 25)
             if (arpOn_ && knob >= lk::kArpKnobs) return;   // ARP: knobs 7 / 8 are free
-            const int k = arpOn_ ? lk::kArpSlot0 + knob : (shiftHeld_ && (knob == 2 || knob == 3)) ? lk::kLfoSlot0 + knob - 2 : EqMode() ? lk::kEqSlot0 + knob : knob + 8 * knobPage_;
+            const int k = arpOn_ ? lk::kArpSlot0 + knob : EqMode() ? lk::kEqSlot0 + knob : knob + 8 * knobPage_;
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
             knobAt_ = now;
@@ -666,7 +666,9 @@ public:
             else if (arpOn_ && !arpMomentary_) SetArp(app, false, now);
             return;
         }
-        if (type == 0xB0 && m.d1 == lk::kShiftCc) { shiftHeld_ = m.d2 > 0; return; }   // Shift held: knobs 3 / 4 = the LFO
+        // Mac test of 2026-12-08: Shift + knob 3 / 4 (LFO RATE / DEPTH) did nothing on a Mini (the firmware keeps Shift), so Shift no
+        // longer changes the knobs; the LFO slots stay for the screen editor and MIDI LEARN.
+        if (type == 0xB0 && m.d1 == lk::kShiftCc) return;
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc) {
             // FUNC = the knob pages round and round (the person, 2026-12-07: the arrows beside the knobs send nothing on a Mini):
             // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1
@@ -755,8 +757,8 @@ public:
                 app.PushUndo();
                 const int on = lk::ToggleLfo(app, track, lfoLast_[static_cast<size_t>(track)]);
                 app.SetStatus(std::string("LAUNCHKEY LFO ") + (on ? "ON" : "OFF") + ": " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)])) +
-                              (on ? ". SHIFT + KNOB 3 = RATE, SHIFT + KNOB 4 = DEPTH" : ""));
-                TempScreen(on ? "LFO ON" : "LFO OFF", on ? "SHIFT+3 RATE 4 DEPTH" : "", now);
+                              (on ? ". RATE / DEPTH: ENV + LFO TAB" : ""));
+                TempScreen(on ? "LFO ON" : "LFO OFF", "", now);
                 return;
             }
             if (pad == lk::kBrowseListPad || pad == lk::kBrowseItemPad) { StepBrowse(app, pad == lk::kBrowseListPad ? 1 : 2, now); return; }
@@ -1196,7 +1198,6 @@ private:
 
     Send send_;
     bool connected_ = false;
-    bool shiftHeld_ = false;      // Shift (CC 3Fh) held: knobs 3 / 4 = LFO RATE / DEPTH
     std::array<int, kNumTracks> lfoLast_ = MakeLfoLast();   // each instrument's LFO target before it was switched off (CUTOFF first)
     static std::array<int, kNumTracks> MakeLfoLast() { std::array<int, kNumTracks> a{}; a.fill(1); return a; }
     bool eqOn_ = false;           // FUNC's third knob page: the knobs are the channel EQ of the selected instrument

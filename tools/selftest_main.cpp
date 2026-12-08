@@ -9724,13 +9724,12 @@ int main(int argc, char** argv) {
                 check(bp.lfoTarget == LfoTarget::Off, "launchkey: top pad 8 again = the LFO off");
                 dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.43);
                 check(bp.lfoTarget == LfoTarget::Pitch, "launchkey: on again = the target it had (PITCH)");
-                const float r0 = bp.lfoRateHz, d0 = bp.lfoDepth, vol0b = bt.volume;
+                const float r0 = bp.lfoRateHz, vol0b = bt.volume;
                 dk.Handle(cc(lk::kShiftCc, 127), app, 34.44);
-                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.45); dk.Handle(cc(0x55 + 3, 64 + 10), app, 34.46);
+                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.45);
                 dk.Handle(cc(lk::kShiftCc, 0), app, 34.47);
-                check(bp.lfoRateHz > r0 && bp.lfoDepth > d0 && bt.volume == vol0b, "launchkey: Shift + knob 3 / 4 = LFO RATE / DEPTH (LEVEL untouched)");
-                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.48);
-                check(bt.volume > vol0b, "launchkey: Shift released: knob 3 = LEVEL again");
+                check(bt.volume > vol0b && bp.lfoRateHz == r0 && dk.KnobLayer() == 0,
+                      "launchkey: Shift no longer changes the knobs (Mac test 2026-12-08: the firmware keeps it): knob 3 = LEVEL");
                 bt.volume = vol0b;
                 check(lk::LfoState(app, 0) < 0 && !lk::ReadKnob(app, 0, lk::kLfoSlot0).active, "launchkey: drums have no LFO");
                 bp.lfoTarget = LfoTarget::Off;
