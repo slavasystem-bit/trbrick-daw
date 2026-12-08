@@ -20,7 +20,8 @@
 namespace t8::desktop {
 
 struct ScreenEditorUi {
-    int sel = 0;                  // 0-2 = the screen at rest of a pad page, 3.. = knob slot sel - 3
+    int sel = 1;                  // 1-2 = the screen at rest of a pad page (0, the instruments page, = the knob overview: not
+                                  // edited here), 3.. = knob slot sel - 3
     char line[3][72] = {};        // the three line boxes
     int cursor[3] = {0, 0, 0};    // where each box's text cursor is (INSERT puts the word there)
     int lastLine = 0;             // the box that was typed in last
@@ -87,7 +88,7 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     lkscreens::State& g = lkscreens::G();
     const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
     const bool drumLike = sd::IsDrumLike(track);
-    ui.sel = std::clamp(ui.sel, 0, lkscreens::kRestPages + lkscreens::kSlots - 1);
+    ui.sel = std::clamp(ui.sel, 1, lkscreens::kRestPages + lkscreens::kSlots - 1);   // 0 = instruments page: the knob overview
     const bool knob = ui.sel >= lkscreens::kRestPages;
     const int index = knob ? ui.sel - lkscreens::kRestPages : ui.sel;
     g.preview.on = true; g.preview.knob = knob; g.preview.index = index;   // the same screen on the Launchkey while this is open
@@ -144,8 +145,9 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
         ImGui::PopID();
     };
     header("AT REST (nothing turns)");
+    // No "Instruments pads": that page shows the 8-knob overview at rest (the person, 2026-12-08: remove the text screens).
     static const char* kRest[lkscreens::kRestPages] = {"Instruments pads", "LIVE pads", "Scenes + chords pads"};
-    for (int p = 0; p < lkscreens::kRestPages; ++p) item(p, kRest[p], g.screens.rest[static_cast<size_t>(p)].Changed());
+    for (int p = 1; p < lkscreens::kRestPages; ++p) item(p, kRest[p], g.screens.rest[static_cast<size_t>(p)].Changed());
     auto slotItems = [&](const char* title, int from, int to) {
         header(title);
         for (int s = from; s < to; ++s) {
