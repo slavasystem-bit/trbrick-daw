@@ -9758,6 +9758,17 @@ int main(int argc, char** argv) {
                 check(dk.ArpOn(), "launchkey: a momentary Arp press = on (its release does not turn it off)");
                 dk.Handle(cc(lk::kArpCc, 127), app, 35.9); dk.Handle(cc(lk::kArpCc, 0), app, 36.0);
                 check(!dk.ArpOn(), "launchkey: the next press = off");
+                // Mac test of 2026-12-08: the Arp button starts the Launchkey's own arpeggiator: on CHORD, FUNC goes 1 -> 2 -> EQ -> ARP -> 1
+                app.seqCursorTrack = kChordTrackIndex;
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.2);
+                check(dk.EqMode() && !dk.ArpOn(), "launchkey: FUNC twice on CHORD = the EQ");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.3);
+                check(dk.ArpOn() && !dk.EqMode() && app.ChordLabOpen() && dk.KnobLayer() == -1, "launchkey: FUNC from the EQ on CHORD = the ARP knobs (CHORD LAB open)");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.4);
+                check(!dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0 && !app.ChordLabOpen(), "launchkey: FUNC from ARP = knobs 1 again");
+                app.seqCursorTrack = kNumDrumTracks;
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.5); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.6); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.7);
+                check(!dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0, "launchkey: on another instrument the EQ goes back to knobs 1 (no ARP)");
                 cp = ChordPlay{};
                 app.seqCursorTrack = selWas;
             }

@@ -671,15 +671,21 @@ public:
         if (type == 0xB0 && m.d1 == lk::kShiftCc) return;
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc) {
             // FUNC = the knob pages round and round (the person, 2026-12-07: the arrows beside the knobs send nothing on a Mini):
-            // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1
-            if (eqOn_) { eqOn_ = false; DropPicture(); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
+            // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1; on CHORD the
+            // EQ goes on to ARP (Mac test of 2026-12-08: the Arp button starts the Launchkey's own arpeggiator, the app never hears it)
+            if (arpOn_) { SetArp(app, false, now); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
+            if (eqOn_) {
+                eqOn_ = false; DropPicture();
+                if (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) == kChordTrackIndex) { SetArp(app, true, now); return; }
+                knobPage_ = 1; SetKnobPage(app, 0, now); return;
+            }
             if (knobPage_ == 0) { SetKnobPage(app, 1, now); midimap::G().wantPanelTab = "CHANNEL"; return; }   // the sends and inserts are there
             eqOn_ = true;
             midimap::G().wantPanelTab = "CHANNEL";   // the EQ curve is there
             app.detailOpen = true;
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             const std::string name = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
-            app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = KNOBS 1");
+            app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = " + std::string(track == kChordTrackIndex ? "ARP" : "KNOBS 1"));
             DropPicture();
             picKnob_ = lk::kEqSlot0; picTrack_ = track;   // the EQ's curve at once, held while in the EQ
             return;
@@ -893,7 +899,7 @@ public:
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
             Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
-            Out(lk::ButtonLight(lk::kFunctionCc, EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ
+            Out(lk::ButtonLight(lk::kFunctionCc, arpOn_ ? lk::kPurple : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, purple = ARP
             Out(lk::ButtonLight(lk::kArpCc, arpOn_ ? lk::kPurple : lk::kOff));   // Arp: purple while its knobs are on (unchecked)
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -1034,7 +1040,7 @@ public:
             arpOpenedLab_ = !app.ChordLabOpen();
             if (arpOpenedLab_) app.OpenTool(AppState::Tool::ChordLab);
             const ChordPlay& cp = app.CurrentPattern().chordPlay;
-            app.SetStatus(std::string("LAUNCHKEY ARP: KNOBS = MODE RATE GATE OCTAVES ORDER SMOOTH (CHORD LAB > PLAY). NOW ") + ChordPlayModeName(cp.mode) + ". ARP AGAIN = KNOBS BACK");
+            app.SetStatus(std::string("LAUNCHKEY ARP: KNOBS = MODE RATE GATE OCTAVES ORDER SMOOTH (CHORD LAB > PLAY). NOW ") + ChordPlayModeName(cp.mode) + ". FUNC = KNOBS BACK");
             TempScreen("ARP KNOBS", ChordPlayModeName(cp.mode), now);
         } else {
             if (arpOpenedLab_ && app.ChordLabOpen()) app.CloseTool(AppState::Tool::ChordLab);
