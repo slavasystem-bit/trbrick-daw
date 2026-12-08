@@ -256,7 +256,9 @@ private:
                 case Kind::SynthOff: engine.SynthNoteOff(a.track - kNumDrumTracks); break;
                 case Kind::ChordOn:  engine.ChordAuditionOn(a.notes, a.count, a.vel); break;
                 case Kind::ChordOff: engine.ChordAuditionOff(); break;
-                case Kind::ChordLive: if (seq_) seq_->QueueLiveChord(a.notes, a.count, a.vel); else engine.ChordAuditionOn(a.notes, a.count, a.vel); break;
+                case Kind::ChordLive:   // review of #114: a key in the frame after Stop is dropped (Play would fire it late); no held audition
+                    if (seq_ && seq_->IsPlaying()) seq_->QueueLiveChord(a.notes, a.count, a.vel);
+                    break;
                 case Kind::None: break;
             }
         }

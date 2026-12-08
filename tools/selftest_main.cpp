@@ -9544,6 +9544,10 @@ int main(int argc, char** argv) {
             keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);
             check(app.sequencer.LiveChordQueued(), "midi-keys: its key up does not cancel it (it plays until the next chord of the loop)");
             app.TransportToggle();
+            check(!app.sequencer.IsPlaying(), "midi-keys: stopped for the next check");
+            keys.OnMessage(msg(0x90, 62, 100), app.engine, sm);   // the target still says PLAY (the frame after Stop)
+            keys.OnMessage(msg(0x80, 62, 0), app.engine, sm);
+            check(keys.HeldCount() == 0, "midi-keys: a chord key in the frame after Stop is dropped, nothing held (review of #114)");
             app.CurrentPattern().chordPlay = ChordPlay{};
             app.CurrentPattern().chordPlay.octaves = 2;
             app.TransportToggle();
