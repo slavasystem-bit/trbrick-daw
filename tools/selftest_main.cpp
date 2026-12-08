@@ -9778,50 +9778,45 @@ int main(int argc, char** argv) {
                 dk.Handle(cc(lk::kPageUpCc, 127), app, 34.4806);
                 app.activeTab = 2; app.uiTabRequest = 0;
             }
-            {   // the person's map of 2026-12-07: bottom pad 7 = preset list, pad 8 = the sound in it, > confirms, < cancels
+            {   // bottom pad 7 = the next preset list, pad 8 = the next sound in it, each loaded at once (Mac test 2026-12-08: > sends nothing)
                 const auto& all = AllSynthPresets();
-                std::vector<int> bassList; for (size_t i = 0; i < all.size(); ++i) if (std::string(all[i].category) == "BASS") bassList.push_back(static_cast<int>(i));
+                auto listOf = [&](const char* cat) { std::vector<int> l; for (size_t i = 0; i < all.size(); ++i) if (std::string(all[i].category) == cat) l.push_back(static_cast<int>(i)); return l; };
+                const std::vector<int> bassList = listOf("BASS"), leadList = listOf("LEAD");
                 SynthPatch& bp = app.EditedPatch(false, 0);
                 const SynthPatch keep = bp;
-                const float cut0 = bp.cutoffHz;
+                const size_t undo0 = app.undoStack.size();
                 dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.481);
-                check(dk.BrowseState().kind == 1 && dk.BrowseState().cat == 0 && app.statusMessage.find("BASS 1/") != std::string::npos && bp.cutoffHz == cut0,
-                      "launchkey: bottom pad 7 = the preset list (BASS shown first), nothing loaded yet");
+                const SynthPatch& b1 = all[static_cast<size_t>(bassList[0])].patch;
+                check(dk.BrowseState().cat == 0 && app.statusMessage.find("BASS 1/") != std::string::npos && bp.cutoffHz == b1.cutoffHz && bp.engineType == b1.engineType &&
+                      app.undoStack.size() == undo0 + 1 && app.seqCursorTrack == kNumDrumTracks,
+                      "launchkey: bottom pad 7 = BASS's first preset loaded at once (one Undo step), the instrument stays");
                 dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.482);
-                check(dk.BrowseState().cat == 1 && app.statusMessage.find("LEAD 1/") != std::string::npos, "launchkey: pad 7 again = the next category");
-                dk.Handle(cc(lk::kTrackLeftCc, 127), app, 34.483);
-                check(dk.BrowseState().kind == 0 && app.seqCursorTrack == kNumDrumTracks && bp.cutoffHz == cut0, "launchkey: < cancels the choice (no instrument change)");
-                dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.484);   // shows LEAD again (remembered)
-                dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.485);   // PAD
-                for (int c = 0; c < 4; ++c) dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.486 + c * 0.001);   // round to BASS
+                const SynthPatch& l1 = all[static_cast<size_t>(leadList[0])].patch;
+                check(dk.BrowseState().cat == 1 && app.statusMessage.find("LEAD 1/") != std::string::npos && bp.cutoffHz == l1.cutoffHz && bp.engineType == l1.engineType,
+                      "launchkey: pad 7 again = the next category, its first preset loaded");
+                for (int c = 0; c < 5; ++c) dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.483 + c * 0.001);   // round to BASS
                 check(dk.BrowseState().cat == 0, "launchkey: the categories go round");
                 dk.Handle(note(lk::kPadLow0 + 7, 100), app, 34.49);
-                check(dk.BrowseState().kind == 2 && dk.BrowseState().item == (bassList.size() > 1 ? 1 : 0), "launchkey: bottom pad 8 = the next preset of the category");
-                const size_t undo0 = app.undoStack.size();
-                dk.Handle(cc(lk::kTrackRightCc, 127), app, 34.491);
-                const SynthPatch& want = all[static_cast<size_t>(bassList[static_cast<size_t>(bassList.size() > 1 ? 1 : 0)])].patch;
-                check(dk.BrowseState().kind == 0 && app.seqCursorTrack == kNumDrumTracks && bp.cutoffHz == want.cutoffHz && bp.engineType == want.engineType &&
-                      app.undoStack.size() == undo0 + 1, "launchkey: > loads the preset into BASS (one Undo step), the instrument stays");
+                const SynthPatch& b2 = all[static_cast<size_t>(bassList[bassList.size() > 1 ? 1 : 0])].patch;
+                check(dk.BrowseState().item == (bassList.size() > 1 ? 1 : 0) && bp.cutoffHz == b2.cutoffHz && bp.engineType == b2.engineType,
+                      "launchkey: bottom pad 8 = the next preset of the category, loaded at once");
+                app.Undo();
+                // quick presses fold into one Undo step (PushSoundUndo, 0.8 s), so Cmd+Z goes back to before the browsing
+                check(bassList.size() < 2 || bp.cutoffHz != b2.cutoffHz || bp.engineType != b2.engineType, "launchkey: Cmd+Z takes the pick back");
                 dk.Handle(cc(lk::kTrackRightCc, 127), app, 34.492);
-                check(app.seqCursorTrack == kNumDrumTracks + 1, "launchkey: > with no choice waiting = the next instrument, as before");
+                check(app.seqCursorTrack == kNumDrumTracks + 1, "launchkey: > still selects the next instrument");
                 dk.Handle(cc(lk::kTrackLeftCc, 127), app, 34.493);
-                dk.Handle(note(lk::kPadLow0 + 7, 100), app, 34.494);
                 dk.Handle(note(lk::kPadTop0 + 0, 100), app, 34.495);
-                check(dk.BrowseState().kind == 0 && app.seqCursorTrack == 0, "launchkey: choosing another instrument drops the waiting choice");
                 const int nv = app.SceneKitVariantCount(app.project.currentPattern, 0);
                 Track& kick = app.CurrentPattern().tracks[0];
                 const uint8_t dv0 = kick.defaultVariant;
                 dk.Handle(note(lk::kPadLow0 + 7, 100), app, 34.496);
                 if (nv > 1) {
-                    dk.Handle(note(lk::kPadLow0 + 7, 100), app, 34.497);
-                    check(dk.BrowseState().kind == 2 && dk.BrowseState().item == (dv0 + 1) % nv && kick.defaultVariant == dv0, "launchkey: on a drum pad 8 steps its samples");
-                    dk.Handle(cc(lk::kTrackRightCc, 127), app, 34.498);
-                    check(kick.defaultVariant == static_cast<uint8_t>((dv0 + 1) % nv), "launchkey: > takes the drum's sample");
+                    check(kick.defaultVariant == static_cast<uint8_t>((dv0 + 1) % nv), "launchkey: on a drum pad 8 = its next sample, at once");
                     app.Undo();
                     check(app.CurrentPattern().tracks[0].defaultVariant == dv0, "launchkey: the drum sample pick undoes");
                 } else {
-                    check(dk.BrowseState().kind == 0 || nv == 1, "launchkey: a drum with no samples has nothing to choose");
-                    dk.Handle(cc(lk::kTrackLeftCc, 127), app, 34.498);
+                    check(kick.defaultVariant == dv0, "launchkey: a drum with one sample stays as it is");
                 }
                 app.seqCursorTrack = kNumDrumTracks;
                 app.EditedPatch(false, 0) = keep;
