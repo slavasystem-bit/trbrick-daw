@@ -9724,13 +9724,12 @@ int main(int argc, char** argv) {
                 check(bp.lfoTarget == LfoTarget::Off, "launchkey: top pad 8 again = the LFO off");
                 dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.43);
                 check(bp.lfoTarget == LfoTarget::Pitch, "launchkey: on again = the target it had (PITCH)");
-                const float r0 = bp.lfoRateHz, d0 = bp.lfoDepth, vol0b = bt.volume;
+                const float r0 = bp.lfoRateHz, vol0b = bt.volume;
                 dk.Handle(cc(lk::kShiftCc, 127), app, 34.44);
-                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.45); dk.Handle(cc(0x55 + 3, 64 + 10), app, 34.46);
+                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.45);
                 dk.Handle(cc(lk::kShiftCc, 0), app, 34.47);
-                check(bp.lfoRateHz > r0 && bp.lfoDepth > d0 && bt.volume == vol0b, "launchkey: Shift + knob 3 / 4 = LFO RATE / DEPTH (LEVEL untouched)");
-                dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.48);
-                check(bt.volume > vol0b, "launchkey: Shift released: knob 3 = LEVEL again");
+                check(bt.volume > vol0b && bp.lfoRateHz == r0 && dk.KnobLayer() == 0,
+                      "launchkey: Shift no longer changes the knobs (Mac test 2026-12-08: the firmware keeps it): knob 3 = LEVEL");
                 bt.volume = vol0b;
                 check(lk::LfoState(app, 0) < 0 && !lk::ReadKnob(app, 0, lk::kLfoSlot0).active, "launchkey: drums have no LFO");
                 bp.lfoTarget = LfoTarget::Off;
@@ -9759,6 +9758,17 @@ int main(int argc, char** argv) {
                 check(dk.ArpOn(), "launchkey: a momentary Arp press = on (its release does not turn it off)");
                 dk.Handle(cc(lk::kArpCc, 127), app, 35.9); dk.Handle(cc(lk::kArpCc, 0), app, 36.0);
                 check(!dk.ArpOn(), "launchkey: the next press = off");
+                // Mac test of 2026-12-08: the Arp button starts the Launchkey's own arpeggiator: on CHORD, FUNC goes 1 -> 2 -> EQ -> ARP -> 1
+                app.seqCursorTrack = kChordTrackIndex;
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.2);
+                check(dk.EqMode() && !dk.ArpOn(), "launchkey: FUNC twice on CHORD = the EQ");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.3);
+                check(dk.ArpOn() && !dk.EqMode() && app.ChordLabOpen() && dk.KnobLayer() == -1, "launchkey: FUNC from the EQ on CHORD = the ARP knobs (CHORD LAB open)");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.4);
+                check(!dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0 && !app.ChordLabOpen(), "launchkey: FUNC from ARP = knobs 1 again");
+                app.seqCursorTrack = kNumDrumTracks;
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.5); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.6); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.7);
+                check(!dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0, "launchkey: on another instrument the EQ goes back to knobs 1 (no ARP)");
                 cp = ChordPlay{};
                 app.seqCursorTrack = selWas;
             }
