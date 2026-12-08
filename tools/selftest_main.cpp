@@ -9417,6 +9417,215 @@ int main(int argc, char** argv) {
         check(a.tool == AppState::Tool::None, "c1: the same key closes the tool");
     }
 
+    {   // REC MIDI (approved mockup launchkey_note_rec): the keys write notes into the pattern while the loop plays (app/NoteRec.h)
+        const auto zero = [](int) { return 0.0; };
+        check(RecPlaceNote(3.4, 16, 4, NoteRecQuant::Grid, true, zero).step == 3 && RecPlaceNote(3.6, 16, 4, NoteRecQuant::Grid, true, zero).step == 4,
+              "rec midi: GRID snaps to the nearest step");
+        check(RecPlaceNote(15.6, 16, 4, NoteRecQuant::Grid, false, zero).step == 0, "rec midi: a note just before the loop's end goes to step 1");
+        check(RecPlaceNote(2.9, 16, 4, NoteRecQuant::Eighth, false, zero).step == 2 && RecPlaceNote(3.1, 16, 4, NoteRecQuant::Eighth, false, zero).step == 4 &&
+              RecPlaceNote(4.4, 24, 6, NoteRecQuant::Eighth, false, zero).step == 3 && RecUnit(NoteRecQuant::Eighth, 3) == 1,
+              "rec midi: 1/8 = every second step on 1/16, every third on 1/16T, one step on 1/8T");
+        RecPlace rp = RecPlaceNote(5.3, 16, 4, NoteRecQuant::Off, true, zero);
+        check(rp.step == 5 && rp.nudge == 30, "rec midi: OFF keeps a late drum hit as a nudge");
+        rp = RecPlaceNote(5.8, 16, 4, NoteRecQuant::Off, true, zero);
+        check(rp.step == 6 && rp.nudge == -20, "rec midi: OFF puts an early drum hit before its step");
+        rp = RecPlaceNote(5.6, 16, 4, NoteRecQuant::Off, false, zero);
+        check(rp.step == 5 && rp.nudge == 50, "rec midi: OFF, a synth note late in a step stays on it (+50 %)");
+        rp = RecPlaceNote(5.9, 16, 4, NoteRecQuant::Off, false, zero);
+        check(rp.step == 6 && rp.nudge == 0, "rec midi: OFF, a synth cannot be early: a note just before a step goes onto it");
+        rp = RecPlaceNote(5.3, 16, 4, NoteRecQuant::Off, true, [](int s) { return (s & 1) ? 0.25 : 0.0; });
+        check(rp.step == 5 && rp.nudge == 5, "rec midi: OFF does not count the swing twice");
+        check(RecLength(2.4, 3, 16, NoteRecQuant::Grid, 4) == 2 && RecLength(0.2, 3, 16, NoteRecQuant::Off, 4) == 1 && RecLength(5.0, 14, 16, NoteRecQuant::Grid, 4) == 2 &&
+              RecLength(2.6, 0, 16, NoteRecQuant::Eighth, 4) == 2, "rec midi: a held note's length: whole steps, at least one, never past the loop's end");
+
+        AppState app; app.engine.Init(kSampleRate); app.sequencer.Init(&app.engine, &app.project);
+        app.SyncMixer(app.CurrentPattern());
+        SceneMutex& sm = app.sequencer.PatternMutex();
+        KeyTargetBuilder kb;
+        MidiKeyPlayer keys;
+        keys.SetSequencer(&app.sequencer);
+        keys.SetRecorder(&app.noteRec);
+        auto msg = [](int st, int d1, int d2) { MidiMsg m; m.status = static_cast<uint8_t>(st); m.d1 = static_cast<uint8_t>(d1); m.d2 = static_cast<uint8_t>(d2); return m; };
+        Pattern& pat = app.CurrentPattern();
+        for (auto& tr : pat.tracks) for (auto& st : tr.steps) st = Step{};
+        pat.bpm = 120.0f; pat.swing = 0.0f; pat.masterLength = 16; pat.stepsPerBeat = 4;
+        std::vector<float> sb(32 * 2);
+        auto renderTo = [&](double tick) { while (app.sequencer.TickPosNow() < tick) { app.sequencer.RenderAndAdvance(sb.data(), 32, kSampleRate); app.NoteRecFrame(); } };
+        auto select = [&](int t) { app.seqCursorTrack = t; keys.SetTarget(kb.Build(app)); };
+        app.noteRec.countIn = false;
+
+        select(0);
+        keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+        app.NoteRecFrame();
+        check(!pat.tracks[0].steps[0].active, "rec midi: off = the keys only play, nothing is written");
+        const size_t undo0 = app.undoStack.size();
+        app.SetNoteRec(true);
+        check(app.NoteRecArmed() && !app.sequencer.IsPlaying(), "rec midi: armed while stopped");
+        keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+        app.NoteRecFrame();
+        check(!pat.tracks[0].steps[0].active, "rec midi: stopped, nothing is written (there is no place in the loop yet)");
+        app.TransportToggle();
+        check(app.sequencer.IsPlaying() && !app.CountingIn(), "rec midi: COUNT-IN OFF = PLAY starts at once");
+        renderTo(4.1);
+        keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+        keys.OnMessage(msg(0x80, 36, 0), app.engine, sm);
+        app.NoteRecFrame();
+        const Step& k4 = pat.tracks[0].steps[4];
+        check(k4.active && k4.vel == 100 && k4.nudge == 0 && !pat.tracks[0].steps[5].active, "rec midi: a kick played just after step 5 lands on it (GRID), velocity as played");
+
+        select(kNumDrumTracks);   // BASS: a note with its length
+        renderTo(7.9);
+        keys.OnMessage(msg(0x90, 48, 64), app.engine, sm);
+        renderTo(10.2);
+        keys.OnMessage(msg(0x80, 48, 0), app.engine, sm);
+        app.NoteRecFrame();
+        const Step& b8 = pat.tracks[kNumDrumTracks].steps[8];
+        check(b8.active && b8.note == 48 && b8.vel == 64 && b8.lengthSteps == 2, "rec midi: a bass key held over two steps = one note, two steps long");
+        renderTo(11.0);   // mono: a second key while the first holds ends the first one there
+        keys.OnMessage(msg(0x90, 50, 100), app.engine, sm);
+        renderTo(12.0);
+        keys.OnMessage(msg(0x90, 53, 100), app.engine, sm);
+        renderTo(13.0);
+        keys.OnMessage(msg(0x80, 53, 0), app.engine, sm);   // back to the key still held (what is heard) ...
+        renderTo(14.0);
+        keys.OnMessage(msg(0x80, 50, 0), app.engine, sm);
+        app.NoteRecFrame();
+        const Track& bt = pat.tracks[kNumDrumTracks];
+        check(bt.steps[11].note == 50 && bt.steps[11].lengthSteps == 1 && bt.steps[12].note == 53 && bt.steps[12].lengthSteps == 1 &&
+              bt.steps[13].active && bt.steps[13].note == 50, "rec midi: the bass is monophonic: what is written is what was heard, one note after another");
+
+        select(kChordTrackIndex);   // the chord track: a white key = a chord step
+        renderTo(16.0 + 2.05);
+        keys.OnMessage(msg(0x90, 60, 90), app.engine, sm);
+        renderTo(16.0 + 3.1);
+        keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);
+        app.NoteRecFrame();
+        const Step& c2 = app.StepTrack(pat, kChordTrackIndex).steps[2];
+        const KeyTarget kt = kb.Build(app);
+        const int o = MidiKeyPlayer::ChordOctaveOf(60) - KeyTarget::kChordOctLo;
+        check(c2.active && c2.chordSize == kt.chordCount[o][0] && c2.chordNotes[0] == kt.chordNotes[o][0][0] && c2.lengthSteps == 1,
+              "rec midi: a white key on the chord track writes its chord (a step of the second loop)");
+
+        select(kSamplerTrackIndex);   // the sampler is one-shot (no key up): a note one step long, the next note does not stretch it
+        renderTo(16.0 + 5.0);
+        keys.OnMessage(msg(0x90, 62, 100), app.engine, sm);
+        renderTo(16.0 + 9.0);
+        keys.OnMessage(msg(0x90, 64, 100), app.engine, sm);
+        app.NoteRecFrame();
+        const Track& smt = pat.tracks[kSamplerTrackIndex];
+        check(smt.steps[5].active && smt.steps[5].note == 62 && smt.steps[5].lengthSteps == 1 && smt.steps[9].note == 64,
+              "rec midi: the sampler writes one-step notes");
+        app.SetNoteRec(false);
+        check(app.undoStack.size() == undo0 + 1, "rec midi: one take = one undo step");
+        app.Undo();
+        check(!pat.tracks[0].steps[4].active && !pat.tracks[kNumDrumTracks].steps[8].active && !app.StepTrack(pat, kChordTrackIndex).steps[2].active,
+              "rec midi: Cmd+Z removes the whole take");
+
+        // OFF: the feel is kept as the step's nudge
+        app.noteRec.quant = NoteRecQuant::Off;
+        app.SetNoteRec(true);
+        select(0);
+        renderTo(16.0 * 3 + 5.3);
+        keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+        app.NoteRecFrame();
+        check(pat.tracks[0].steps[5].active && std::abs(pat.tracks[0].steps[5].nudge - 30) <= 1, "rec midi: OFF writes a late kick with its nudge");
+        // the scene that plays is not the one shown: nothing is written anywhere
+        NoteRecEvent ev; ev.kind = NoteRecEvent::Hit; ev.track = 1; ev.pattern = 5; ev.tick = app.sequencer.TickPosNow();
+        { SceneLock l(sm, "test"); app.noteRec.Push(ev); }
+        app.NoteRecFrame();
+        bool any5 = false; for (const auto& st : app.project.patterns[5].tracks[1].steps) any5 |= st.active;
+        bool any1 = false; for (const auto& st : pat.tracks[1].steps) any1 |= st.active;
+        check(!any5 && !any1, "rec midi: a note for a scene that is not shown is not written");
+        app.SetNoteRec(false);
+        app.noteRec.quant = NoteRecQuant::Grid;
+
+        // REPLACE: the first loop wipes the old notes as it passes them, the notes of this take stay
+        for (auto& st : pat.tracks[0].steps) { st = Step{}; st.active = true; }
+        app.noteRec.mode = NoteRecMode::Replace;
+        const double t0 = std::floor(app.sequencer.TickPosNow() / 16.0) * 16.0 + 16.0;
+        renderTo(t0 + 0.5);
+        app.SetNoteRec(true);
+        renderTo(t0 + 8.0);
+        keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+        renderTo(t0 + 16.0 + 1.5);
+        int lit = 0; for (int i = 0; i < 16; ++i) lit += pat.tracks[0].steps[i].active ? 1 : 0;
+        check(lit == 1 && pat.tracks[0].steps[8].active, "rec midi: REPLACE: after one loop only the notes of this take are left");
+        renderTo(t0 + 32.0 + 3.0);
+        keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+        renderTo(t0 + 32.0 + 4.5);
+        check(pat.tracks[0].steps[3].active && pat.tracks[0].steps[8].active, "rec midi: REPLACE: after its first loop it adds");
+        app.SetNoteRec(false);
+        app.noteRec.mode = NoteRecMode::Add;
+
+        // an own grid (1/16T bass): the place is counted in its own steps
+        Track& ob = pat.tracks[kNumDrumTracks];
+        for (auto& st : ob.steps) st = Step{};
+        ob.grid = 6;
+        select(kNumDrumTracks);
+        app.SetNoteRec(true);
+        const double t1 = std::floor(app.sequencer.TickPosNow() / 16.0) * 16.0 + 16.0;
+        renderTo(t1 + 4.0);
+        keys.OnMessage(msg(0x90, 45, 100), app.engine, sm);
+        keys.OnMessage(msg(0x80, 45, 0), app.engine, sm);
+        app.NoteRecFrame();
+        check(ob.steps[6].active && ob.steps[6].note == 45, "rec midi: on a 1/16T bass, beat 2 is its step 7");
+        app.SetNoteRec(false);
+        ob.grid = 0;
+
+        {   // review of #117: a note played a little early waits until the loop has passed its step (no second hit, no cut bass)
+            for (auto& tr : pat.tracks) for (auto& st : tr.steps) st = Step{};
+            select(0);
+            app.SetNoteRec(true);
+            const double tb = std::floor(app.sequencer.TickPosNow() / 16.0) * 16.0 + 16.0;
+            renderTo(tb + 3.85);
+            app.engine.Capture().Start();
+            keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+            keys.OnMessage(msg(0x80, 36, 0), app.engine, sm);
+            renderTo(tb + 4.9);
+            int kicks = 0; for (const auto& ce : app.engine.Capture().Events()) if (ce.isDrum && ce.drumSlot == DrumSlot::Kick) ++kicks;
+            app.engine.Capture().Stop();
+            check(kicks == 1 && pat.tracks[0].steps[4].active, "rec midi: a kick played just before step 5 is written there, and not heard twice");
+            renderTo(tb + 16.0 + 4.9);
+            app.engine.Capture().Start();
+            renderTo(tb + 32.0 + 4.9);
+            kicks = 0; for (const auto& ce : app.engine.Capture().Events()) if (ce.isDrum && ce.drumSlot == DrumSlot::Kick) ++kicks;
+            app.engine.Capture().Stop();
+            check(kicks == 1, "rec midi: ... and the next loop plays it");
+            select(kNumDrumTracks);
+            renderTo(tb + 48.0 + 7.85);
+            keys.OnMessage(msg(0x90, 48, 100), app.engine, sm);
+            std::vector<float> held;
+            while (app.sequencer.TickPosNow() < tb + 48.0 + 10.4) {
+                app.sequencer.RenderAndAdvance(sb.data(), 32, kSampleRate); app.NoteRecFrame();
+                if (app.sequencer.TickPosNow() >= tb + 48.0 + 9.4) held.insert(held.end(), sb.begin(), sb.end());
+            }
+            double hs = 0; for (float v : held) hs += v * v;
+            const double hr = held.empty() ? 0.0 : std::sqrt(hs / held.size());
+            keys.OnMessage(msg(0x80, 48, 0), app.engine, sm);
+            app.NoteRecFrame();
+            check(hr > 0.02, "rec midi: a bass key pressed just before a step and held keeps sounding (not cut after one step)");
+            check(pat.tracks[kNumDrumTracks].steps[8].active && pat.tracks[kNumDrumTracks].steps[8].lengthSteps == 3, "rec midi: ... and is written on that step, as long as it was held");
+            app.SetNoteRec(false);
+        }
+
+        // COUNT-IN: one bar counted, then the loop starts; PLAY during the count cancels it
+        app.TransportToggle();
+        check(!app.sequencer.IsPlaying(), "rec midi: (setup) stopped");
+        pat.bpm = 300.0f;   // a bar = 0.8 s
+        app.noteRec.countIn = true;
+        app.SetNoteRec(true);
+        app.TransportToggle();
+        check(app.CountingIn() && app.CountInLeft() == 4 && !app.sequencer.IsPlaying(), "rec midi: COUNT-IN: PLAY first counts 4");
+        app.TransportToggle();
+        check(!app.CountingIn() && !app.sequencer.IsPlaying(), "rec midi: PLAY during the count-in cancels it");
+        app.TransportToggle();
+        std::this_thread::sleep_for(std::chrono::milliseconds(880));
+        app.NoteRecFrame();
+        check(!app.CountingIn() && app.sequencer.IsPlaying(), "rec midi: after one bar of count-in the loop plays");
+        app.TransportToggle();
+        app.SetNoteRec(false);
+        pat.bpm = 120.0f;
+    }
     {   // Launchkey part 1: MIDI keys play the selected instrument (app/MidiKeys.h, platform/MidiPorts.h)
         std::vector<MidiMsg> got;
         MidiParser mp;

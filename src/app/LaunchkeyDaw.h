@@ -77,6 +77,7 @@ constexpr int kShiftCc = 0x3F;                                     // Shift (the
 constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
+constexpr int kRecMidiPad = 6;   // top pad 7 (instruments): REC MIDI on / off (approved mockup launchkey_note_rec, the person's choice 2026-12-08)
 constexpr int kBrowseListPad = 14, kBrowseItemPad = 15;   // bottom pads 7 / 8 (instruments): choose a preset (kit) / a sound (sample); > confirms
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
@@ -85,6 +86,7 @@ inline int PadTrack(int pad) {
 }
 
 // Novation palette (velocity of a pad note). Unchecked on the MK4's pads.
+constexpr int kRed = 5, kRedDim = 7;
 constexpr int kOff = 0, kDimWhite = 1, kWhite = 3, kAmber = 9, kAmberDim = 11, kGreen = 21, kGreenDim = 23, kPurple = 53, kPurpleDim = 55;
 // Each instrument's pad colour (bright when selected; the palette's darker shade of the same colour, +2, when not): the palette
 // entry nearest to the instrument's colour on the screen (TrackColor: kick red, snare yellow, clap pink, closed HH cyan, open HH
@@ -663,6 +665,7 @@ public:
             return pad == 6 ? "Next fill" : pad == 7 ? "FILL" : pad == 14 ? "Next riser" : pad == 15 ? "RISER" : "-";
         }
         if (pad == lk::kLfoPad) return "LFO on / off";
+        if (pad == lk::kRecMidiPad) return "REC MIDI on / off";
         if (pad == lk::kBrowseListPad) return "Preset list (> loads)";
         if (pad == lk::kBrowseItemPad) return "Next sound (> loads)";
         return t >= 0 ? "Select " + name(t) : "-";
@@ -805,6 +808,13 @@ public:
         }
         if (type == 0x90 && m.d2 > 0 && padMode_ == 0) {   // a pad selects its instrument
             const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
+            if (pad == lk::kRecMidiPad) {   // REC MIDI: the keys write notes into the selected instrument while the loop plays
+                app.ToggleNoteRec();
+                const bool on = app.NoteRecArmed();
+                TempScreen(on ? "REC MIDI ON" : "REC MIDI OFF",
+                           on ? lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(app.seqCursorTrack, 0, kNumTracks - 1))])) + " " + app.NoteRecSummary() : std::string(), now);
+                return;
+            }
             if (pad == lk::kLfoPad) {   // the selected instrument's LFO on / off
                 const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
                 if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
@@ -856,6 +866,10 @@ public:
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
         if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
+        if (const int cnt = app.CountInLeft(); cnt != countShown_) {   // REC MIDI: the count-in 4 3 2 1 (the app has no metronome)
+            countShown_ = cnt;
+            if (cnt > 0) TempScreen("REC MIDI COUNT-IN", std::to_string(cnt), now);
+        }
         if (heldTrack_ >= 0 && holdUntil_ > 0.0 && now > holdUntil_) { heldTrack_ = -1; restText_.clear(); holdUntil_ = -1.0; }   // SHOW IT: for a moment
         // A picture is 1.2 KB: at most one per kPicGap while a knob turns, and the last one always goes out so the final value shows.
         // Review of #100: the reference asks to wait for the device's answer (09 7F) before the next picture; this paces by time,
@@ -912,7 +926,10 @@ public:
             for (int pad = 0; pad < 16; ++pad) {
                 const int t = lk::PadTrack(pad);
                 const int note = pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8;
-                if (pad == lk::kLfoPad) {   // white: the LFO is on, dim: off, dark: drums (none)
+                if (pad == lk::kRecMidiPad) {   // red flashing while REC MIDI is on, dim red off
+                    const bool on = app.NoteRecArmed();
+                    Light(pad, note, on ? lk::kRed : lk::kRedDim, on);
+                } else if (pad == lk::kLfoPad) {   // white: the LFO is on, dim: off, dark: drums (none)
                     const int st = lk::LfoState(app, sel);
                     Light(pad, note, st > 0 ? lk::kWhite : st == 0 ? lk::kDimWhite : lk::kOff, false);
                 } else if (pad == lk::kBrowseListPad || pad == lk::kBrowseItemPad) {   // white + flashing: the choice waits for >
@@ -1314,6 +1331,7 @@ private:
     Browse browse_;               // bottom pads 7 / 8: the preset / sound waiting for >
     int padMode_ = 0;             // the pads (pad arrows): 0 = instruments, 1 = the LIVE mutes, fill and riser, 2 = scenes (top) and chords (bottom)
     std::string unknownSeen_;     // the last DAW-port message the app did not know (status line, tests)
+    int countShown_ = 0;          // REC MIDI: the count-in number on the screen
     int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH
     std::array<int, 16> padSent_{};
     std::string restText_;

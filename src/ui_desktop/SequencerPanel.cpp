@@ -45,6 +45,77 @@ ImU32 StepColor(int row, const Step& s, bool shadedGroup) {
     return s.accent ? ColorLighten(c, 0.35f) : c;   // accent: brighter + white bar (DrawStepFace)
 }
 
+// REC MIDI (approved mockup launchkey_note_rec): the button that arms it and the summary that opens its settings, at the end of the
+// grid's header row. Under the scene lock (SetNoteRec takes it again: it is recursive).
+void DrawNoteRecHeader(AppState& app) {
+    ImGui::SameLine(0, 14);
+    const bool on = app.NoteRecArmed();
+    const int left = app.CountInLeft();
+    char lbl[48];
+    if (left > 0) std::snprintf(lbl, sizeof lbl, "COUNT-IN %d###RECMIDI", left);
+    else std::snprintf(lbl, sizeof lbl, "%s REC MIDI###RECMIDI", on ? "\xE2\x97\x8F" : "\xE2\x97\x8B");
+    if (ToggleButton(lbl, on, ImVec2(96, 0), ToggleRed())) app.ToggleNoteRec();
+    if (ImGui::IsItemHovered())
+        Hint("REC MIDI: play the keys and the notes go into the selected instrument (outlined red) while the loop plays.\n"
+             "The pads choose another instrument. Top pad 7 on the Launchkey does the same. Cmd+Z removes the whole take.");
+    ImGui::SameLine(0, 4);
+    const std::string sum = app.NoteRecSummary();
+    const char* tail = "\xC2\xB7";
+    std::string q = sum.substr(0, sum.find(' ', 2));
+    std::string m = sum.substr(sum.find(' ', 2) + 1);
+    char b2[64]; std::snprintf(b2, sizeof b2, "%s %s %s###RECMIDIMENU", q.c_str(), tail, m.c_str());
+    const float b2w = ImGui::CalcTextSize(b2, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f + 14.0f;   // room for the arrow
+    const ToggleColors tab = ToggleTab();   // the "chosen setting" look
+    ImGui::PushStyleColor(ImGuiCol_Button, tab.on);
+    ImGui::PushStyleColor(ImGuiCol_Text, tab.textOn);
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    if (ImGui::Button(b2, ImVec2(b2w, 0))) ImGui::OpenPopup("##recmidimenu");
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    {   // a small arrow at the right end of the button: it opens a menu
+        const ImVec2 r1 = ImGui::GetItemRectMax(), r0 = ImGui::GetItemRectMin();
+        const float cx = r1.x - 9.0f, cy = (r0.y + r1.y) * 0.5f;
+        ImGui::GetWindowDrawList()->AddTriangleFilled(ImVec2(cx - 4.0f, cy - 2.0f), ImVec2(cx + 4.0f, cy - 2.0f), ImVec2(cx, cy + 3.0f), ImGui::ColorConvertFloat4ToU32(tab.textOn));
+    }
+    if (ImGui::IsItemHovered())
+        Hint("How REC MIDI writes: Q = snapped to the instrument's grid (or 1/8, or OFF = as you played it).\n"
+             "ADD = adds to the notes there. REPLACE = the first loop wipes the old notes as it passes them.");
+    if (ImGui::BeginPopup("##recmidimenu")) {
+        NoteRecorder& r = app.noteRec;
+        const Pattern& pat = app.CurrentPattern();
+        const int spb = TrackGrid(app.StepTrack(pat, std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)), pat);
+        auto chip = [](const char* label, bool sel) { const bool p = ToggleButton(label, sel, ImVec2(0, 0), ToggleTab()); ImGui::SameLine(0, 4); return p; };
+        auto rowLabel = [](const char* l) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", l); ImGui::SameLine(84); };
+        char g[32]; std::snprintf(g, sizeof g, "GRID %s##q0", GridLabel(spb));
+        rowLabel("QUANTIZE");
+        if (chip(g, r.quant == NoteRecQuant::Grid)) r.quant = NoteRecQuant::Grid;
+        if (ImGui::IsItemHovered()) Hint("Every note goes exactly onto a step of this instrument's grid.");
+        if (chip(spb == 6 || spb == 3 ? "1/8T##q1" : "1/8##q1", r.quant == NoteRecQuant::Eighth)) r.quant = NoteRecQuant::Eighth;
+        if (ImGui::IsItemHovered()) Hint("Coarser: every note goes onto an eighth note.");
+        if (chip("OFF##q2", r.quant == NoteRecQuant::Off)) r.quant = NoteRecQuant::Off;
+        if (ImGui::IsItemHovered()) Hint("As you played it: the note keeps its small push or drag (the step's NUDGE).");
+        ImGui::NewLine();
+        rowLabel("MODE");
+        if (chip("ADD##m0", r.mode == NoteRecMode::Add)) r.mode = NoteRecMode::Add;
+        if (ImGui::IsItemHovered()) Hint("The notes you play are added to the ones already there.");
+        if (chip("REPLACE##m1", r.mode == NoteRecMode::Replace)) r.mode = NoteRecMode::Replace;
+        if (ImGui::IsItemHovered()) Hint("In the first loop the old notes of the instrument are wiped as the loop passes them; then it adds.");
+        ImGui::NewLine();
+        rowLabel("COUNT-IN");
+        if (chip("OFF##c0", !r.countIn)) r.countIn = false;
+        if (chip("1 BAR##c1", r.countIn)) r.countIn = true;
+        if (ImGui::IsItemHovered()) Hint("From a stop, PLAY first counts 4 3 2 1 on the screen and the Launchkey, then the loop starts.");
+        ImGui::NewLine();
+        rowLabel("VELOCITY");
+        if (chip("AS PLAYED##v0", r.velAsPlayed)) r.velAsPlayed = true;
+        if (ImGui::IsItemHovered()) Hint("Each note keeps how hard you pressed the key.");
+        if (chip("FIXED##v1", !r.velAsPlayed)) r.velAsPlayed = false;
+        if (ImGui::IsItemHovered()) Hint("Every note gets the same normal strength.");
+        ImGui::NewLine();
+        ImGui::EndPopup();
+    }
+}
+
 } // namespace
 
 void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
@@ -105,6 +176,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("page %d/%d", app.deskStepPage + 1, numPages);
         }
+        DrawNoteRecHeader(app);
     }
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -186,6 +258,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         if (app.seqCursorTrack == row) {
             ImVec2 a(win.x + origin.x - 2.0f, win.y + ry - ImGui::GetScrollY());
             dl->AddRectFilled(a, ImVec2(a.x + innerW + 4.0f, a.y + rowH - 1.0f), vis::kAccentGlow, 4.0f);
+            if (app.NoteRecArmed()) dl->AddRect(a, ImVec2(a.x + innerW + 4.0f, a.y + rowH - 1.0f), vis::kDanger, 4.0f, 0, 2.0f);   // REC MIDI writes here
         }
 
         // ---- label: type bar + name (click selects) + M + S ------------
@@ -388,6 +461,18 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
             }
         }
         ImGui::PopID();
+    }
+
+    // REC MIDI count-in: 4 3 2 1 big over the grid (the app has no metronome; the Launchkey screen counts too)
+    if (const int left = app.CountInLeft(); left > 0) {
+        const float sy = ImGui::GetScrollY();
+        const ImVec2 g0(win.x + origin.x + kLabelW, win.y + rowsTop - sy), g1(win.x + origin.x + innerW, win.y + rowsTop - sy + kNumTracks * rowH);
+        char d[4]; std::snprintf(d, sizeof d, "%d", left);
+        const float fs = std::min(140.0f, (g1.y - g0.y) * 0.8f);
+        const ImVec2 tsz = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0.0f, d);
+        ImDrawList* fg = ImGui::GetWindowDrawList();
+        fg->AddRectFilled(g0, g1, ColorAlpha(vis::kInset, 170), 4.0f);
+        fg->AddText(ImGui::GetFont(), fs, ImVec2((g0.x + g1.x - tsz.x) * 0.5f, (g0.y + g1.y - tsz.y) * 0.5f), vis::kDanger, d);
     }
 
     // ---- footer hint ------------------------------------------------------

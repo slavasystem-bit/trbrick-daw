@@ -9,6 +9,8 @@
 #include "core/AudioEngine.h"
 #include "core/Sequencer.h"
 #include "core/Recorder.h"
+#include "app/NoteRec.h"
+#include "core/MixAnalysis.h"
 #include "core/VariSpeed.h"
 #include "core/Scales.h"
 #include "core/Grooves.h"
@@ -1348,8 +1350,19 @@ struct AppState {
         SetStatus(std::to_string(cnt) + (cnt == 1 ? " BRICK" : " BRICKS") + " DUPLICATED");
         return true;
     }
-    // Space / the PLAY button.
+    // Space / the PLAY button. REC MIDI armed with COUNT-IN: from a stop the loop starts after one bar counted on the screen; a press
+    // during the count cancels it.
     void TransportToggle() {
+        if (countInEnd_ >= 0.0) { countInEnd_ = -1.0; SetStatus("COUNT-IN CANCELLED"); return; }
+        if (!sequencer.IsPlaying() && NoteRecArmed() && noteRec.countIn) {
+            countInBeat_ = 60.0 / std::max(20.0, static_cast<double>(sequencer.PlayBpm()));
+            countInEnd_ = UndoNowSeconds() + 4.0 * countInBeat_;
+            SetStatus("REC MIDI: COUNT-IN 4 3 2 1, THEN PLAY THE KEYS");
+            return;
+        }
+        TransportToggleNow();
+    }
+    void TransportToggleNow() {
         if (sequencer.IsPlaying()) { sequencer.Stop(); TickTransport(); return; }
         if (activeTab == 2 || project.songChainLength <= 0) {   // v44.27: LIVE (or no bricks at all): the player plays the scene you are on
             if (sequencer.IsSongModeActive()) sequencer.SetSongModeActive(false);
@@ -1363,6 +1376,213 @@ struct AppState {
         if (selBrickHi >= 0 && loopOn && (start < lo || start > hi)) start = lo;
         PlayFromBrick(start);
     }
+    // ---- REC MIDI (approved mockup launchkey_note_rec, 2026-12-08): the MIDI keys write notes into the pattern while the loop plays.
+    // The keys push what they sound (app/NoteRec.h, MidiKeys.h); NoteRecFrame, once per frame, writes it into the steps of the
+    // instrument it sounded on, in the scene that plays when that is the scene shown (the undo history is per scene). One take (from
+    // REC MIDI on to off) is one undo step, unless something else was changed in between.
+    NoteRecorder noteRec;
+    bool NoteRecArmed() const { return noteRec.armed.load(std::memory_order_relaxed); }
+    bool CountingIn() const { return countInEnd_ >= 0.0; }
+    // 4, 3, 2, 1 while the count-in runs, else 0.
+    int CountInLeft() const {
+        if (countInEnd_ < 0.0) return 0;
+        return std::clamp(static_cast<int>(std::ceil((countInEnd_ - UndoNowSeconds()) / std::max(0.01, countInBeat_))), 1, 4);
+    }
+    static const char* NoteRecQuantLabel(NoteRecQuant q, int spbT) { return q == NoteRecQuant::Off ? "OFF" : q == NoteRecQuant::Eighth ? (spbT == 6 || spbT == 3 ? "1/8T" : "1/8") : GridLabel(spbT); }
+    // The short summary on the button beside REC MIDI and on the Launchkey screen: "Q 1/16 · ADD".
+    std::string NoteRecSummary() {
+        const Pattern& pat = CurrentPattern();
+        const int t = std::clamp(seqCursorTrack, 0, kNumTracks - 1);
+        const int spb = TrackGrid(StepTrack(pat, t), pat);
+        return std::string("Q ") + NoteRecQuantLabel(noteRec.quant, spb) + (noteRec.mode == NoteRecMode::Add ? " ADD" : " REPLACE");
+    }
+    void SetNoteRec(bool on) {
+        if (on == NoteRecArmed()) return;
+        SceneLock lock(sequencer.PatternMutex(), "REC MIDI");
+        if (!on) NoteRecWriteEvents(true);   // what was played up to now still goes in
+        const bool wrote = noteTake_.undoPushed;
+        if (!on && sequencer.IsPlaying()) for (int t = 0; t < kNumTracks; ++t) NoteRecClose(t, sequencer.TickPosNow());   // a key still held ends here
+        noteRec.Clear();
+        notePending_.clear();
+        noteTake_ = NoteRecTake{};
+        noteRec.armed.store(on, std::memory_order_relaxed);
+        const char* name = MixTrackName(std::clamp(seqCursorTrack, 0, kNumTracks - 1));
+        if (on) SetStatus(std::string("REC MIDI ON: PLAY THE KEYS, NOTES GO INTO ") + name + " (" + NoteRecSummary() + ")" +
+                          (sequencer.IsPlaying() ? "" : noteRec.countIn ? ". PRESS PLAY: ONE BAR COUNT-IN" : ". PRESS PLAY"));
+        else SetStatus(wrote ? "REC MIDI OFF. CMD+Z REMOVES THE WHOLE TAKE" : "REC MIDI OFF");
+    }
+    void ToggleNoteRec() { SetNoteRec(!NoteRecArmed()); }
+
+    // Once per frame, on the screen thread, with no scene lock held (it takes it): the count-in, the notes played, the REPLACE pass.
+    void NoteRecFrame() {
+        if (countInEnd_ >= 0.0 && UndoNowSeconds() >= countInEnd_) {
+            countInEnd_ = -1.0;
+            if (!sequencer.IsPlaying()) TransportToggleNow();
+        }
+        if (!NoteRecArmed()) return;
+        SceneLock lock(sequencer.PatternMutex(), "REC MIDI");
+        if (!sequencer.IsPlaying()) {   // stopped: a held note keeps the length it has, the next PLAY starts a new REPLACE pass
+            if (!notePending_.empty()) NoteRecWriteEvents(true);   // a note that waited for its step: the loop stopped, it goes in now
+            noteRec.Clear();
+            for (int& o : noteTake_.openStep) o = -1;
+            noteTake_.wipeTrack = -1;
+            return;
+        }
+        NoteRecWriteEvents();
+        if (noteRec.mode == NoteRecMode::Replace) NoteRecWipe();
+    }
+
+private:
+    static_assert(kMaxSteps <= 64, "NoteRecTake::written keeps one bit per step");
+    struct NoteRecTake {
+        bool undoPushed = false;
+        uint64_t undoSerial = 0;
+        int openStep[kNumTracks] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // the note a key still holds (its step), -1 = none
+        double openTick[kNumTracks] = {};
+        int openPattern[kNumTracks] = {};
+        uint64_t written[kNumTracks] = {};   // bit k: step k was written in this take (REPLACE leaves it)
+        int wipeTrack = -1, wipePattern = -1, wipeLast = 0, wipeDone = 0;
+        bool warned = false;
+    };
+    NoteRecTake noteTake_;
+    // Review of #117: a note played a little early goes onto a step the loop has not reached yet; written at once, the sequencer
+    // would play it again a moment later (a flam on drums, a held bass note cut after one step). Such a note waits here until the
+    // loop has passed its step; everything behind it waits too, so a key up never overtakes its key down.
+    struct NoteRecPending { NoteRecEvent e; double due = -1.0; };   // due = the scene tick to wait for (-1 = now)
+    std::vector<NoteRecPending> notePending_;
+    double countInEnd_ = -1.0, countInBeat_ = 0.5;
+
+    void NoteRecWarn(const char* msg) { if (!noteTake_.warned) { noteTake_.warned = true; SetStatus(msg); } }
+    // The first change of a take pushes its undo step; after an undo or another edit the next note starts a new one.
+    void NoteRecEnsureUndo() {
+        if (noteTake_.undoPushed && !undoStack.empty() && undoStack.back().serial == noteTake_.undoSerial) return;
+        if (noteTake_.undoPushed) {   // an undo or another edit came in between: the notes written so far are not ours to change any more
+            for (uint64_t& w : noteTake_.written) w = 0;
+            for (int& o : noteTake_.openStep) o = -1;
+        }
+        PushUndo();
+        noteTake_.undoPushed = true;
+        noteTake_.undoSerial = undoStack.empty() ? 0 : undoStack.back().serial;
+    }
+    // Can track t of the playing scene be written now? (the scene shown = the scene playing; the chord bank edits the slot that plays)
+    bool NoteRecCanWrite(int t, int pattern) {
+        if (pattern != project.currentPattern || sequencer.PlayPatternIndex() != pattern) {
+            NoteRecWarn("REC MIDI: THE SCENE THAT PLAYS IS NOT THE ONE SHOWN, NOTHING IS WRITTEN");
+            return false;
+        }
+        if (t == kChordTrackIndex && project.chordBankOn && sequencer.ChordSceneCur() != project.chordSceneEdit) {
+            NoteRecWarn("REC MIDI: THE CHORD SLOT THAT PLAYS IS NOT THE ONE SHOWN, NO CHORDS ARE WRITTEN");
+            return false;
+        }
+        return true;
+    }
+    // The events the keys pushed join the queue; those whose time has come are written (all of them with `flush`).
+    void NoteRecWriteEvents(bool flush = false) {
+        for (int i = 0; i < noteRec.Count(); ++i) notePending_.push_back({noteRec.At(i), NoteRecDue(noteRec.At(i))});
+        noteRec.Clear();
+        if (noteRec.TakeDropped() > 0) NoteRecWarn("REC MIDI: TOO MANY NOTES AT ONCE, SOME WERE NOT WRITTEN");
+        const double now = sequencer.TickPosNow();
+        size_t n = 0;
+        for (; n < notePending_.size(); ++n) {
+            const NoteRecPending& q = notePending_[n];
+            // the loop went back (a song brick starts again): nothing to wait for any more
+            if (!flush && q.due >= 0.0 && now < q.due && now >= q.e.tick - 0.5) break;
+            NoteRecApply(q.e);
+        }
+        notePending_.erase(notePending_.begin(), notePending_.begin() + static_cast<long>(n));
+    }
+    // When an event may be written: at once, unless its step starts after the place it was played (it rounded forward). Then just
+    // after that step's start: the sequencer has fired the tick it starts in (an early drum hit of it was looked ahead for even
+    // before), so the new step is first heard in the next loop.
+    double NoteRecDue(const NoteRecEvent& e) {
+        if (e.kind == NoteRecEvent::Off || e.track < 0 || e.track >= kNumTracks || e.pattern != sequencer.PlayPatternIndex()) return -1.0;
+        const Pattern& pat = project.patterns[static_cast<size_t>(e.pattern)];
+        const Track& tr = sequencer.StepTrack(pat, e.track);
+        int len = 1; double ratio = 1.0;
+        const double P = sequencer.TrackStepPos(e.track, e.tick, &len, &ratio);
+        const int spbT = TrackGrid(tr, pat);
+        const auto base = [&](int s) { Step z; z.nudge = 0; return StepHitOffsetOn(tr, pat, spbT, s, z); };
+        const RecPlace pl = RecPlaceNote(P, len, spbT, noteRec.quant, tr.type == TrackType::Drum, base);
+        const double ahead = static_cast<double>(pl.at) - P;
+        if (ahead <= 1e-9) return -1.0;
+        return e.tick + ahead / std::max(1e-6, ratio) + 1e-3;
+    }
+    // A key that started a note lets go: the note gets its length (held time in steps, at least one, never past the loop's end).
+    void NoteRecClose(int t, double tick) {
+        int& open = noteTake_.openStep[t];
+        if (open < 0) return;
+        const int step = open;
+        open = -1;
+        if (noteTake_.openPattern[t] != project.currentPattern || sequencer.PlayPatternIndex() != project.currentPattern) return;
+        Pattern& pat = CurrentPattern();
+        Track& tr = StepTrack(pat, t);
+        int len = 1; double ratio = 1.0;
+        (void)sequencer.TrackStepPos(t, tick, &len, &ratio);
+        if (step >= kMaxSteps || !tr.steps[static_cast<size_t>(step)].active || !((noteTake_.written[t] >> step) & 1u)) return;
+        const int n = RecLength((tick - noteTake_.openTick[t]) * ratio, step, len, noteRec.quant, TrackGrid(tr, pat));
+        tr.steps[static_cast<size_t>(step)].lengthSteps = static_cast<uint8_t>(n);
+    }
+    void NoteRecApply(const NoteRecEvent& e) {
+        const int t = e.track;
+        if (t < 0 || t >= kNumTracks) return;
+        if (e.kind == NoteRecEvent::Off) { NoteRecClose(t, e.tick); return; }
+        if (!NoteRecCanWrite(t, e.pattern)) return;
+        Pattern& pat = CurrentPattern();
+        Track& tr = StepTrack(pat, t);
+        const bool drum = tr.type == TrackType::Drum;
+        if (!drum) NoteRecClose(t, e.tick);   // one note at a time: a new one ends the one before
+        int len = 1; double ratio = 1.0;
+        const double P = sequencer.TrackStepPos(t, e.tick, &len, &ratio);
+        const int spbT = TrackGrid(tr, pat);
+        const auto base = [&](int s) { Step z; z.nudge = 0; return StepHitOffsetOn(tr, pat, spbT, s, z); };   // swing / groove are not counted twice
+        const RecPlace pl = RecPlaceNote(P, len, spbT, noteRec.quant, drum, base);
+        if (pl.step < 0 || pl.step >= kMaxSteps) return;
+        NoteRecEnsureUndo();
+        Step& s = tr.steps[static_cast<size_t>(pl.step)];
+        if (!s.active) s = Step{};   // an empty step starts clean (no old condition / probability hidden in it)
+        s.active = true; s.accent = false; s.ghost = false;
+        s.vel = noteRec.velAsPlayed ? e.vel : 0;
+        s.nudge = static_cast<int8_t>(pl.nudge);
+        if (!drum) { s.lengthSteps = 1; s.slide = false; s.ratchet = 1; }
+        if (tr.type == TrackType::Chord) {
+            s.chordSize = static_cast<uint8_t>(std::clamp(static_cast<int>(e.count), 0, kMaxChordVoices));
+            for (int i = 0; i < kMaxChordVoices; ++i) s.chordNotes[static_cast<size_t>(i)] = i < s.chordSize ? e.notes[i] : 0;
+        } else if (!drum) {
+            s.note = e.note;
+        }
+        noteTake_.written[t] |= (1ull << pl.step);
+        if (e.kind == NoteRecEvent::On && !drum) {
+            noteTake_.openStep[t] = pl.step; noteTake_.openTick[t] = e.tick; noteTake_.openPattern[t] = e.pattern;
+        } else if (e.kind == NoteRecEvent::OnBeat) {   // a chord through PLAY has no key up: it is written one beat long
+            s.lengthSteps = static_cast<uint8_t>(RecLength(spbT, pl.step, len, noteRec.quant, spbT));
+        }
+    }
+    // REPLACE: in the first pass after the recording started on an instrument, its old notes go as the loop passes them (the notes
+    // of this take stay). Another instrument chosen during the take starts its own pass.
+    void NoteRecWipe() {
+        const int t = std::clamp(seqCursorTrack, 0, kNumTracks - 1);
+        if (sequencer.PlayPatternIndex() != project.currentPattern) return;
+        if (t == kChordTrackIndex && project.chordBankOn && sequencer.ChordSceneCur() != project.chordSceneEdit) return;
+        int len = 1; double ratio = 1.0;
+        const double P = sequencer.TrackStepPos(t, sequencer.TickPosNow(), &len, &ratio);
+        const int now = RecWrap(static_cast<long long>(std::floor(P)), len);
+        NoteRecTake& w = noteTake_;
+        if (w.wipeTrack != t || w.wipePattern != project.currentPattern) { w.wipeTrack = t; w.wipePattern = project.currentPattern; w.wipeLast = now; w.wipeDone = 0; return; }
+        if (w.wipeDone >= len) return;
+        Track& tr = StepTrack(CurrentPattern(), t);
+        int k = w.wipeLast % len;
+        while (k != now && w.wipeDone < len) {
+            k = (k + 1) % len;
+            ++w.wipeDone;
+            if (k < kMaxSteps && !((w.written[t] >> k) & 1u) && tr.steps[static_cast<size_t>(k)].active) {
+                NoteRecEnsureUndo();
+                tr.steps[static_cast<size_t>(k)].active = false;
+            }
+        }
+        w.wipeLast = k;
+    }
+public:
+
     // v44.27: playback leaves the chain and continues with the scene shown on LIVE (the beat keeps running, so the groove does not jump).
     // v44.51: no longer done by switching to the LIVE tab; only PlayHere() (the tab bar button) calls it.
     void LeaveTrackForLive() {

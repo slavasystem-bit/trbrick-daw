@@ -200,6 +200,29 @@ int Sequencer::StepForTrack(int trackIndex) const {
     return globalTick_ % len;
 }
 
+double Sequencer::TickPosNow() const {
+    const double stepLen = std::max(1.0, SamplesPerStep(engine_ ? engine_->SampleRate() : kSampleRate));
+    return static_cast<double>(std::max(0, globalTick_)) + std::clamp(samplesIntoStep_ / stepLen, 0.0, 0.999999);
+}
+
+double Sequencer::TrackStepPos(int trackIndex, double tickPos, int* lenOut, double* ratioOut) const {
+    const Pattern& p = project_->patterns[PlayPatternIndex()];
+    const Track& t = StepTrack(p, std::clamp(trackIndex, 0, kNumTracks - 1));
+    tickPos = std::max(0.0, tickPos);
+    const int tick = static_cast<int>(std::floor(tickPos));
+    const double frac = tickPos - tick;
+    if (TrackOnOwnGrid(t, p)) {   // counted like StepForTrack: the scene's tick in the loop, turned into the track's own steps
+        const OwnFrame f = OwnGridFrame(t, p, tick);
+        const double r = static_cast<double>(f.spbT) / static_cast<double>(std::max(1, f.spbS));
+        *lenOut = std::max(1, f.lenT); *ratioOut = r;
+        return (f.lt + frac) * r;
+    }
+    *lenOut = std::max(1, t.useOwnLength ? t.length : p.masterLength);
+    *ratioOut = 1.0;
+    if (t.type == TrackType::Chord && project_->chordBankOn) return tickPos - chordBaseTick_;   // the chord loop counts from its own launch
+    return tickPos;
+}
+
 // Stutter / beat-repeat requests: a press waits for the next step boundary (the
 // next beat for windows of 4+ steps), so the captured window - and with it the
 // loop - lies on the grid. `immediate` = sequencer stopped, nothing to align to.
