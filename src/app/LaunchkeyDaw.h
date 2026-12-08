@@ -992,7 +992,8 @@ public:
         }
         // The knob overview (approved mockup launchkey_knob_overview): on the instruments pad page the screen at rest shows the 8 knobs
         // of the page; a turned knob shows its own picture for a moment, then the overview comes back (the person, 2026-12-08). The
-        // screen editor's own lines for this page still win.
+        // instruments page has no text screen at rest any more (the person, 2026-12-08: remove the text screens); old saved lines
+        // for it are ignored.
         if (OverviewOn()) {
             if (heldTrack_ >= 0 && holdUntil_ < 0.0 && picKnob_ < 0 && resendKnob_ < 0 && now - knobAt_ > kOverviewBack) heldTrack_ = -1;
             if (heldTrack_ < 0 && picKnob_ < 0 && now - picAt_ >= kPicGap) {
@@ -1026,8 +1027,8 @@ public:
 
     int PicturesSent() const { return picturesSent_; }
     int OverviewsSent() const { return overviewsSent_; }
-    // The knob overview is the screen at rest: the instruments pad page, unless the screen editor holds the person's own lines.
-    bool OverviewOn() const { return overviewOn_ && padMode_ == 0 && !lkscreens::G().screens.rest[0].Changed(); }
+    // The knob overview is the screen at rest on the instruments pad page (the screen editor has no lines for that page any more).
+    bool OverviewOn() const { return overviewOn_ && padMode_ == 0; }
     void SetOverview(bool on) { overviewOn_ = on; overviewSent_.clear(); restText_.clear(); }   // tests: off = the text screen at rest
     static constexpr double kOverviewBack = 1.5;   // a turned knob's picture, then the overview again after this long
     // The 8 knobs of the page in use (knobs 1-2, the EQ or ARP) of the selected instrument. Under the scene lock.
