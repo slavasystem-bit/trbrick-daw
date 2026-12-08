@@ -1399,10 +1399,11 @@ struct AppState {
     void SetNoteRec(bool on) {
         if (on == NoteRecArmed()) return;
         SceneLock lock(sequencer.PatternMutex(), "REC MIDI");
-        if (!on) NoteRecWriteEvents();   // what was played up to now still goes in
+        if (!on) NoteRecWriteEvents(true);   // what was played up to now still goes in
         const bool wrote = noteTake_.undoPushed;
         if (!on && sequencer.IsPlaying()) for (int t = 0; t < kNumTracks; ++t) NoteRecClose(t, sequencer.TickPosNow());   // a key still held ends here
         noteRec.Clear();
+        notePending_.clear();
         noteTake_ = NoteRecTake{};
         noteRec.armed.store(on, std::memory_order_relaxed);
         const char* name = MixTrackName(std::clamp(seqCursorTrack, 0, kNumTracks - 1));
@@ -1421,6 +1422,7 @@ struct AppState {
         if (!NoteRecArmed()) return;
         SceneLock lock(sequencer.PatternMutex(), "REC MIDI");
         if (!sequencer.IsPlaying()) {   // stopped: a held note keeps the length it has, the next PLAY starts a new REPLACE pass
+            if (!notePending_.empty()) NoteRecWriteEvents(true);   // a note that waited for its step: the loop stopped, it goes in now
             noteRec.Clear();
             for (int& o : noteTake_.openStep) o = -1;
             noteTake_.wipeTrack = -1;
@@ -1443,12 +1445,21 @@ private:
         bool warned = false;
     };
     NoteRecTake noteTake_;
+    // Review of #117: a note played a little early goes onto a step the loop has not reached yet; written at once, the sequencer
+    // would play it again a moment later (a flam on drums, a held bass note cut after one step). Such a note waits here until the
+    // loop has passed its step; everything behind it waits too, so a key up never overtakes its key down.
+    struct NoteRecPending { NoteRecEvent e; double due = -1.0; };   // due = the scene tick to wait for (-1 = now)
+    std::vector<NoteRecPending> notePending_;
     double countInEnd_ = -1.0, countInBeat_ = 0.5;
 
     void NoteRecWarn(const char* msg) { if (!noteTake_.warned) { noteTake_.warned = true; SetStatus(msg); } }
     // The first change of a take pushes its undo step; after an undo or another edit the next note starts a new one.
     void NoteRecEnsureUndo() {
         if (noteTake_.undoPushed && !undoStack.empty() && undoStack.back().serial == noteTake_.undoSerial) return;
+        if (noteTake_.undoPushed) {   // an undo or another edit came in between: the notes written so far are not ours to change any more
+            for (uint64_t& w : noteTake_.written) w = 0;
+            for (int& o : noteTake_.openStep) o = -1;
+        }
         PushUndo();
         noteTake_.undoPushed = true;
         noteTake_.undoSerial = undoStack.empty() ? 0 : undoStack.back().serial;
@@ -1465,10 +1476,36 @@ private:
         }
         return true;
     }
-    void NoteRecWriteEvents() {
-        for (int i = 0; i < noteRec.Count(); ++i) NoteRecApply(noteRec.At(i));
+    // The events the keys pushed join the queue; those whose time has come are written (all of them with `flush`).
+    void NoteRecWriteEvents(bool flush = false) {
+        for (int i = 0; i < noteRec.Count(); ++i) notePending_.push_back({noteRec.At(i), NoteRecDue(noteRec.At(i))});
         noteRec.Clear();
         if (noteRec.TakeDropped() > 0) NoteRecWarn("REC MIDI: TOO MANY NOTES AT ONCE, SOME WERE NOT WRITTEN");
+        const double now = sequencer.TickPosNow();
+        size_t n = 0;
+        for (; n < notePending_.size(); ++n) {
+            const NoteRecPending& q = notePending_[n];
+            // the loop went back (a song brick starts again): nothing to wait for any more
+            if (!flush && q.due >= 0.0 && now < q.due && now >= q.e.tick - 0.5) break;
+            NoteRecApply(q.e);
+        }
+        notePending_.erase(notePending_.begin(), notePending_.begin() + static_cast<long>(n));
+    }
+    // When an event may be written: at once, unless its step starts after the place it was played (it rounded forward). Then just
+    // after that step's start: the sequencer has fired the tick it starts in (an early drum hit of it was looked ahead for even
+    // before), so the new step is first heard in the next loop.
+    double NoteRecDue(const NoteRecEvent& e) {
+        if (e.kind == NoteRecEvent::Off || e.track < 0 || e.track >= kNumTracks || e.pattern != sequencer.PlayPatternIndex()) return -1.0;
+        const Pattern& pat = project.patterns[static_cast<size_t>(e.pattern)];
+        const Track& tr = sequencer.StepTrack(pat, e.track);
+        int len = 1; double ratio = 1.0;
+        const double P = sequencer.TrackStepPos(e.track, e.tick, &len, &ratio);
+        const int spbT = TrackGrid(tr, pat);
+        const auto base = [&](int s) { Step z; z.nudge = 0; return StepHitOffsetOn(tr, pat, spbT, s, z); };
+        const RecPlace pl = RecPlaceNote(P, len, spbT, noteRec.quant, tr.type == TrackType::Drum, base);
+        const double ahead = static_cast<double>(pl.at) - P;
+        if (ahead <= 1e-9) return -1.0;
+        return e.tick + ahead / std::max(1e-6, ratio) + 1e-3;
     }
     // A key that started a note lets go: the note gets its length (held time in steps, at least one, never past the loop's end).
     void NoteRecClose(int t, double tick) {

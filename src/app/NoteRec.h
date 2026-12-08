@@ -63,7 +63,7 @@ inline int RecWrap(long long k, int len) { len = std::max(1, len); const long lo
 // 1/16T -> 3); on the 1/8T grid one step already is an eighth triplet.
 inline int RecUnit(NoteRecQuant q, int spbT) { return (q == NoteRecQuant::Eighth && spbT % 2 == 0) ? std::max(1, spbT / 2) : 1; }
 
-struct RecPlace { int step = 0; int nudge = 0; };
+struct RecPlace { int step = 0; int nudge = 0; long long at = 0; };   // at = the step unwrapped (where it starts on P's scale)
 // P = the position in the track's own steps (step k starts at P = k), len = the track's loop. OFF keeps the feel with the step's
 // nudge (+-50 % of a step); base(k) = where step k sounds anyway without a nudge (swing, groove), in steps, so it is not counted
 // twice. Only drums may sound before their step (the sequencer plays negative nudges on drum tracks only): a synth note goes to
@@ -73,7 +73,8 @@ inline RecPlace RecPlaceNote(double P, int len, int spbT, NoteRecQuant q, bool d
     RecPlace r;
     if (q != NoteRecQuant::Off) {
         const int u = RecUnit(q, spbT);
-        r.step = RecWrap(static_cast<long long>(std::llround(P / u)) * u, len);
+        r.at = static_cast<long long>(std::llround(P / u)) * u;
+        r.step = RecWrap(r.at, len);
         return r;
     }
     const long long k = static_cast<long long>(std::floor(P));
@@ -84,7 +85,7 @@ inline RecPlace RecPlaceNote(double P, int len, int spbT, NoteRecQuant q, bool d
         const double want = P - static_cast<double>(c) - base(s);
         const double got = std::clamp(want, lo, 0.5);
         const double err = std::fabs(want - got);
-        if (err < bestErr - 1e-9) { bestErr = err; r.step = s; r.nudge = std::clamp(static_cast<int>(std::lround(got * 100.0)), -50, 50); }
+        if (err < bestErr - 1e-9) { bestErr = err; r.step = s; r.at = c; r.nudge = std::clamp(static_cast<int>(std::lround(got * 100.0)), -50, 50); }
     }
     return r;
 }

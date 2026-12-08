@@ -9572,6 +9572,42 @@ int main(int argc, char** argv) {
         app.SetNoteRec(false);
         ob.grid = 0;
 
+        {   // review of #117: a note played a little early waits until the loop has passed its step (no second hit, no cut bass)
+            for (auto& tr : pat.tracks) for (auto& st : tr.steps) st = Step{};
+            select(0);
+            app.SetNoteRec(true);
+            const double tb = std::floor(app.sequencer.TickPosNow() / 16.0) * 16.0 + 16.0;
+            renderTo(tb + 3.85);
+            app.engine.Capture().Start();
+            keys.OnMessage(msg(0x90, 36, 100), app.engine, sm);
+            keys.OnMessage(msg(0x80, 36, 0), app.engine, sm);
+            renderTo(tb + 4.9);
+            int kicks = 0; for (const auto& ce : app.engine.Capture().Events()) if (ce.isDrum && ce.drumSlot == DrumSlot::Kick) ++kicks;
+            app.engine.Capture().Stop();
+            check(kicks == 1 && pat.tracks[0].steps[4].active, "rec midi: a kick played just before step 5 is written there, and not heard twice");
+            renderTo(tb + 16.0 + 4.9);
+            app.engine.Capture().Start();
+            renderTo(tb + 32.0 + 4.9);
+            kicks = 0; for (const auto& ce : app.engine.Capture().Events()) if (ce.isDrum && ce.drumSlot == DrumSlot::Kick) ++kicks;
+            app.engine.Capture().Stop();
+            check(kicks == 1, "rec midi: ... and the next loop plays it");
+            select(kNumDrumTracks);
+            renderTo(tb + 48.0 + 7.85);
+            keys.OnMessage(msg(0x90, 48, 100), app.engine, sm);
+            std::vector<float> held;
+            while (app.sequencer.TickPosNow() < tb + 48.0 + 10.4) {
+                app.sequencer.RenderAndAdvance(sb.data(), 32, kSampleRate); app.NoteRecFrame();
+                if (app.sequencer.TickPosNow() >= tb + 48.0 + 9.4) held.insert(held.end(), sb.begin(), sb.end());
+            }
+            double hs = 0; for (float v : held) hs += v * v;
+            const double hr = held.empty() ? 0.0 : std::sqrt(hs / held.size());
+            keys.OnMessage(msg(0x80, 48, 0), app.engine, sm);
+            app.NoteRecFrame();
+            check(hr > 0.02, "rec midi: a bass key pressed just before a step and held keeps sounding (not cut after one step)");
+            check(pat.tracks[kNumDrumTracks].steps[8].active && pat.tracks[kNumDrumTracks].steps[8].lengthSteps == 3, "rec midi: ... and is written on that step, as long as it was held");
+            app.SetNoteRec(false);
+        }
+
         // COUNT-IN: one bar counted, then the loop starts; PLAY during the count cancels it
         app.TransportToggle();
         check(!app.sequencer.IsPlaying(), "rec midi: (setup) stopped");

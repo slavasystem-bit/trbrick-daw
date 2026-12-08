@@ -381,8 +381,8 @@ int main(int argc, char** argv) {
     midiCtx.engine = &app.engine;
     midiCtx.scene = &app.sequencer.PatternMutex();
     KeyTargetBuilder keyTargetBuilder;
-    midiCtx.keys.SetSequencer(&app.sequencer);
-    midiCtx.keys.SetRecorder(&app.noteRec);      // REC MIDI: what the keys play while it is on goes into the pattern   // a chord key while the loop plays ARP / STRUM / RHYTHM goes through PLAY
+    midiCtx.keys.SetSequencer(&app.sequencer);   // a chord key while the loop plays ARP / STRUM / RHYTHM goes through PLAY
+    midiCtx.keys.SetRecorder(&app.noteRec);      // REC MIDI: what the keys play while it is on goes into the pattern
     midiCtx.keys.SetTarget(keyTargetBuilder.Build(app));
     midi::MidiInput midiIn;
     LaunchkeyDaw launchkey;
