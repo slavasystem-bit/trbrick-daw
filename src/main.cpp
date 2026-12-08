@@ -381,7 +381,8 @@ int main(int argc, char** argv) {
     midiCtx.engine = &app.engine;
     midiCtx.scene = &app.sequencer.PatternMutex();
     KeyTargetBuilder keyTargetBuilder;
-    midiCtx.keys.SetSequencer(&app.sequencer);   // a chord key while the loop plays ARP / STRUM / RHYTHM goes through PLAY
+    midiCtx.keys.SetSequencer(&app.sequencer);
+    midiCtx.keys.SetRecorder(&app.noteRec);      // REC MIDI: what the keys play while it is on goes into the pattern   // a chord key while the loop plays ARP / STRUM / RHYTHM goes through PLAY
     midiCtx.keys.SetTarget(keyTargetBuilder.Build(app));
     midi::MidiInput midiIn;
     LaunchkeyDaw launchkey;
@@ -459,6 +460,7 @@ int main(int argc, char** argv) {
         app.drumShifter.Poll();
         app.loader.Poll();      // N1: files read on the loader thread are put in place here (outside every panel's scene lock)
         app.PollSamplePick();   // v44.50: a file chosen in the native window (takes the scene lock itself, after the file is read)
+        app.NoteRecFrame();     // REC MIDI: the count-in, and the notes the keys played go into the pattern (takes the scene lock)
         if (midiOn) {   // Launchkey part 1: what the keys play, and devices that come and go (no scene lock held here)
             midiCtx.keys.SetTarget(keyTargetBuilder.Build(app));
             midiRescanTimer += dt;

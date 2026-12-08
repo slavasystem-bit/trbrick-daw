@@ -13,10 +13,12 @@
 // bookkeeping is guarded by mu_; the engine is called AFTER mu_ is released, under the scene lock (the same lock the screen holds
 // when it replaces a patch, so a note never reads a patch that is half written). Lock order is therefore never mu_ -> scene lock,
 // and the screen may call SetTarget / Panic while it holds the scene lock. Nothing here runs on the audio thread.
+#include "app/NoteRec.h"
 #include "core/AudioEngine.h"
 #include "core/Chords.h"
 #include "core/Sequencer.h"
 #include "core/Types.h"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -127,6 +129,9 @@ public:
 
     // Once at start (before any key): where a chord through PLAY is queued (Kind::ChordLive). Null = such chords are only auditioned.
     void SetSequencer(Sequencer* s) { seq_ = s; }
+    // Once at start: REC MIDI (app/NoteRec.h). While it is armed and the loop plays, every sound a key starts or ends is also
+    // handed to it, in the same scene lock as the sound (so its place is where the sound starts). Null = nothing is recorded.
+    void SetRecorder(NoteRecorder* r) { rec_ = r; }
     // For tests and the info line.
     int HeldCount() { std::lock_guard<std::mutex> lk(mu_); return heldN_; }
     KeyTarget Target() { std::lock_guard<std::mutex> lk(mu_); return target_; }
@@ -261,10 +266,35 @@ private:
                     break;
                 case Kind::None: break;
             }
+            if (rec_ && seq_ && rec_->armed.load(std::memory_order_relaxed) && seq_->IsPlaying()) Record(a);
         }
+    }
+    // REC MIDI: what this sound means for the pattern (under the scene lock, so the sequencer's place is read safely; no allocation).
+    void Record(const Action& a) {
+        NoteRecEvent e;
+        switch (a.kind) {
+            case Kind::Drum:      e.kind = NoteRecEvent::Hit; break;
+            case Kind::Sampler:   e.kind = NoteRecEvent::Hit; e.note = static_cast<int8_t>(a.note); break;   // one-shot: no key up, one step long
+            case Kind::SynthOn:   e.kind = NoteRecEvent::On; e.note = static_cast<int8_t>(a.note); break;
+            case Kind::ChordOn:   e.kind = NoteRecEvent::On; break;
+            case Kind::ChordLive: e.kind = NoteRecEvent::OnBeat; break;
+            case Kind::SynthOff:
+            case Kind::ChordOff:  e.kind = NoteRecEvent::Off; break;
+            case Kind::None:      return;
+        }
+        if (a.kind == Kind::ChordOn || a.kind == Kind::ChordLive) {
+            e.count = static_cast<uint8_t>(std::clamp(a.count, 0, kMaxChordVoices));
+            std::memcpy(e.notes, a.notes, sizeof e.notes);
+        }
+        e.track = static_cast<int8_t>(a.track);
+        e.vel = static_cast<uint8_t>(std::clamp(static_cast<int>(a.vel * 127.0f + 0.5f), 1, 127));
+        e.pattern = seq_->PlayPatternIndex();
+        e.tick = seq_->TickPosNow();
+        rec_->Push(e);
     }
 
     Sequencer* seq_ = nullptr;                // set once before the MIDI thread starts (SetSequencer)
+    NoteRecorder* rec_ = nullptr;             // set once before the MIDI thread starts (SetRecorder)
     std::mutex runMu_;                        // one key at a time from press to sound (taken before mu_ and the scene lock)
     std::mutex mu_;                           // the fields below
     KeyTarget target_;

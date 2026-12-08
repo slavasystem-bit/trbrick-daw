@@ -545,6 +545,12 @@ public:
     int GlobalTick() const { return globalTick_; }
     int ChordLoopPos(int len) const { return ChordStepIndex(globalTick_, std::max(1, len)); }   // v44.43: where the chord loop is, for the CHORD LAB playhead
     int StepForTrack(int trackIndex) const;
+    // REC MIDI (app/NoteRec.h). Call under the scene lock (between two audio blocks): where the next block starts, in ticks of the
+    // playing scene, with the part of the tick already rendered. A sound started now is heard from exactly there.
+    double TickPosNow() const;
+    // The same place in the steps of track `trackIndex` (its own grid and length): step k of its loop starts at k (taken modulo
+    // *lenOut, the loop in its steps); *ratioOut = its steps per scene tick (to turn a held time into a note length).
+    double TrackStepPos(int trackIndex, double tickPos, int* lenOut, double* ratioOut) const;
     // Step conditions: which pass of its loop the track is on now (0 = the first pass after PLAY / the scene's launch; in song mode the
     // brick's repeats count). Read by the UI like StepForTrack.
     int PassForTrack(int trackIndex) const;
