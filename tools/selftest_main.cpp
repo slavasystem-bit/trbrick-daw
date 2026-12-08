@@ -10082,6 +10082,7 @@ int main(int argc, char** argv) {
 
             // in use: a knob turn sends its picture with the next update, at most one per kPicGap, the last one always
             dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); });
+            dk.SetOverview(false);   // these checks are about the pictures and the text screen at rest (the overview: below)
             app.seqCursorTrack = kNumDrumTracks;
             app.EditedPatch(false, 0).engineType = SynthEngineType::Subtractive;
             dk.Update(app, 300.0); sent.clear();
@@ -10140,6 +10141,37 @@ int main(int argc, char** argv) {
                 bpp.filter24 = false;
                 bool differ = false; for (int y = 0; y < lk::kScreenH; ++y) for (int x = 0; x < lk::kScreenW; ++x) if (s12.Get(x, y) != s24.Get(x, y)) differ = true;
                 check(differ, "launchkey picture: a 24 dB synth filter is drawn steeper, like the panel");
+            }
+            {   // the knob overview (approved mockup launchkey_knob_overview, 2026-12-08): the screen at rest on the instruments pad page
+                check(lk::ShortName("FILTER") == "FILT" && lk::ShortName("PAN DEPTH") == "PDEP" && lk::ShortValue("2.4 kHz") == "2.4K" && lk::ShortValue("800 Hz") == "800" &&
+                      lk::ShortValue("320 ms") == "320MS" && lk::ShortValue("+12.5 dB") == "+12DB" && lk::ShortValue("1.00 Hz") == "1.0HZ" && lk::ShortValue("12.50 Hz") == "12.5",
+                      "launchkey overview: 4-letter names, values in 5 characters");
+                lk::Bitmap ov; std::array<lk::OverviewCell, 8> cells; cells[0] = {"FILT", "2.4K", 0.6f, true};
+                lk::DrawOverview(ov, "BASS", "KNOBS 1", cells);
+                check(ov.Get(2, 22) && ov.Get(10, 22) && !ov.Get(30, 22) && ov.Get(1, 21), "launchkey overview: knob 1's bar fills with its value");
+                app.seqCursorTrack = kNumDrumTracks;
+                dk.SetOverview(true);
+                const int ov0 = dk.OverviewsSent();
+                sent.clear(); dk.Update(app, 450.0);
+                check(dk.OverviewsSent() == ov0 + 1 && pictures() == 1, "launchkey overview: the instruments page shows the 8 knobs at rest");
+                sent.clear(); dk.Update(app, 450.5);
+                check(pictures() == 0, "launchkey overview: sent again only when something changes");
+                sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 451.0); dk.Update(app, 451.0);
+                lk::Bitmap fp; lk::KnobPicture(app, kNumDrumTracks, 0, fp);
+                bool fsent = false; for (const Bytes& b : sent) if (b == lk::BitmapMessage(0x20, fp)) fsent = true;
+                check(fsent && dk.PictureHeld(), "launchkey overview: turning a knob shows its own picture (the person, 2026-12-08)");
+                for (int i = 1; i <= 40; ++i) dk.Update(app, 451.0 + i * 0.05);
+                check(!dk.PictureHeld() && dk.OverviewsSent() == ov0 + 2, "launchkey overview: 1.5 s later the overview is back, with the new value");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 454.0);
+                sent.clear(); for (int i = 1; i <= 40; ++i) dk.Update(app, 454.0 + i * 0.05);
+                check(dk.OverviewsSent() >= ov0 + 3, "launchkey overview: FUNC draws the next page's overview");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 457.0); dk.Handle(cc(lk::kFunctionCc, 127), app, 457.1);   // EQ, then knobs 1
+                dk.Handle(cc(lk::kPageDownCc, 127), app, 458.0);
+                sent.clear(); for (int i = 1; i <= 40; ++i) dk.Update(app, 458.0 + i * 0.05);
+                bool live = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) live = true;
+                check(live, "launchkey overview: the LIVE pad page keeps its text screen");
+                dk.Handle(cc(lk::kPageUpCc, 127), app, 461.0); dk.Update(app, 462.0);
+                dk.SetOverview(false);
             }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
             sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 510.0); dk.Update(app, 510.0);
