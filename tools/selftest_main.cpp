@@ -10165,6 +10165,13 @@ int main(int argc, char** argv) {
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 454.0);
                 sent.clear(); for (int i = 1; i <= 40; ++i) dk.Update(app, 454.0 + i * 0.05);
                 check(dk.OverviewsSent() >= ov0 + 3, "launchkey overview: FUNC draws the next page's overview");
+                { bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
+                  check(!temp, "launchkey overview: FUNC shows no text screen, the 8 knobs at once (the person, 2026-12-08)"); }
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 455.0);   // EQ: its 8 knobs, not the held curve
+                sent.clear(); for (int i = 1; i <= 10; ++i) dk.Update(app, 455.0 + i * 0.05);
+                check(!dk.PictureHeld() && dk.OverviewsSent() >= ov0 + 4, "launchkey overview: the EQ page shows its 8 knobs too");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 456.0);   // back to knobs 1
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 457.0);   // knobs 2 again, for the steps below
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 457.0); dk.Handle(cc(lk::kFunctionCc, 127), app, 457.1);   // EQ, then knobs 1
                 dk.Handle(cc(lk::kPageDownCc, 127), app, 458.0);
                 sent.clear(); for (int i = 1; i <= 40; ++i) dk.Update(app, 458.0 + i * 0.05);
