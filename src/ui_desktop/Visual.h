@@ -54,6 +54,13 @@ constexpr ImU32 kLiveOn     = IM_COL32(94, 209, 122, 255);
 constexpr ImU32 kArmedTint   = IM_COL32(240, 184, 74, 46);
 constexpr ImU32 kDangerBtn   = IM_COL32(74, 33, 33, 255);     // a button that forgets things (RESET ALL)
 constexpr ImU32 kDangerBtnHi = IM_COL32(102, 43, 43, 255);
+// A Launchkey pad's own colour 1..8 in MIDI Map > PAD PAGES (the palette entries LaunchkeyDaw lights): red, orange, yellow, green,
+// blue, purple, pink, white.
+inline ImU32 PadSwatch(int colour) {
+    static const ImU32 k[8] = {IM_COL32(232, 76, 60, 255), IM_COL32(242, 150, 50, 255), IM_COL32(236, 224, 80, 255), IM_COL32(80, 200, 110, 255),
+                               IM_COL32(70, 140, 240, 255), IM_COL32(160, 110, 240, 255), IM_COL32(240, 120, 184, 255), IM_COL32(230, 232, 238, 255)};
+    return k[(colour < 1 ? 1 : colour > 8 ? 8 : colour) - 1];
+}
 // The same roles as ImVec4 for ImGui style colours (PushStyleColor, TextColored, ToggleColors).
 constexpr ImVec4 V4(ImU32 c) {
     return ImVec4(static_cast<float>((c >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f, static_cast<float>((c >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,

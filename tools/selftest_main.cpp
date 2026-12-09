@@ -10029,6 +10029,14 @@ int main(int argc, char** argv) {
                 check(std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kLfoXSlot0 + 2)) == "FILTER" && std::string(lk::PanelTabFor(lk::KnobOwner::Chord, lk::kLfoXSlot0 + 2)) == "FILTER" &&
                       std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 2)) == "ENV + LFO",
                       "launchkey: FLT ENV (ENV AMT) stays on the FILTER tab; the sampler's DECAY there stays ENV + LFO");
+                {   // sem 2026-12-09: the sampler's FLT ENV can go on a knob too (its LFO page's knob 8)
+                    const float fe0 = app.CurrentPattern().samplerPatch.filterEnv;
+                    const lk::Knob fk = lk::ReadKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5);
+                    lk::TurnKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5, 10);
+                    check(fk.active && std::string(fk.name) == "FLT ENV" && app.CurrentPattern().samplerPatch.filterEnv > fe0 &&
+                          std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 5)) == "FILTER", "launchkey: the sampler's FLT ENV is a knob (FILTER tab)");
+                    lk::TurnKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5, -10);
+                }
                 midimap::G().wantPanelTab.clear();
                 app.activeTab = 1; app.uiTabRequest = 0;
                 dk.Handle(cc(lk::kPageDownCc, 127), app, 34.4805);
@@ -10724,6 +10732,55 @@ int main(int argc, char** argv) {
                 lp.lfoShape = Waveform::Square; lk::KnobPicture(app, kNumDrumTracks, lk::kLfoXSlot0, b);
                 check(a.Pack() != b.Pack(), "launchkey: the LFO SHAPE picture changes with the wave (square is not drawn as a sine)");
                 lp.lfoShape = was;
+            }
+            {   // the person's own pad pages (approved mockup launchkey_pad_layout, sem 2026-12-09)
+                using PK = ll::PadKind;
+                const std::vector<ll::PadPage> sp = ll::StandardPadPages();
+                check(sp.size() == 4 && sp[0].pads[6].kind == PK::RecMidi && sp[0].pads[8].kind == PK::Select && sp[0].pads[8].arg == 6 && sp[1].pads[7].kind == PK::Fill &&
+                      sp[2].pads[9].kind == PK::Chords && sp[2].pads[9].arg == 1 && sp[3].seq, "pad pages: the program's own pages as jobs (INSTRUMENTS, LIVE, SCENES, SEQ)");
+                ll::Layouts pl; pl.list.push_back(ll::NewLayout("PADS")); pl.current = 0;
+                ll::PadPage my; my.name = "MY PERFORM";
+                ll::AssignPad(my, 0, PK::Stutter, 0); my.pads[0].hold = true; my.pads[0].colour = 1; my.pads[0].name = "STUT";
+                ll::AssignPad(my, 1, PK::Select, kNumDrumTracks);
+                ll::AssignPad(my, 2, PK::KnobPage, 1);
+                ll::AssignPad(my, 3, PK::Mute, 0);
+                ll::PadPage seqp; seqp.name = "SEQ"; seqp.seq = true;
+                pl.list[0].padPages = {my, seqp};
+                ll::Layouts pb; pb.Parse(pl.Serialize());
+                check(pb.list.size() == 1 && pb.list[0].padPages.size() == 2 && pb.list[0].padPages[0] == my && pb.list[0].padPages[1].seq,
+                      "pad pages: saved and read back (job, HOLD, colour, name, the SEQ page)");
+                { ll::Layouts old; old.Parse("current\t0\nlayout\tOLD\n"); check(old.list.size() == 1 && old.list[0].padPages.empty(), "pad pages: a file from before keeps the program's own pads"); }
+                { ll::Layouts bad; bad.Parse("layout\tX\npadpage\t0\t0\tP\npad\t3\t99\t0\t0\t0\t\npad\t40\t1\t0\t0\t0\t\npad\t2\t1\t77\t1\t12\tAB\n");
+                  const ll::Pad& b2 = bad.list[0].padPages[0].pads[2];
+                  check(bad.list[0].padPages[0].pads[3].kind == PK::None && b2.kind == PK::Select && b2.arg == 10 && !b2.hold && b2.colour == ll::kPadColours,
+                        "pad pages: a broken line is skipped or clamped (unknown job, pad 40, instrument 77, HOLD on SELECT, colour 12)"); }
+                ll::G().layouts = pl;
+                app.seqCursorTrack = 0; dl.Update(app, 2010.0);
+                check(dl.CustomPads() && dl.CustomPadPage() != nullptr && dl.CustomPadPage()->name == "MY PERFORM" && dl.PadLayer() == 4, "pad pages: the layout's first pad page is on the pads");
+                dl.Handle(note(lk::kPadTop0 + 1, 100), app, 2010.1); dl.Handle(note(lk::kPadTop0 + 1, 0), app, 2010.15);
+                check(app.seqCursorTrack == kNumDrumTracks, "pad pages: a SELECT BASS pad selects the bass");
+                app.engine.GetMixer().repeaterWantOn = false;
+                dl.Handle(note(lk::kPadTop0 + 0, 100), app, 2010.2);
+                check(app.engine.GetMixer().repeaterWantOn, "pad pages: a HOLD STUTTER pad: on while held");
+                dl.Handle(note(lk::kPadTop0 + 0, 0), app, 2010.3);
+                check(!app.engine.GetMixer().repeaterWantOn, "pad pages: a HOLD STUTTER pad: off at the release");
+                dl.Handle(note(lk::kPadTop0 + 2, 100), app, 2010.4);
+                check(dl.CustomPage() != nullptr && dl.CustomIndex() == 1, "pad pages: GO TO KNOB PAGE 2 puts the knobs on the second page of the ring");
+                { lk::Bitmap pic; dl.DrawPadsFor(app, pic, 2010.5); lk::Bitmap empty; std::array<lk::PadCell, 16> none; lk::DrawPadPage(empty, "MY PERFORM", "", none, false);
+                  check(pic.Pack() != empty.Pack(), "pad pages: the page's picture shows its pads"); }
+                dl.Handle(cc(lk::kPageDownCc, 127), app, 2010.6);
+                check(dl.SeqPage() && dl.CustomPadIndex() == 1, "pad pages: the pad arrow down = the next page (SEQ)");
+                dl.Handle(cc(lk::kPageDownCc, 127), app, 2010.7);
+                check(dl.CustomPads() && dl.CustomPadIndex() == 0, "pad pages: after the last page the arrow goes round to the first");
+                dl.Handle(cc(lk::kPageUpCc, 127), app, 2010.8);
+                check(dl.SeqPage(), "pad pages: the arrow up goes back (round)");
+                ll::G().layouts.list[0].padPages[0].hidden = true; ll::G().layouts.list[0].padPages[1].hidden = true; ++ll::G().version;
+                dl.Update(app, 2011.0);
+                check(!dl.CustomPads() && dl.CustomPadPage() == nullptr, "pad pages: every page hidden = the program's own pads");
+                ll::G().layouts = ll::Layouts{};
+                dl.Update(app, 2011.1);
+                check(!dl.CustomPads(), "pad pages: STANDARD = the program's own pads again");
+                app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2011.2);
             }
             ll::G().layouts.current = -1; dl.Update(app, 2003.0);
             check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");

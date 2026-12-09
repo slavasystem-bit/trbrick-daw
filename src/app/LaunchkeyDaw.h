@@ -191,7 +191,7 @@ inline bool IsLfoSlot(int k) { return k >= kLfoSlot0 && k < kKnobSlots; }
 constexpr int kArpSlot0 = kKnobSlots, kArpKnobs = 6;
 inline bool IsArpSlot(int k) { return k >= kArpSlot0 && k < kArpSlot0 + kArpKnobs; }
 // FUNC's LFO and SONG pages (approved mockup launchkey_lfo_live, 2026-12-09). The LFO page = LFO RATE / DEPTH (slots 24, 25) and
-// these 6: SHAPE, TARGET, then FLT ENV, GLIDE, DETUNE, SUB on a synth / the chord (the sampler: DECAY, SUSTAIN, RELEASE). The SONG
+// these 6: SHAPE, TARGET, then FLT ENV, GLIDE, DETUNE, SUB on a synth / the chord (the sampler: DECAY, SUSTAIN, RELEASE, FLT ENV). The SONG
 // page = BPM, SWING, KEY, SCALE of the scene / project. Past the ARP slots: the screen editor never sees them.
 constexpr int kLfoXSlot0 = kArpSlot0 + kArpKnobs, kLfoXKnobs = 6;
 constexpr int kSongSlot0 = kLfoXSlot0 + kLfoXKnobs, kSongKnobs = 4;
@@ -229,7 +229,7 @@ inline const char* PanelTabFor(KnobOwner o, int k) {
     if (IsSongSlot(k) || IsProjectSlot(k)) return "";   // the header's BPM / SWING / KEY, the master: no instrument tab
     if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
-    if (k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
+    if ((k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) || (k == kLfoXSlot0 + 5 && o == KnobOwner::Sampler)) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
     if (k >= 24) return "ENV + LFO";
     if (o == KnobOwner::Drum) return "VOICE";
     if (k < 2) return "FILTER";
@@ -319,17 +319,17 @@ inline Knob ReadExtra(AppState& app, int track, int k) {
     const KnobOwner o = OwnerOf(std::clamp(track, 0, kNumTracks - 1));
     if (o == KnobOwner::Drum) { static const char* kD[kLfoXKnobs] = {"SHAPE", "TARGET", "FLT ENV", "GLIDE", "DETUNE", "SUB"}; r.name = kD[i]; return r; }   // drums: no LFO
     if (o == KnobOwner::Sampler) {
-        static const char* kNames[kLfoXKnobs] = {"SHAPE", "TARGET", "DECAY", "SUSTAIN", "RELEASE", "-"};
+        static const char* kNames[kLfoXKnobs] = {"SHAPE", "TARGET", "DECAY", "SUSTAIN", "RELEASE", "FLT ENV"};   // FLT ENV: sem 2026-12-09
         const SamplerPatch& sp = pat.samplerPatch;
         r.name = kNames[i];
-        r.active = i < 5;
+        r.active = true;
         switch (i) {
             case 0: r.norm = sp.lfoShape / 3.0f; r.text = SamplerLfoShapeName(sp.lfoShape); break;
             case 1: r.norm = sp.lfoTarget / 3.0f; r.text = SamplerLfoTargetName(sp.lfoTarget); break;
             case 2: r.norm = SqrtNorm(sp.envDecay, 4.0f); r.text = Ms(sp.envDecay); break;
             case 3: r.norm = sp.sustain; r.text = Pct(sp.sustain); break;
             case 4: r.norm = SqrtNorm(sp.release, kSamplerReleaseEnd); r.text = sp.release >= kSamplerReleaseEnd ? std::string("END") : Ms(sp.release); break;
-            default: break;
+            default: r.norm = sp.filterEnv; r.text = Pct(sp.filterEnv); break;
         }
         return r;
     }
@@ -377,6 +377,7 @@ inline bool TurnExtra(AppState& app, int track, int k, int delta) {
             case 1: sp.lfoTarget = static_cast<uint8_t>(wrap(sp.lfoTarget + dir, kNumSamplerLfoTargets)); break;
             case 2: sp.envDecay = std::clamp(SqrtFrom(n, 4.0f), 0.005f, 4.0f); break;
             case 3: sp.sustain = n; break;
+            case 5: sp.filterEnv = n; break;
             default: sp.release = n >= 0.999f ? kSamplerReleaseEnd : std::clamp(SqrtFrom(n, kSamplerReleaseEnd), 0.005f, kSamplerReleaseEnd * 0.98f); break;
         }
         app.PutSampleTarget(-1, sp);
@@ -954,6 +955,67 @@ inline void DrawScenes(Bitmap& bm, const std::string& title, const std::string& 
     }
 }
 
+// ---- the person's own pad pages (approved mockup launchkey_pad_layout, sem 2026-12-09; LaunchkeyLayout.h) ----
+// A pad's own colour 1..8 (0 = AUTO) on the palette: red, orange, yellow, green, blue, purple, pink, white; its dim shade = +2.
+inline int PadPalette(int colour) { static const int k[lklayout::kPadColours] = {5, 9, 13, 21, 45, 53, 57, 3}; return k[std::clamp(colour, 1, lklayout::kPadColours) - 1]; }
+inline int PadDim(int c) { return c == kWhite ? kDimWhite : c == kOff ? kOff : c + 2; }
+inline const char* PadKindName(lklayout::PadKind k) {
+    static const char* n[static_cast<int>(lklayout::PadKind::Count)] = {"-", "SELECT", "MUTE", "SOLO", "SCENE", "CHORDS", "REC MIDI", "LFO ON/OFF", "PRESET LIST",
+                                                                         "NEXT SOUND", "FILL", "NEXT FILL", "RISER", "NEXT RISER", "STUTTER", "DROP", "PLAY STOP",
+                                                                         "UNDO", "REDO", "RANDOM APPLY", "KNOB PAGE", "LAYOUT"};
+    return n[std::clamp(static_cast<int>(k), 0, static_cast<int>(lklayout::PadKind::Count) - 1)];
+}
+// The two short lines of a pad on the pad page's picture (2 + 2 letters): the person's name, else the job's.
+inline void PadShort(const lklayout::Pad& p, std::string& top, std::string& bot) {
+    using K = lklayout::PadKind;
+    if (!p.name.empty()) { top = p.name.substr(0, 2); bot = p.name.size() > 2 ? p.name.substr(2, 2) : std::string(); return; }
+    static const char* kTr[kNumTracks] = {"KI", "SN", "CL", "CH", "OH", "PR", "BA", "S2", "S3", "CD", "SM"};
+    const int a = p.arg;
+    bot.clear();
+    switch (p.kind) {
+        case K::None: top = "-"; return;
+        case K::Select: top = kTr[std::clamp(a, 0, kNumTracks - 1)]; return;
+        case K::Mute: top = "M"; bot = kTr[std::clamp(a, 0, kNumTracks - 1)]; return;
+        case K::Solo: top = "S"; bot = kTr[std::clamp(a, 0, kNumTracks - 1)]; return;
+        case K::Scene: top = std::to_string(a + 1); return;
+        case K::Chords: top = "C" + std::to_string(a + 1); return;
+        case K::RecMidi: top = "RE"; bot = "C"; return;
+        case K::Lfo: top = "LF"; bot = "O"; return;
+        case K::PresetList: top = "PR"; bot = "ES"; return;
+        case K::NextSound: top = "NX"; bot = "SN"; return;
+        case K::Fill: top = "FI"; bot = "LL"; return;
+        case K::NextFill: top = "NX"; bot = "FI"; return;
+        case K::Riser: top = "RI"; bot = "SE"; return;
+        case K::NextRiser: top = "NX"; bot = "RI"; return;
+        case K::Stutter: top = "ST"; bot = "UT"; return;
+        case K::Drop: top = "DR"; bot = "OP"; return;
+        case K::PlayStop: top = "PL"; bot = "AY"; return;
+        case K::Undo: top = "UN"; bot = "DO"; return;
+        case K::Redo: top = "RE"; bot = "DO"; return;
+        case K::Apply: top = "AP"; bot = "LY"; return;
+        case K::KnobPage: top = "K" + std::to_string(a + 1); return;
+        case K::LayoutPick: top = "L" + std::to_string(a + 1); return;
+        default: top = "?"; return;
+    }
+}
+struct PadCell { std::string top, bot; bool on = false, pending = false, empty = true; };
+// The pad page's picture at rest: 2 rows of 8 cells (like the pads), 2 + 2 letters each, a pad that is on drawn inverted.
+inline void DrawPadPage(Bitmap& bm, const std::string& title, const std::string& right, const std::array<PadCell, 16>& c, bool blink) {
+    bm.Clear();
+    DrawText(bm, 0, 0, title.substr(0, 13));
+    DrawText(bm, kScreenW - TextWidth(right), 0, right);
+    for (int x = 0; x < kScreenW; x += 2) bm.Set(x, 9);
+    for (int i = 0; i < 16; ++i) {
+        const PadCell& s = c[static_cast<size_t>(i)];
+        const int cx = (i % 8) * 16, cy = i < 8 ? 12 : 39;
+        bm.Rect(cx + 1, cy, cx + 14, cy + 23);
+        if (s.empty) { DrawText(bm, cx + 5, cy + 8, "-"); continue; }
+        DrawText(bm, cx + 8 - TextWidth(s.top) / 2, cy + 3, s.top);
+        if (!s.bot.empty()) DrawText(bm, cx + 8 - TextWidth(s.bot) / 2, cy + 13, s.bot);
+        if (s.on || (s.pending && blink)) for (int y = cy; y <= cy + 23; ++y) for (int x = cx + 1; x <= cx + 14; ++x) bm.Put(x, y, !bm.Get(x, y));
+    }
+}
+
 } // namespace lk
 
 class LaunchkeyDaw {
@@ -1022,6 +1084,30 @@ public:
         track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const int g = LayoutGroup(track_);
         if (g != layoutGroup_) { layoutGroup_ = g; custom_ = 0; }
+        SyncPads();
+    }
+    // The person's pad pages (approved mockup launchkey_pad_layout, sem 2026-12-09): a layout with pad pages = ▲ / ▼ go round
+    // them (top to bottom, hidden ones skipped); nullptr = the program's own pad pages. Pad mode 4 = a page of jobs, a SEQ page = 3.
+    const lklayout::PadPage* CustomPadPage() const {
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        if (l == nullptr || l->padPages.empty()) return nullptr;
+        const std::vector<int> ring = lklayout::PadRing(l->padPages);
+        if (ring.empty()) return nullptr;
+        return &l->padPages[static_cast<size_t>(ring[static_cast<size_t>(std::clamp(customPad_, 0, static_cast<int>(ring.size()) - 1))])];
+    }
+    int CustomPadIndex() const { return customPad_; }
+    bool CustomPads() const { return padMode_ == 4; }
+    // The pad mode follows the chosen layout (a layout picked or edited in the window, or STANDARD again).
+    void SyncPads() {
+        if (const lklayout::PadPage* pp = CustomPadPage()) {
+            const int want = pp->seq ? 3 : 4;
+            if (!padsCustom_) { padsCustom_ = true; customPad_ = 0; pp = CustomPadPage(); }
+            const int w = pp != nullptr && pp->seq ? 3 : want;
+            if (padMode_ != w) { padMode_ = w; seqHeld_ = -1; browse_.kind = 0; restText_.clear(); overviewSent_.clear(); }
+        } else if (padsCustom_) {
+            padsCustom_ = false; customPad_ = 0;
+            padMode_ = 0; seqHeld_ = -1; restText_.clear(); overviewSent_.clear();   // the program's own pads, from the first page
+        }
     }
     // The person's name of knob slot `slot` on the page in use ("" = none).
     // The page in use first; else the same job on another page of the group (the Arp button's knobs: the names the person gave them
@@ -1229,6 +1315,21 @@ public:
             SetKnobPage(app, page, now);
             return;
         }
+        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc) && CustomPadPage() != nullptr) {
+            // the person's pad pages: the next one down (▼) / up (▲), round
+            const lklayout::Layout* l = lklayout::G().layouts.Cur();
+            const int n = static_cast<int>(lklayout::PadRing(l->padPages).size());
+            ReleaseHolds(app, now);
+            customPad_ = (std::clamp(customPad_, 0, n - 1) + (m.d1 == lk::kPageDownCc ? 1 : n - 1)) % n;
+            const lklayout::PadPage* pp = CustomPadPage();
+            padMode_ = pp->seq ? 3 : 4;
+            browse_.kind = 0; seqHeld_ = -1;
+            restText_.clear();
+            DropPicture();
+            app.SetStatus("LAUNCHKEY PADS " + pp->name + " (" + std::to_string(customPad_ + 1) + " OF " + std::to_string(n) + ", " + l->name + ")");
+            if (!overviewOn_) TempScreen("PADS = " + pp->name, l->name, now);
+            return;
+        }
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc)) {
             // The pad arrows = what the pads do (the person, 2026-12-07): instruments -> (down) the LIVE mutes, fill and riser -> (down)
             // scenes and chords; up goes back
@@ -1282,6 +1383,23 @@ public:
             hum_.Forget();
             return;
         }
+        if (CustomPads() && (type == 0x90 || type == 0x80) && PadOf(m.d1) >= 0) {   // the person's pad page: the pad's job
+            const int pad = PadOf(m.d1);
+            const bool press = type == 0x90 && m.d2 > 0;
+            if (!press) {   // HOLD: off again at the release
+                if (holdOn_[static_cast<size_t>(pad)]) { holdOn_[static_cast<size_t>(pad)] = false; if (PadOn(app, holdJob_[static_cast<size_t>(pad)])) RunPad(app, holdJob_[static_cast<size_t>(pad)], now); }
+                return;
+            }
+            const lklayout::PadPage* pp = CustomPadPage();
+            if (pp == nullptr) return;
+            const lklayout::Pad job = pp->pads[static_cast<size_t>(pad)];
+            if (job.hold && lklayout::PadCanHold(job.kind)) {
+                if (!PadOn(app, job)) { RunPad(app, job, now); holdOn_[static_cast<size_t>(pad)] = true; holdJob_[static_cast<size_t>(pad)] = job; }
+                return;
+            }
+            RunPad(app, job, now);
+            return;
+        }
         if (type == 0x90 && m.d2 > 0 && MuteMode()) {   // the pad arrow down once: the LIVE panel's mute bars, fill and riser
             const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
             if (const int t = lk::PadTrack(pad); t >= 0) {   // like a click on the instrument's bar (NEXT BAR may queue it; a coming scene's own mutes)
@@ -1289,50 +1407,19 @@ public:
                 app.LiveSwitch(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t));
                 return;
             }
-            if (pad == 6) {   // the next fill (like > beside FILL): RANDOM, then the drum breaks; or the next own fill sample
-                if (app.liveFillSampleMode) app.StepLiveFill(1);
-                else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = (std::clamp(app.rndBreakIndex, 0, n - 1) + 1) % n; }
-                TempScreen("FILL", lk::Upper(FillName(app)), now);
-            } else if (pad == 7) {   // FILL (a second press while queued cancels, like the button)
-                if (app.LiveFillPending()) app.CancelLiveFill(); else app.ArmLiveFill();
-            } else if (pad == 14) {   // the next riser (like > beside RISER)
-                app.StepLiveRiser(1);
-                TempScreen("RISER", lk::Upper(RiserName(app)), now);
-            } else if (pad == 15) {   // RISER
-                if (app.sequencer.IsRiserPending()) app.CancelPendingRiser(); else app.TriggerRiser();
-            }
+            LivePad(app, pad, now);
             return;
         }
         if (type == 0x90 && m.d2 > 0 && padMode_ == 0) {   // a pad selects its instrument
             const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
             if (pad == lk::kRecMidiPad) { ToggleRecMidi(app, now); return; }   // REC MIDI, like the Rec button
-            if (pad == lk::kLfoPad) {   // the selected instrument's LFO on / off
-                const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
-                if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
-                app.PushUndo();
-                const int on = lk::ToggleLfo(app, track, lfoLast_[static_cast<size_t>(track)]);
-                app.SetStatus(std::string("LAUNCHKEY LFO ") + (on ? "ON" : "OFF") + ": " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)])) +
-                              (on ? ". RATE / DEPTH: ENV + LFO TAB" : ""));
-                TempScreen(on ? "LFO ON" : "LFO OFF", "", now);
-                return;
-            }
+            if (pad == lk::kLfoPad) { LfoPad(app, now); return; }   // the selected instrument's LFO on / off
             if (pad == lk::kBrowseListPad || pad == lk::kBrowseItemPad) { StepBrowse(app, pad == lk::kBrowseListPad ? 1 : 2, now); return; }
-            const int t = lk::PadTrack(pad);
-            if (t >= 0) {
-                browse_.kind = 0;   // another instrument: a waiting choice is dropped
-                app.seqCursorTrack = t;
-                app.detailOpen = true;   // its sound controls come up in the DAW
-                app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(t)])));
-            }
+            if (const int t = lk::PadTrack(pad); t >= 0) SelectTrack(app, t);
             return;
         }
         if (type == 0x90 && m.d2 > 0) {   // the scenes page: scenes and chords
-            if (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) {
-                const int scene = m.d1 - lk::kPadTop0;
-                if (app.sequencer.IsSongModeActive()) { app.SelectScenePad(scene, false, false); desktop::LaunchOrSwitchScene(app, scene); }   // like a click in CHAIN
-                else app.ScenePadInput(scene, AppState::PadGesture::Click);
-                return;
-            }
+            if (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) { ScenePad(app, m.d1 - lk::kPadTop0); return; }
             if (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) {
                 app.LaunchChordScene(m.d1 - lk::kPadLow0);
                 return;
@@ -1401,7 +1488,15 @@ public:
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
-        if (MuteMode()) {   // the LIVE mutes: an instrument's colour while it plays, off when muted, flashing while a switch waits for the bar
+        if (CustomPads()) {   // the person's pad page: each pad's job
+            const lklayout::PadPage* pp = CustomPadPage();
+            for (int pad = 0; pad < 16; ++pad) {
+                const int note = pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8;
+                int col = lk::kOff; bool flash = false;
+                if (pp != nullptr) PadLight(app, pp->pads[static_cast<size_t>(pad)], sel, col, flash);
+                Light(pad, note, col, flash);
+            }
+        } else if (MuteMode()) {   // the LIVE mutes: an instrument's colour while it plays, off when muted, flashing while a switch waits for the bar
             AppState::ArmScope arm(app, app.ArmedScene());   // like the LIVE panel: a coming scene's own mutes
             const int scene = app.project.currentPattern;
             const bool anySolo = app.SwAnySolo(-1);
@@ -1517,7 +1612,11 @@ public:
             if (app.project.chordBankOn) std::snprintf(l3, sizeof l3, "LOW  CHORD > %d", std::clamp(sq.ChordSceneCur(), 0, kNumChordScenes - 1) + 1);
             else std::snprintf(l3, sizeof l3, "LOW  CHORDS 1-8");
         }
-        if (lkscreens::G().screens.rest[static_cast<size_t>(std::clamp(padMode_, 0, 2))].Changed())   // the screen editor: the person's lines
+        if (CustomPads()) {   // the person's pad page (text screen only with the pictures off)
+            const lklayout::PadPage* pp = CustomPadPage();
+            line1 = "PADS " + (pp != nullptr ? pp->name : std::string());
+        }
+        if (padMode_ <= 2 && lkscreens::G().screens.rest[static_cast<size_t>(std::clamp(padMode_, 0, 2))].Changed())   // the screen editor: the person's lines
             { std::string a2 = l2, a3 = l3; lkscreens::Rest(lkscreens::G(), padMode_, Tokens(app), line1, a2, a3);
               std::snprintf(l2, sizeof l2, "%s", a2.c_str()); std::snprintf(l3, sizeof l3, "%s", a3.c_str()); }
         if (arpOn_) {   // the mockup's ARP screen: CHORD + mode, rate / order / octaves, gate / smooth
@@ -1530,14 +1629,14 @@ public:
         // of the page; a turned knob shows its own picture for a moment, then the overview comes back (the person, 2026-12-08). The
         // instruments page has no text screen at rest any more (the person, 2026-12-08: remove the text screens); old saved lines
         // for it are ignored.
-        if (OverviewOn() || LiveScreenOn() || ScenesScreenOn() || SeqScreenOn()) {
+        if (OverviewOn() || LiveScreenOn() || ScenesScreenOn() || SeqScreenOn() || PadsScreenOn()) {
             if (heldTrack_ >= 0 && holdUntil_ < 0.0 && picKnob_ < 0 && resendKnob_ < 0 && now - knobAt_ > kOverviewBack) heldTrack_ = -1;
             if (heldTrack_ < 0 && picKnob_ < 0 && now - picAt_ >= kPicGap) {
                 lk::Bitmap bm;
                 // FUNC on the LIVE / scenes pages: the new knob page's 8 knobs for a moment, then the page's own screen (the person, 2026-12-09)
                 if (now < peekUntil_) DrawOverviewFor(app, knobTitle, bm);
                 else if (LiveScreenOn()) DrawLiveFor(app, bm); else if (ScenesScreenOn()) DrawScenesFor(app, bm, now);
-                else if (SeqScreenOn()) DrawSeqFor(app, bm); else DrawOverviewFor(app, knobTitle, bm);
+                else if (SeqScreenOn()) DrawSeqFor(app, bm); else if (PadsScreenOn()) DrawPadsFor(app, bm, now); else DrawOverviewFor(app, knobTitle, bm);
                 const lk::Bytes msg = lk::BitmapMessage(0x20, bm);
                 std::string key(msg.begin(), msg.end());
                 if (key != overviewSent_) {
@@ -1572,6 +1671,7 @@ public:
     bool LiveScreenOn() const { return overviewOn_ && padMode_ == 1; }
     bool ScenesScreenOn() const { return overviewOn_ && padMode_ == 2; }
     bool SeqScreenOn() const { return overviewOn_ && padMode_ == 3; }
+    bool PadsScreenOn() const { return overviewOn_ && padMode_ == 4; }   // the person's pad page: its own picture
     // Under the scene lock.
     void DrawScenesFor(AppState& app, lk::Bitmap& bm, double now) const {
         const Sequencer& sq = app.sequencer;
@@ -1629,6 +1729,10 @@ public:
     static constexpr double kFuncPeek = 2.5;       // FUNC on the LIVE / scenes pages: the knob page's overview this long
     double peekUntil_ = -1.0;
     int custom_ = 0;     // the person's knob pages: which page of the ring (LaunchkeyLayout.h)
+    int customPad_ = 0;  // the person's pad pages: which page of the ring
+    bool padsCustom_ = false;   // the pad pages in use are the person's
+    std::array<bool, 16> holdOn_{};              // a HOLD pad held down: its job goes off at the release
+    std::array<lklayout::Pad, 16> holdJob_{};
     int layoutGroup_ = 0;   // the group of track_ (another group = the first of its pages)
     int track_ = 0;      // the selected instrument, as of the last Handle / Update (its group picks the pages)
     // The 8 knobs of the page in use (knobs 1-2, the EQ or ARP) of the selected instrument. Under the scene lock.
@@ -1910,7 +2014,7 @@ public:
         app.detailOpen = true;
         const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const bool smp = lk::OwnerOf(track) == lk::KnobOwner::Sampler;
-        app.SetStatus(std::string("LAUNCHKEY KNOBS LFO: RATE, DEPTH, SHAPE, TARGET, ") + (smp ? "DECAY, SUSTAIN, RELEASE" : "FLT ENV, GLIDE, DETUNE (WITH UNISON), SUB") +
+        app.SetStatus(std::string("LAUNCHKEY KNOBS LFO: RATE, DEPTH, SHAPE, TARGET, ") + (smp ? "DECAY, SUSTAIN, RELEASE, FLT ENV" : "FLT ENV, GLIDE, DETUNE (WITH UNISON), SUB") +
                       ". FUNC = " + (track == kChordTrackIndex ? "ARP" : "SONG"));
         if (!overviewOn_) TempScreen("LFO", "RATE DEPTH SHAPE..", now);
     }
@@ -2060,6 +2164,200 @@ public:
     const Browse& BrowseState() const { return browse_; }
 private:
     // REC MIDI: the keys write notes into the selected instrument while the loop plays (Rec button and top pad 7). Under the scene lock.
+    // ---- what pads do (the program's pages and the person's) ----
+    void SelectTrack(AppState& app, int t) {
+        browse_.kind = 0;   // another instrument: a waiting choice is dropped
+        app.seqCursorTrack = std::clamp(t, 0, kNumTracks - 1);
+        app.detailOpen = true;   // its sound controls come up in the DAW
+        app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])));
+    }
+    static void ScenePad(AppState& app, int scene) {
+        if (app.sequencer.IsSongModeActive()) { app.SelectScenePad(scene, false, false); desktop::LaunchOrSwitchScene(app, scene); }   // like a click in CHAIN
+        else app.ScenePadInput(scene, AppState::PadGesture::Click);
+    }
+    void LfoPad(AppState& app, double now) {   // the selected instrument's LFO on / off
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
+        app.PushUndo();
+        const int on = lk::ToggleLfo(app, track, lfoLast_[static_cast<size_t>(track)]);
+        app.SetStatus(std::string("LAUNCHKEY LFO ") + (on ? "ON" : "OFF") + ": " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)])) +
+                      (on ? ". RATE / DEPTH: ENV + LFO TAB" : ""));
+        TempScreen(on ? "LFO ON" : "LFO OFF", "", now);
+    }
+    // The LIVE page's pads 7 / 8 / 15 / 16 (index 6, 7, 14, 15): choose fill, FILL, choose riser, RISER.
+    void LivePad(AppState& app, int pad, double now) {
+        if (pad == 6) {   // the next fill (like > beside FILL): RANDOM, then the drum breaks; or the next own fill sample
+            if (app.liveFillSampleMode) app.StepLiveFill(1);
+            else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = (std::clamp(app.rndBreakIndex, 0, n - 1) + 1) % n; }
+            TempScreen("FILL", lk::Upper(FillName(app)), now);
+        } else if (pad == 7) {   // FILL (a second press while queued cancels, like the button)
+            if (app.LiveFillPending()) app.CancelLiveFill(); else app.ArmLiveFill();
+        } else if (pad == 14) {   // the next riser (like > beside RISER)
+            app.StepLiveRiser(1);
+            TempScreen("RISER", lk::Upper(RiserName(app)), now);
+        } else if (pad == 15) {   // RISER
+            if (app.sequencer.IsRiserPending()) app.CancelPendingRiser(); else app.TriggerRiser();
+        }
+    }
+    // Is the job "on" now (its pad lit bright; HOLD turns it off at the release only when it is)?
+    bool PadOn(AppState& app, const lklayout::Pad& p) {
+        using K = lklayout::PadKind;
+        const int t = std::clamp(p.arg, 0, kNumTracks - 1);
+        switch (p.kind) {
+            case K::Select: return app.seqCursorTrack == t;
+            case K::Mute: { AppState::ArmScope arm(app, app.ArmedScene()); return app.SwMuted(-1, t); }
+            case K::Solo: { AppState::ArmScope arm(app, app.ArmedScene()); return app.SwSolo(-1, t); }
+            case K::Lfo: return lk::LfoState(app, std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)) > 0;
+            case K::Stutter: return app.engine.GetMixer().repeaterWantOn;
+            case K::Drop: { AppState::ArmScope arm(app, app.ArmedScene()); return app.SwDropOn(-1); }
+            case K::RecMidi: return app.NoteRecArmed();
+            case K::Fill: return app.LiveFillPending() || app.LiveFillActive();
+            case K::Riser: return app.sequencer.IsRiserPending() || app.engine.Risers().AnyActive();
+            case K::PlayStop: return app.sequencer.IsPlaying();
+            case K::Scene: return app.sequencer.IsPlaying() ? app.sequencer.PlayPatternIndex() == p.arg : app.project.currentPattern == p.arg;
+            case K::Chords: return app.project.chordBankOn && app.sequencer.ChordSceneCur() == p.arg && !app.ChordSceneEmpty(p.arg);
+            case K::KnobPage: return CustomPage() != nullptr && custom_ == p.arg;
+            case K::LayoutPick: return lklayout::G().layouts.current == p.arg;
+            case K::PresetList: return browse_.kind == 1;
+            case K::NextSound: return browse_.kind == 2;
+            default: return false;
+        }
+    }
+    // Does the job (a press; a HOLD pad also at its release).
+    void RunPad(AppState& app, const lklayout::Pad& p, double now) {
+        using K = lklayout::PadKind;
+        const int t = std::clamp(p.arg, 0, kNumTracks - 1);
+        switch (p.kind) {
+            case K::None: return;
+            case K::Select: SelectTrack(app, t); return;
+            case K::Mute: { AppState::ArmScope arm(app, app.ArmedScene()); app.LiveSwitch(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t)); return; }
+            case K::Solo: { AppState::ArmScope arm(app, app.ArmedScene()); app.LiveSwitch(AppState::QueuedSwitch::Solo, static_cast<uint16_t>(t)); return; }
+            case K::Scene: ScenePad(app, std::clamp(p.arg, 0, kNumLiveScenes - 1)); return;
+            case K::Chords: app.LaunchChordScene(std::clamp(p.arg, 0, kNumChordScenes - 1)); return;
+            case K::RecMidi: ToggleRecMidi(app, now); return;
+            case K::Lfo: LfoPad(app, now); return;
+            case K::PresetList: StepBrowse(app, 1, now); return;
+            case K::NextSound: StepBrowse(app, 2, now); return;
+            case K::NextFill: LivePad(app, 6, now); return;
+            case K::Fill: LivePad(app, 7, now); return;
+            case K::NextRiser: LivePad(app, 14, now); return;
+            case K::Riser: LivePad(app, 15, now); return;
+            case K::Stutter: app.ToggleRepeater(); return;
+            case K::Drop: { AppState::ArmScope arm(app, app.ArmedScene()); app.LiveSwitch(AppState::QueuedSwitch::Drop, 0); return; }
+            case K::PlayStop: app.TransportToggle(); return;
+            case K::Undo: app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO"); return;
+            case K::Redo: app.SetStatus(app.Redo() ? app.lastUndoLabel : "NOTHING TO REDO"); return;
+            case K::Apply: {   // like RANDOM / KIT > APPLY: the chosen typical beat (0 = a random one)
+                const int idx = app.rndGenreIndex;
+                if (idx <= 0) { std::uniform_int_distribution<int> pick(0, kNumGenrePatterns - 1); app.ApplyGenrePattern(pick(AppState::RngEngine())); }
+                else if (idx - 1 < kNumGenrePatterns) app.ApplyGenrePattern(idx - 1);
+                else { const auto& names = app.CustomPatternNamesCached(); const int ci = idx - 1 - kNumGenrePatterns;
+                       if (ci >= 0 && ci < static_cast<int>(names.size())) app.ApplyCustomPattern(names[static_cast<size_t>(ci)]); }
+                app.SetStatus("LAUNCHKEY: RANDOM APPLY");
+                return;
+            }
+            case K::KnobPage: {   // straight to the person's knob page (STANDARD: knobs 1 / 2)
+                if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !KnobRing(*l, track_).empty()) {
+                    const int n = static_cast<int>(KnobRing(*l, track_).size());
+                    if (p.arg >= n) { app.SetStatus("LAUNCHKEY: NO KNOB PAGE " + std::to_string(p.arg + 1)); return; }
+                    if (arpOn_) SetArp(app, false, now);
+                    eqOn_ = lfoOn_ = songOn_ = false; knobPage_ = 0;
+                    custom_ = p.arg;
+                    DropPicture();
+                    if (overviewOn_ && padMode_ != 0) peekUntil_ = now + kFuncPeek;
+                    if (const lklayout::Page* cp = CustomPage()) app.SetStatus("LAUNCHKEY KNOBS " + cp->name);
+                    return;
+                }
+                if (eqOn_ || lfoOn_ || songOn_) { eqOn_ = lfoOn_ = songOn_ = false; DropPicture(); }
+                SetKnobPage(app, std::clamp(p.arg, 0, 1), now);
+                return;
+            }
+            case K::LayoutPick: {
+                lklayout::State& g = lklayout::G();
+                if (p.arg >= static_cast<int>(g.layouts.list.size())) { app.SetStatus("LAUNCHKEY: NO LAYOUT " + std::to_string(p.arg + 1)); return; }
+                ReleaseHolds(app, now);
+                g.layouts.current = p.arg; ++g.version; g.dirty = true;
+                custom_ = 0; customPad_ = 0;
+                SyncPads();
+                app.SetStatus("LAUNCHKEY LAYOUT " + g.layouts.list[static_cast<size_t>(p.arg)].name);
+                return;
+            }
+            default: return;
+        }
+    }
+    // A held HOLD pad when the pad page or the layout changes: its job goes off (no release would come for it).
+    void ReleaseHolds(AppState& app, double now) {
+        for (size_t i = 0; i < holdOn_.size(); ++i) if (holdOn_[i]) { holdOn_[i] = false; if (PadOn(app, holdJob_[i])) RunPad(app, holdJob_[i], now); }
+    }
+    // A pad's light: the person's colour (bright when on, its dim shade when off) or AUTO (the program's colours).
+    void PadLight(AppState& app, const lklayout::Pad& p, int sel, int& col, bool& flash) {
+        using K = lklayout::PadKind;
+        flash = false;
+        if (p.kind == K::None) { col = p.colour > 0 ? lk::PadDim(lk::PadPalette(p.colour)) : lk::kOff; return; }
+        const bool on = PadOn(app, p);
+        const int t = std::clamp(p.arg, 0, kNumTracks - 1);
+        int bright = lk::kWhite, dim = lk::kDimWhite;
+        switch (p.kind) {
+            case K::Select: bright = lk::TrackPadColour(t, true); dim = lk::TrackPadColour(t, false); break;
+            case K::Mute: {   // like the LIVE page: the colour while heard, its dark shade when muted, off with no notes
+                AppState::ArmScope arm(app, app.ArmedScene());
+                flash = app.SwQueued(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t));
+                if (p.colour == 0 && !app.TrackHasNotes(app.project.currentPattern, t)) { col = lk::kOff; return; }
+                const bool heard = !on && !(app.SwAnySolo(-1) && !app.SwSolo(-1, t));
+                const int c = p.colour > 0 ? lk::PadPalette(p.colour) : lk::TrackPadColour(t, true);
+                col = heard || flash ? c : lk::PadDim(c);
+                return;
+            }
+            case K::Solo: bright = lk::TrackPadColour(t, true); dim = lk::TrackPadColour(t, false); flash = app.SwQueued(AppState::QueuedSwitch::Solo, static_cast<uint16_t>(t)); break;
+            case K::Scene: bright = lk::kGreen; dim = SceneHasNotes(app.project.patterns[static_cast<size_t>(std::clamp(p.arg, 0, kNumPatterns - 1))]) ? lk::kGreenDim : lk::kOff;
+                           flash = app.sequencer.IsPlaying() && app.sequencer.PendingScene() == p.arg; break;
+            case K::Chords: bright = lk::kPurple; dim = app.ChordSceneEmpty(p.arg) ? lk::kOff : lk::kPurpleDim; flash = app.project.chordBankOn && app.sequencer.PendingChordScene() == p.arg; break;
+            case K::RecMidi: bright = lk::kRed; dim = lk::kRedDim; flash = on; break;
+            case K::Lfo: if (lk::LfoState(app, sel) < 0) { col = lk::kOff; return; } break;
+            case K::Fill: flash = app.LiveFillPending(); break;
+            case K::Riser: flash = app.sequencer.IsRiserPending(); break;
+            case K::PresetList: case K::NextSound: flash = on; break;
+            case K::Stutter: bright = lk::kRed; dim = lk::kRedDim; break;
+            case K::Drop: bright = 57; dim = 59; break;
+            case K::PlayStop: bright = lk::kGreen; dim = lk::kGreenDim; break;
+            case K::Apply: bright = 13; dim = 15; break;
+            case K::KnobPage: bright = lk::kAmber; dim = lk::kAmberDim; break;
+            case K::LayoutPick: bright = 45; dim = 47; break;
+            default: break;
+        }
+        if (p.colour > 0) { bright = lk::PadPalette(p.colour); dim = lk::PadDim(bright); }
+        col = on || flash ? bright : dim;
+    }
+public:
+    // The person's pad page at rest: its 16 pads, short names, the ones that are on inverted. Under the scene lock.
+    void DrawPadsFor(AppState& app, lk::Bitmap& bm, double now) {
+        const lklayout::PadPage* pp = CustomPadPage();
+        std::array<lk::PadCell, 16> c;
+        if (pp != nullptr)
+            for (int i = 0; i < 16; ++i) {
+                const lklayout::Pad& p = pp->pads[static_cast<size_t>(i)];
+                lk::PadCell& cell = c[static_cast<size_t>(i)];
+                cell.empty = p.kind == lklayout::PadKind::None;
+                if (cell.empty) continue;
+                lk::PadShort(p, cell.top, cell.bot);
+                cell.on = PadOn(app, p);
+                if (p.kind == lklayout::PadKind::Mute) cell.on = !cell.on && app.TrackHasNotes(app.project.currentPattern, std::clamp(p.arg, 0, kNumTracks - 1));   // like the pads: lit = heard
+            }
+        char right[16];
+        const bool playing = app.sequencer.IsPlaying();
+        std::snprintf(right, sizeof right, "%d BPM", static_cast<int>(std::lround(playing ? app.sequencer.PlayBpm() : app.CurrentPattern().bpm)));
+        lk::DrawPadPage(bm, pp != nullptr ? pp->name : std::string("PADS"), right, c, std::fmod(now, 0.5) < 0.25);
+    }
+    // The job's words for the window and the status line: SELECT KICK, SCENE 3, KNOB PAGE 2. Reads track names: under the scene lock.
+    static std::string PadJobName(AppState& app, const lklayout::Pad& p) {
+        using K = lklayout::PadKind;
+        std::string s = lk::PadKindName(p.kind);
+        if (p.kind == K::Select || p.kind == K::Mute || p.kind == K::Solo)
+            s += " " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(p.arg, 0, kNumTracks - 1))]));
+        else if (lklayout::PadHasArg(p.kind)) s += " " + std::to_string(p.arg + 1);
+        return s;
+    }
+private:
     void ToggleRecMidi(AppState& app, double now) {
         app.ToggleNoteRec();
         const bool on = app.NoteRecArmed();
@@ -2137,7 +2435,7 @@ private:
     double arpOnAt_ = -100.0;     // when the Arp button last sent 127
     std::array<int, lk::kArpKnobs> arpAcc_{};   // detents not yet a whole step of a list knob
     Browse browse_;               // bottom pads 7 / 8: the preset / sound waiting for >
-    int padMode_ = 0;             // the pads (pad arrows): 0 = instruments, 1 = the LIVE mutes, fill and riser, 2 = scenes (top) and chords (bottom)
+    int padMode_ = 0;             // the pads (pad arrows): 0 = instruments, 1 = the LIVE mutes, fill and riser, 2 = scenes (top) and chords (bottom), 3 = SEQ, 4 = a page of the person's (CustomPadPage)
     std::string unknownSeen_;     // the last DAW-port message the app did not know (status line, tests)
     int countShown_ = 0;          // REC MIDI: the count-in number on the screen
     int knobPage_ = 0;            // the knob page: 0 = FILTER RESO LEVEL PAN A D S R, 1 = REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH
