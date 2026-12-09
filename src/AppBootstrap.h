@@ -91,7 +91,9 @@ inline void AudioCallback(void* userdata, Uint8* stream, int len) {
     // N1 (LIVE-5): wait for the scene lock at most two buffers (at least 4 ms: short holds by the screen are absorbed by the
     // device's own buffering, as before). Longer = play a fade to silence now instead of blocking the device.
     unsigned waitUs = 0;
-    const unsigned maxWaitUs = static_cast<unsigned>(std::max(4000.0, 2.0e6 * budget));
+    // Review of #125: straight to CoreAudio (platform/AudioOut.h) there is no queue behind the callback, so a wait longer than the
+    // buffer misses the device's deadline (and spins on its real-time thread): at most half a buffer there.
+    const unsigned maxWaitUs = static_cast<unsigned>(app->audioDirect.load(std::memory_order_relaxed) ? 0.5e6 * budget : std::max(4000.0, 2.0e6 * budget));
     if (app->sequencer.LockForAudio(maxWaitUs, waitUs)) {
         std::lock_guard<SceneMutex> lock(app->sequencer.PatternMutex(), std::adopt_lock);
         // v44.57: PITCH - the whole output plays a little faster / slower, like a turntable (1.0 = a plain copy)

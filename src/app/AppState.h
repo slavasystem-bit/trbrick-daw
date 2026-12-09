@@ -86,6 +86,9 @@ struct AppState {
     bool audioOutputsWanted = false;          // the dialog asks main.cpp to read the list again
     std::string audioOpenedName;              // what is actually playing ("" = system default)
     int audioOpenedRate = 0, audioOpenedFrames = 0;
+    // The sound goes straight to CoreAudio (no SDL queue to hide a late buffer): the audio callback may wait for the scene lock
+    // only half a buffer (review of #125). Written by the screen thread while no callback runs (device closed), read by the callback.
+    std::atomic<bool> audioDirect{false};
     bool audioOnFallback = false;             // the chosen output is not plugged in: the sound went to the system default
 
     // Sequencer cursor
