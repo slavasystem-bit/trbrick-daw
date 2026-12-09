@@ -721,6 +721,29 @@ inline void DrawOverview(Bitmap& bm, const std::string& title, const std::string
     }
 }
 
+// The SEQ pad page (approved mockup launchkey_seq v2, 2026-12-09): the conditions knob 7 steps through, in the order of the step
+// popup (ALWAYS, ONLY / ALL BUT A of B for B = 2, 3, 4, 8, FIRST, NOT FIRST, FILL, NOT FILL).
+struct SeqCond { uint8_t cond, a, b; };
+inline const std::vector<SeqCond>& SeqConds() {
+    static const std::vector<SeqCond> list = [] {
+        std::vector<SeqCond> v{{0, 4, 4}};
+        for (uint8_t b : kStepCondBs) for (uint8_t a = 1; a <= b; ++a) v.push_back({1, a, b});
+        for (uint8_t b : kStepCondBs) for (uint8_t a = 1; a <= b; ++a) v.push_back({2, a, b});
+        for (uint8_t c = 3; c < kNumStepConds; ++c) v.push_back({c, 4, 4});
+        return v;
+    }();
+    return list;
+}
+inline int SeqCondIndex(const Step& s) {
+    const auto& l = SeqConds();
+    for (size_t i = 0; i < l.size(); ++i)
+        if (l[i].cond == s.cond && (s.cond == 0 || s.cond > 2 || (l[i].a == s.condA && l[i].b == s.condB))) return static_cast<int>(i);
+    return 0;
+}
+inline std::string NoteText(int n) { n = std::clamp(n, 0, 127); return std::string(kKeyNames[n % 12]) + std::to_string(n / 12 - 1); }
+constexpr int kProbs[5] = {100, 75, 50, 25, 0};
+constexpr int kSeqMaxStep = kMaxSteps;
+
 // The LIVE pad page's screen at rest (approved mockup launchkey_lfo_live, 2026-12-09): the 11 instruments laid out like the pads
 // (6 drums on top, 5 below), each its short name, its number of steps and a bar that runs with the playhead. Muted = the name struck
 // through and the bar dotted; solo = the cell inverted; no notes = "-".
@@ -745,6 +768,26 @@ inline void DrawLive(Bitmap& bm, const std::string& title, const std::string& ri
             }
         }
         if (l.solo) for (int y = cy - 1; y <= cy + 22; ++y) for (int x = cx; x <= cx + 20; ++x) bm.Put(x, y, !bm.Get(x, y));
+    }
+}
+
+// The scenes pad page's screen at rest (the person, 2026-12-09: a picture like the other pad pages): 8 scenes on top, the 8 chord
+// scenes below, laid out like the pads. A cell: its number ("-" = empty); playing / sounding = inverted, waiting = blinking,
+// the one being edited = underlined.
+struct SlotCell { std::string label; bool empty = true, on = false, edit = false, pending = false; };
+inline void DrawScenes(Bitmap& bm, const std::string& title, const std::string& right, const std::array<SlotCell, 16>& c, bool blink) {
+    bm.Clear();
+    DrawText(bm, 0, 0, title);
+    DrawText(bm, kScreenW - TextWidth(right), 0, right);
+    for (int x = 0; x < kScreenW; x += 2) bm.Set(x, 9);
+    for (int i = 0; i < 16; ++i) {
+        const SlotCell& s = c[static_cast<size_t>(i)];
+        const int cx = (i % 8) * 16, cy = i < 8 ? 13 : 39;
+        bm.Rect(cx + 1, cy, cx + 14, cy + 20);
+        const std::string t = s.empty ? std::string("-") : s.label;
+        DrawText(bm, cx + 8 - TextWidth(t) / 2, cy + 7, t);
+        if (s.edit) bm.Fill(cx + 3, cy + 17, cx + 12, cy + 18);
+        if (s.on || (s.pending && blink)) for (int y = cy; y <= cy + 20; ++y) for (int x = cx + 1; x <= cx + 14; ++x) bm.Put(x, y, !bm.Get(x, y));
     }
 }
 
@@ -781,7 +824,12 @@ public:
     int KnobPage() const { return knobPage_; }
     bool EqMode() const { return eqOn_; }
     // MIDI LEARN (app/MidiMap.h): the knob page a learned knob belongs to; -1 = the knobs are never learned now (the EQ, Shift held)
-    int KnobLayer() const { return (eqOn_ || arpOn_ || lfoOn_ || songOn_) ? -1 : knobPage_; }
+    int KnobLayer() const { return (eqOn_ || arpOn_ || lfoOn_ || songOn_ || SeqPage()) ? -1 : knobPage_; }
+    bool SeqPage() const { return padMode_ == 3; }   // the pad arrow down three times: the step sequencer
+    bool SeqTrackKnobs() const { return seqFunc_; }  // FUNC on SEQ: the knobs are the instrument's HUMANIZE, SWING, LENGTH
+    int SeqPageIndex() const { return seqPage_; }
+    int SeqSelected() const { return seqSel_; }
+    int SeqHumanize() const { return hum_.pct; }
     bool LfoPage() const { return lfoOn_; }
     bool SongPage() const { return songOn_; }
     // Knob 0-7 -> its slot on the page in use (-1 = free): ARP, SONG, LFO, EQ, knobs 1 / 2.
@@ -868,12 +916,14 @@ public:
         const int type = m.Type();
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
+            if (SeqPage()) { SeqKnob(app, knob, delta, now); return; }   // the step sequencer's own knobs
             // the slot: the second page = 8..15, the EQ = 16..23; Shift + knob 3 / 4 = LFO RATE / DEPTH (24, 25)
             const int k = SlotFor(knob);
             if (k < 0) return;   // ARP: knobs 7 / 8 are free; SONG: 5-8
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
             knobAt_ = now;
+            peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
                 if (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8) app.PushUndo();   // one undo step per turn of a knob
@@ -905,12 +955,20 @@ public:
         // Mac test of 2026-12-08: Shift + knob 3 / 4 (LFO RATE / DEPTH) did nothing on a Mini (the firmware keeps Shift), so Shift no
         // longer changes the knobs; the LFO slots stay for the screen editor and MIDI LEARN.
         if (type == 0xB0 && m.d1 == lk::kShiftCc) return;
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc && SeqPage()) {   // SEQ: the step's knobs <-> the instrument's
+            seqFunc_ = !seqFunc_;
+            seqAcc_.fill(0);
+            app.SetStatus(seqFunc_ ? "LAUNCHKEY SEQ KNOBS: 1 HUMANIZE %, 2 SWING, 3 LENGTH OF THE INSTRUMENT. FUNC = THE STEP'S KNOBS"
+                                   : "LAUNCHKEY SEQ KNOBS: 1 INSTRUMENT, 2 PAGE, 3 VEL, 4 GHOST / ACCENT, 5 RATCHET, 6 PROB, 7 COND, 8 TIE / SLIDE");
+            return;
+        }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc) {
             // FUNC = the knob pages round and round (the person, 2026-12-07: the arrows beside the knobs send nothing on a Mini):
             // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1; on CHORD the
             // EQ goes on to ARP (Mac test of 2026-12-08: the Arp button starts the Launchkey's own arpeggiator, the app never hears it)
             // 2026-12-09 (approved mockup launchkey_lfo_live): EQ -> LFO (drums have none: straight on) -> ARP on CHORD -> SONG -> 1.
             const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            if (overviewOn_ && padMode_ != 0) peekUntil_ = now + kFuncPeek;   // LIVE / scenes pages: the knob page's picture, never text
             if (arpOn_) { SetArp(app, false, now); SetSong(app, true, now); return; }
             if (songOn_) { SetSong(app, false, now); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
             if (lfoOn_) {
@@ -931,7 +989,7 @@ public:
             const std::string name = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
             app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = " + std::string(lk::OwnerOf(track) == lk::KnobOwner::Drum ? "SONG" : "LFO"));
             DropPicture();
-            if (!OverviewOn()) { picKnob_ = lk::kEqSlot0; picTrack_ = track; }   // the EQ's curve at once, held while in the EQ (overview: its 8 knobs)
+            if (!overviewOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = track; }   // the EQ's curve at once, held while in the EQ (overview: its 8 knobs)
             return;
         }
         // The device's own knob modes (Mixer / Plugin / Sends / Transport): if its arrows switch them, the device reports the new mode on
@@ -947,28 +1005,30 @@ public:
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc)) {
             // The pad arrows = what the pads do (the person, 2026-12-07): instruments -> (down) the LIVE mutes, fill and riser -> (down)
             // scenes and chords; up goes back
-            const int mode = std::clamp(padMode_ + (m.d1 == lk::kPageDownCc ? 1 : -1), 0, 2);
+            const int mode = (padMode_ + (m.d1 == lk::kPageDownCc ? 1 : 3)) % 4;   // a ring: SEQ below the scenes and above the instruments (sem, 2026-12-09)
             if (mode != padMode_) {
                 padMode_ = mode;
                 browse_.kind = 0;    // a waiting preset choice belongs to the instruments page
                 restText_.clear();   // the screen at rest changes with the page
                 DropPicture();       // and comes back over a held picture
-                if (eqOn_ && !OverviewOn()) { picKnob_ = lk::kEqSlot0; picTrack_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1); }   // the EQ's curve stays
-                static const char* kStatus[3] = {"LAUNCHKEY PADS: INSTRUMENTS",
+                if (eqOn_ && !overviewOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1); }   // the EQ's curve stays
+                static const char* kStatus[4] = {"LAUNCHKEY PADS: INSTRUMENTS",
                                                  "LAUNCHKEY PADS: LIVE MUTES, TOP 7 = CHOOSE FILL, TOP 8 = FILL, LOW 7 = CHOOSE RISER, LOW 8 = RISER",
-                                                 "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)"};
-                static const char* kScreen[3] = {"PADS = INSTRUMENTS", "PADS = LIVE MUTES", "PADS = SCN + CHORD"};
+                                                 "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)",
+                                                 "LAUNCHKEY PADS: SEQ, 16 STEPS OF THE SELECTED INSTRUMENT. HOLD A PAD + A KEY = ITS NOTE. FUNC = HUMANIZE / SWING / LENGTH"};
+                static const char* kScreen[4] = {"PADS = INSTRUMENTS", "PADS = LIVE MUTES", "PADS = SCN + CHORD", "PADS = SEQ"};
+                seqHeld_ = -1;
                 if (mode == 1 && app.activeTab != 2) app.uiTabRequest = 2;   // the LIVE mutes: the LIVE tab comes up in the DAW
                 app.SetStatus(kStatus[mode]);
-                // The instruments and LIVE pages have their own pictures at rest: straight to them, no text screen (the person,
-                // 2026-12-09). The scenes page keeps its text.
-                if (!(overviewOn_ && mode <= 1))
-                    TempScreen(kScreen[mode], mode == 1 ? "7 CHOOSE  8 PLAY" : mode == 2 ? "TOP SCENES LOW CHORDS" : "SELECT INSTRUMENT", now);
+                // Every pad page has its own picture at rest: straight to it, no text screen (the person, 2026-12-09; SEQ too)
+                if (!overviewOn_)
+                    TempScreen(kScreen[mode], mode == 1 ? "7 CHOOSE  8 PLAY" : mode == 2 ? "TOP SCENES LOW CHORDS" : mode == 3 ? "PADS = STEPS" : "SELECT INSTRUMENT", now);
             }
             return;
         }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kPlayCc) { app.TransportToggle(); return; }   // like the PLAY button / Space
-        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kRecCc) { app.SetStatus(app.recorder.Toggle()); return; }   // like REC: the set to a WAV
+        // Rec = REC MIDI on / off (sem, 2026-12-09: the keys into the pattern; the set to a WAV stays on the app's REC)
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kRecCc) { ToggleRecMidi(app, now); return; }
         if (type == 0xB0 && m.d2 > 0 && browse_.kind != 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {   // a choice waits
             if (m.d1 == lk::kTrackRightCc) ConfirmBrowse(app, now);   // > = take it
             else { browse_.kind = 0; app.SetStatus("LAUNCHKEY: CHOICE CANCELLED"); TempScreen("CANCELLED", "", now); }   // < = leave it
@@ -979,6 +1039,20 @@ public:
             app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
             app.detailOpen = true;
             app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])));
+            return;
+        }
+        if (SeqPage() && (type == 0x90 || type == 0x80) && PadOf(m.d1) >= 0) {   // SEQ: a pad = a step of the selected instrument
+            const int pad = PadOf(m.d1), step = seqPage_ * 16 + pad;
+            if (type == 0x80 || m.d2 == 0) { if (seqHeld_ == step) seqHeld_ = -1; return; }   // released
+            const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            Pattern& pat = app.CurrentPattern();
+            Track& t = app.StepTrack(pat, track);
+            if (step >= lk::kSeqMaxStep || step >= TrackLoopSteps(t, pat)) return;   // past the instrument's length
+            app.ToggleStep(track, step);
+            Step& st = t.steps[static_cast<size_t>(step)];
+            if (st.active && IsNoteTrackType(t.type) && lastKeyNote_ >= 0) st.note = static_cast<int8_t>(lastKeyNote_);   // the last key played
+            seqSel_ = step; seqHeld_ = step;
+            hum_.Forget();
             return;
         }
         if (type == 0x90 && m.d2 > 0 && MuteMode()) {   // the pad arrow down once: the LIVE panel's mute bars, fill and riser
@@ -1004,13 +1078,7 @@ public:
         }
         if (type == 0x90 && m.d2 > 0 && padMode_ == 0) {   // a pad selects its instrument
             const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
-            if (pad == lk::kRecMidiPad) {   // REC MIDI: the keys write notes into the selected instrument while the loop plays
-                app.ToggleNoteRec();
-                const bool on = app.NoteRecArmed();
-                TempScreen(on ? "REC MIDI ON" : "REC MIDI OFF",
-                           on ? lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(app.seqCursorTrack, 0, kNumTracks - 1))])) + " " + app.NoteRecSummary() : std::string(), now);
-                return;
-            }
+            if (pad == lk::kRecMidiPad) { ToggleRecMidi(app, now); return; }   // REC MIDI, like the Rec button
             if (pad == lk::kLfoPad) {   // the selected instrument's LFO on / off
                 const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
                 if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
@@ -1061,6 +1129,7 @@ public:
     void Update(AppState& app, double now) {
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        ApplyHumanize(app, now);         // the SEQ page's HUMANIZE knob, once it rests
         if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
         if (const int cnt = app.CountInLeft(); cnt != countShown_) {   // REC MIDI: the count-in 4 3 2 1 (the app has no metronome)
             countShown_ = cnt;
@@ -1075,7 +1144,7 @@ public:
         const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         if ((heldTrack_ >= 0 && heldTrack_ != cur) || (picKnob_ >= 0 && picTrack_ != cur) || (resendKnob_ >= 0 && resendTrack_ != cur)) {
             DropPicture();
-            if (EqMode() && !arpOn_ && !OverviewOn()) { picKnob_ = lk::kEqSlot0; picTrack_ = cur; }   // in the EQ: the new instrument's curve
+            if (EqMode() && !arpOn_ && !overviewOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = cur; }   // in the EQ: the new instrument's curve
         }
         const bool resend = picKnob_ < 0 && resendKnob_ >= 0 && now - picAt_ >= kPicResend;
         if ((picKnob_ >= 0 && now - picAt_ >= kPicGap) || resend) {
@@ -1137,6 +1206,21 @@ public:
                 } else if (t < 0) Light(pad, note, lk::kOff, false);
                 else Light(pad, note, lk::TrackPadColour(t, t == sel), false, lk::TrackPadRgb(t, t == sel));
             }
+        } else if (SeqPage()) {   // SEQ: on = the instrument's colour, the playing step white, the selected step flashing
+            const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            const Pattern& pat = app.CurrentPattern();
+            const Track& t = app.StepTrack(const_cast<Pattern&>(pat), track);
+            const int len = std::min(lk::kSeqMaxStep, TrackLoopSteps(t, pat));
+            const int playStep = playing && app.EditIsPlaying() ? sq.StepForTrack(track) : -1;
+            for (int pad = 0; pad < 16; ++pad) {
+                const int step = seqPage_ * 16 + pad, note = pad < 8 ? lk::kPadTop0 + pad : lk::kPadLow0 + pad - 8;
+                if (step >= len) { Light(pad, note, lk::kOff, false); continue; }
+                const bool on = t.steps[static_cast<size_t>(step)].active;
+                if (step == playStep) Light(pad, note, lk::kWhite, false);
+                else if (step == seqSel_) Light(pad, note, on ? lk::TrackPadColour(track, true) : lk::kDimWhite, true);
+                else if (on) Light(pad, note, lk::TrackPadColour(track, true), false, lk::TrackPadRgb(track, true));
+                else Light(pad, note, lk::kOff, false);
+            }
         } else {
         for (int i = 0; i < 8; ++i) {   // scenes
             const bool hasNotes = SceneHasNotes(app.project.patterns[static_cast<size_t>(i)]);
@@ -1158,13 +1242,13 @@ public:
             Light(8 + c, lk::kPadLow0 + c, col, flash);
         }
         }
-        // PLAY green while playing, REC red while recording, FUNC: the knob page
-        const int buttons = (playing ? 1 : 0) | (app.recorder.IsRecording() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0);
+        // PLAY green while playing, Rec red while REC MIDI is on, FUNC: the knob page
+        const int buttons = (playing ? 1 : 0) | (app.NoteRecArmed() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0) | (SeqPage() && seqFunc_ ? 128 : 0) | (SeqPage() ? 256 : 0);
         if (buttons != buttonsSent_) {
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
             Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
-            Out(lk::ButtonLight(lk::kFunctionCc, arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
+            Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
             Out(lk::ButtonLight(lk::kArpCc, arpOn_ ? lk::kPurple : lk::kOff));   // Arp: purple while its knobs are on (unchecked)
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -1183,6 +1267,7 @@ public:
         if (EqMode()) line1 = "EQ  " + line1;   // the knobs are the EQ (FUNC)
         if (lfoOn_) line1 = "LFO  " + line1;
         if (songOn_) line1 = "SONG  " + line1;
+        const std::string knobTitle = line1;   // the knob overview's title (also shown for a moment on the LIVE / scenes pages after FUNC)
         if (MuteMode()) {   // the LIVE mutes: what the pads mean, the fill and the riser that the 8th pads play
             char m1[32];
             int muted = 0;
@@ -1212,11 +1297,14 @@ public:
         // of the page; a turned knob shows its own picture for a moment, then the overview comes back (the person, 2026-12-08). The
         // instruments page has no text screen at rest any more (the person, 2026-12-08: remove the text screens); old saved lines
         // for it are ignored.
-        if (OverviewOn() || LiveScreenOn()) {
+        if (OverviewOn() || LiveScreenOn() || ScenesScreenOn() || SeqScreenOn()) {
             if (heldTrack_ >= 0 && holdUntil_ < 0.0 && picKnob_ < 0 && resendKnob_ < 0 && now - knobAt_ > kOverviewBack) heldTrack_ = -1;
             if (heldTrack_ < 0 && picKnob_ < 0 && now - picAt_ >= kPicGap) {
                 lk::Bitmap bm;
-                if (LiveScreenOn()) DrawLiveFor(app, bm); else DrawOverviewFor(app, line1, bm);
+                // FUNC on the LIVE / scenes pages: the new knob page's 8 knobs for a moment, then the page's own screen (the person, 2026-12-09)
+                if (now < peekUntil_) DrawOverviewFor(app, knobTitle, bm);
+                else if (LiveScreenOn()) DrawLiveFor(app, bm); else if (ScenesScreenOn()) DrawScenesFor(app, bm, now);
+                else if (SeqScreenOn()) DrawSeqFor(app, bm); else DrawOverviewFor(app, knobTitle, bm);
                 const lk::Bytes msg = lk::BitmapMessage(0x20, bm);
                 std::string key(msg.begin(), msg.end());
                 if (key != overviewSent_) {
@@ -1249,6 +1337,33 @@ public:
     bool OverviewOn() const { return overviewOn_ && padMode_ == 0; }
     // The LIVE pad page's own screen at rest (the instruments, their steps and playheads, mute and solo), 2026-12-09.
     bool LiveScreenOn() const { return overviewOn_ && padMode_ == 1; }
+    bool ScenesScreenOn() const { return overviewOn_ && padMode_ == 2; }
+    bool SeqScreenOn() const { return overviewOn_ && padMode_ == 3; }
+    // Under the scene lock.
+    void DrawScenesFor(AppState& app, lk::Bitmap& bm, double now) const {
+        const Sequencer& sq = app.sequencer;
+        const bool playing = sq.IsPlaying(), bank = app.project.chordBankOn;
+        std::array<lk::SlotCell, 16> c;
+        for (int i = 0; i < 8; ++i) {
+            lk::SlotCell& s = c[static_cast<size_t>(i)];
+            s.label = std::to_string(i + 1);
+            s.empty = !SceneHasNotes(app.project.patterns[static_cast<size_t>(i)]);
+            s.on = playing && sq.PlayPatternIndex() == i;
+            s.pending = playing && sq.PendingScene() == i;
+            s.edit = i == app.project.currentPattern;
+        }
+        for (int k = 0; k < 8; ++k) {
+            lk::SlotCell& s = c[static_cast<size_t>(8 + k)];
+            s.label = "C" + std::to_string(k + 1);
+            s.empty = app.ChordSceneEmpty(k);
+            s.on = bank && !s.empty && sq.ChordSceneCur() == k;
+            s.pending = bank && sq.PendingChordScene() == k;
+            s.edit = bank && k == app.project.chordSceneEdit;
+        }
+        char right[16];
+        std::snprintf(right, sizeof right, "%d BPM", static_cast<int>(std::lround(playing ? sq.PlayBpm() : app.CurrentPattern().bpm)));
+        lk::DrawScenes(bm, bank ? "SCENES+CHORDS" : "SCENES", right, c, std::fmod(now, 0.5) < 0.25);
+    }
     // Under the scene lock.
     void DrawLiveFor(AppState& app, lk::Bitmap& bm) const {
         static const char* kShort[kNumTracks] = {"KIK", "SNR", "CLP", "CHH", "OHH", "PRC", "BAS", "SY2", "SY3", "CHD", "SMP"};
@@ -1278,6 +1393,8 @@ public:
     }
     void SetOverview(bool on) { overviewOn_ = on; overviewSent_.clear(); restText_.clear(); }   // tests: off = the text screen at rest
     static constexpr double kOverviewBack = 1.5;   // a turned knob's picture, then the overview again after this long
+    static constexpr double kFuncPeek = 2.5;       // FUNC on the LIVE / scenes pages: the knob page's overview this long
+    double peekUntil_ = -1.0;
     // The 8 knobs of the page in use (knobs 1-2, the EQ or ARP) of the selected instrument. Under the scene lock.
     void DrawOverviewFor(AppState& app, const std::string& title, lk::Bitmap& bm) const {
         const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -1372,6 +1489,170 @@ private:
 public:
     // The Arp button (approved mockup launchkey_arp): on = the knobs are the CHORD's PLAY layer, CHORD is selected and CHORD LAB opens
     // (its PLAY shows the same setting); off = the knobs come back, the chords keep playing the way they were set. Under the scene lock.
+    // The SEQ page's knobs. Screen thread, under the scene lock.
+    void SeqKnob(AppState& app, int knob, int delta, double now) {
+        if (delta == 0) return;
+        knobAt_ = now;
+        const int dir = delta > 0 ? 1 : -1;
+        auto list = [&](int k) { seqAcc_[static_cast<size_t>(k)] += delta; if (std::abs(seqAcc_[static_cast<size_t>(k)]) < 3) return 0; seqAcc_[static_cast<size_t>(k)] = 0; return dir; };
+        int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        Pattern& pat = app.CurrentPattern();
+        Track& t = app.StepTrack(pat, track);
+        const int len = std::min(lk::kSeqMaxStep, TrackLoopSteps(t, pat)), pages = (len + 15) / 16;
+        auto undoOnce = [&]() { if (knob != seqUndoKnob_ || now - seqUndoAt_ > 0.8) app.PushUndo(); seqUndoKnob_ = knob; seqUndoAt_ = now; };
+        if (seqFunc_) {   // the instrument's knobs
+            switch (knob) {
+                case 0:   // HUMANIZE %: applied in Update once the knob rests
+                    if (hum_.track != track || hum_.scene != app.project.currentPattern) { hum_.Forget(); hum_.track = track; hum_.scene = app.project.currentPattern; }
+                    hum_.pct = std::clamp(hum_.pct + delta, 0, 60); hum_.pending = true; hum_.at = now; return;
+                case 1: {   // the instrument's own SWING (left of 0 % = back to the scene's)
+                    undoOnce();
+                    float sw = t.swing >= 0.0f ? t.swing : pat.swing;
+                    sw += delta * 0.01f;
+                    t.swing = sw < 0.0f ? -1.0f : std::min(sw, 0.75f);
+                    return;
+                }
+                case 2: {   // LENGTH in steps (its own length from now on, like the TRACK panel's LEN)
+                    undoOnce();
+                    if (!t.useOwnLength) { t.length = TrackLoopSteps(t, pat); t.useOwnLength = true; }
+                    t.length = std::clamp(t.length + delta, 1, kMaxSteps);
+                    seqPage_ = std::min(seqPage_, (std::min(lk::kSeqMaxStep, t.length) + 15) / 16 - 1);
+                    return;
+                }
+                default: return;
+            }
+        }
+        if (knob == 0) {   // the instrument
+            if (const int d = list(0)) { app.seqCursorTrack = (track + d + kNumTracks) % kNumTracks; app.detailOpen = true; hum_.Forget(); seqPage_ = 0; seqSel_ = 0; }
+            return;
+        }
+        if (knob == 1) {   // the page of 16 steps
+            if (const int d = list(1)) { seqPage_ = std::clamp(seqPage_ + d, 0, std::max(0, pages - 1)); seqSel_ = seqPage_ * 16 + seqSel_ % 16; }
+            return;
+        }
+        if (seqSel_ < 0 || seqSel_ >= len) return;
+        Step& st = t.steps[static_cast<size_t>(seqSel_)];
+        const bool tieable = t.type == TrackType::Synth || t.type == TrackType::Chord;
+        if (knob == 7 && !tieable) return;   // drums and the sampler: no tie / slide
+        int d = 0;
+        if (knob >= 3) { d = knob == 7 ? dir : list(knob); if (d == 0) return; }   // TIE: one step per detent (long ties)
+        undoOnce();
+        if (!st.active) {   // a knob on an empty step turns it on (seeded like a click)
+            st.active = true;
+            if (IsNoteTrackType(t.type) && st.note == 0) st.note = 60;
+            if (IsNoteTrackType(t.type) && lastKeyNote_ >= 0) st.note = static_cast<int8_t>(lastKeyNote_);
+            if (t.type == TrackType::Chord && st.chordSize == 0) { st.chordSize = 3; st.chordNotes = {60, 64, 67, 71, 0, 0}; }
+        }
+        hum_.Forget();
+        switch (knob) {
+            case 2: {   // VEL 1..127 (a free velocity, like the LANE: accent / ghost then follow it)
+                st.vel = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(StepVelocity(st) * 127.0f)) + delta, 1, 127));
+                st.accent = false; st.ghost = false;
+                break;
+            }
+            case 3: {   // GHOST / NORMAL / ACCENT
+                const int cur = StepIsGhost(st) ? 0 : StepIsAccent(st) ? 2 : 1, nv = std::clamp(cur + d, 0, 2);
+                st.vel = 0; st.ghost = nv == 0; st.accent = nv == 2;
+                break;
+            }
+            case 4: st.ratchet = static_cast<uint8_t>(std::clamp(static_cast<int>(st.ratchet) + d, 1, 4)); break;
+            case 5: {
+                int i = 0; for (int k = 0; k < 5; ++k) if (lk::kProbs[k] == st.probability) i = k;
+                st.probability = static_cast<uint8_t>(lk::kProbs[std::clamp(i + d, 0, 4)]);   // right = less likely
+                break;
+            }
+            case 6: {
+                const auto& l = lk::SeqConds();
+                const lk::SeqCond c = l[static_cast<size_t>(std::clamp(lk::SeqCondIndex(st) + d, 0, static_cast<int>(l.size()) - 1))];
+                st.cond = c.cond; st.condA = c.a; st.condB = c.b;
+                break;
+            }
+            default: {   // NORMAL -> SLIDE -> TIE 2 .. up to the end of the instrument's loop (like the step popup's LENGTH)
+                const int maxTie = std::clamp(TrackLoopSteps(t, pat) - seqSel_, 1, kMaxSteps);
+                const int cur = st.lengthSteps > 1 ? st.lengthSteps : st.slide ? 1 : 0, nv = std::clamp(cur + d, 0, std::max(1, maxTie));
+                st.slide = nv == 1;
+                st.lengthSteps = static_cast<uint8_t>(nv >= 2 ? nv : 1);
+                break;
+            }
+        }
+    }
+    // A key of the Launchkey was played (main loop, from the keys port): remembered for new steps; with a step's pad held on the
+    // SEQ page, that step takes the note and its velocity.
+    void KeyNote(AppState& app, int note, int vel) {
+        lastKeyNote_ = std::clamp(note, 0, 127);
+        if (!SeqPage() || seqHeld_ < 0) return;
+        SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        Track& t = app.StepTrack(app.CurrentPattern(), track);
+        if (!IsNoteTrackType(t.type) || seqHeld_ >= kMaxSteps) return;
+        app.PushUndo();
+        Step& st = t.steps[static_cast<size_t>(seqHeld_)];
+        st.active = true;
+        st.note = static_cast<int8_t>(lastKeyNote_);
+        st.vel = static_cast<uint8_t>(std::clamp(vel, 1, 127)); st.accent = false; st.ghost = false;
+        app.SetStatus("LAUNCHKEY SEQ: STEP " + std::to_string(seqHeld_ + 1) + " = " + lk::NoteText(lastKeyNote_));
+    }
+    // HUMANIZE once the knob rests. Under the scene lock.
+    void ApplyHumanize(AppState& app, double now) {
+        if (!hum_.pending || now - hum_.at < 0.5) return;
+        hum_.pending = false;
+        if (hum_.track < 0 || hum_.scene != app.project.currentPattern) return;
+        Pattern& pat = app.CurrentPattern();
+        Track& t = app.StepTrack(pat, hum_.track);
+        // the notes as they were: taken the first time, and again if something else changed them since
+        bool same = hum_.haveBase;
+        for (int i = 0; same && i < kMaxSteps; ++i) { const Step& a = t.steps[static_cast<size_t>(i)]; const Step& w = hum_.written[static_cast<size_t>(i)]; same = a.active == w.active && a.vel == w.vel && a.nudge == w.nudge && a.note == w.note; }
+        if (!same) { for (int i = 0; i < kMaxSteps; ++i) hum_.base[static_cast<size_t>(i)] = t.steps[static_cast<size_t>(i)]; hum_.haveBase = true; }
+        app.PushUndo();
+        static std::mt19937 rng{std::random_device{}()};
+        std::uniform_real_distribution<float> r(-1.0f, 1.0f);
+        const int len = std::min(kMaxSteps, TrackLoopSteps(t, pat));
+        for (int i = 0; i < len; ++i) {
+            Step& st = t.steps[static_cast<size_t>(i)];
+            const Step& b = hum_.base[static_cast<size_t>(i)];
+            if (!st.active) continue;
+            st.vel = b.vel; st.nudge = b.nudge; st.accent = b.accent; st.ghost = b.ghost;
+            if (hum_.pct <= 0) continue;
+            const float p = hum_.pct / 100.0f;
+            st.vel = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(StepVelocity(b) * 127.0f + r(rng) * 127.0f * p)), 8, 127));
+        }
+        for (int i = 0; i < kMaxSteps; ++i) hum_.written[static_cast<size_t>(i)] = t.steps[static_cast<size_t>(i)];
+        app.SetStatus("LAUNCHKEY SEQ: HUMANIZE " + std::to_string(hum_.pct) + "% (VELOCITY ONLY, THE TIMING STAYS)");
+    }
+    // The SEQ screen: the 8 knobs of the selected step (or of the instrument with FUNC). Under the scene lock.
+    void DrawSeqFor(AppState& app, lk::Bitmap& bm) const {
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const Pattern& pat = app.CurrentPattern();
+        const Track& t = app.StepTrack(const_cast<Pattern&>(pat), track);
+        const int len = std::min(lk::kSeqMaxStep, TrackLoopSteps(t, pat)), pages = std::max(1, (len + 15) / 16);
+        std::array<lk::OverviewCell, 8> c;
+        char b[24];
+        const std::string name = lk::Upper(lk::TrackName(pat.tracks[static_cast<size_t>(track)]));
+        if (seqFunc_) {
+            std::snprintf(b, sizeof b, "%d%%", hum_.pct); c[0] = {"HUM", b, hum_.pct / 60.0f, true};
+            if (t.swing < 0.0f) c[1] = {"SWNG", "SCENE", pat.swing / 0.75f, true}; else c[1] = {"SWNG", lk::Pct(t.swing), t.swing / 0.75f, true};
+            c[2] = {"LEN", std::to_string(TrackLoopSteps(t, pat)), TrackLoopSteps(t, pat) / static_cast<float>(kMaxSteps), true};
+            lk::DrawOverview(bm, "SEQ " + name, "TRACK", c);
+            return;
+        }
+        c[0] = {"TRK", lk::ShortValue(name), track / static_cast<float>(kNumTracks - 1), true};
+        std::snprintf(b, sizeof b, "%d/%d", seqPage_ + 1, pages); c[1] = {"PAGE", b, pages > 1 ? seqPage_ / static_cast<float>(pages - 1) : 0.0f, true};
+        std::string right = "-";
+        if (seqSel_ >= 0 && seqSel_ < len) {
+            const Step& st = t.steps[static_cast<size_t>(seqSel_)];
+            right = "STEP " + std::to_string(seqSel_ + 1) + (st.active && IsNoteTrackType(t.type) ? " " + lk::NoteText(st.note) : std::string());
+            const int vel = static_cast<int>(std::lround(StepVelocity(st) * 127.0f));
+            c[2] = {"VEL", std::to_string(vel), vel / 127.0f, st.active};
+            c[3] = {"ACC", StepIsGhost(st) ? "GHOST" : StepIsAccent(st) ? "ACCNT" : "NORM", StepIsGhost(st) ? 0.0f : StepIsAccent(st) ? 1.0f : 0.5f, st.active};
+            c[4] = {"RTCH", std::to_string(st.ratchet), (st.ratchet - 1) / 3.0f, st.active};
+            std::snprintf(b, sizeof b, "%d%%", st.probability); c[5] = {"PROB", b, st.probability / 100.0f, st.active};
+            char cb[8]; StepCondShort(st, cb, sizeof cb);
+            c[6] = {"COND", StepHasCond(st) ? std::string(cb) : std::string("ALL"), lk::SeqCondIndex(st) / static_cast<float>(lk::SeqConds().size() - 1), st.active};
+            if (t.type == TrackType::Synth || t.type == TrackType::Chord)
+                c[7] = {"TIE", st.lengthSteps > 1 ? "TIE" + std::to_string(st.lengthSteps) : st.slide ? "SLIDE" : "-", st.lengthSteps > 1 ? std::min(1.0f, st.lengthSteps / static_cast<float>(kMaxSteps)) : st.slide ? 0.05f : 0.0f, st.active};
+        }
+        lk::DrawOverview(bm, "SEQ " + name, right, c);
+    }
     void SetLfo(AppState& app, double now) {
         lfoOn_ = true;
         DropPicture();
@@ -1381,7 +1662,7 @@ public:
         const bool smp = lk::OwnerOf(track) == lk::KnobOwner::Sampler;
         app.SetStatus(std::string("LAUNCHKEY KNOBS LFO: RATE, DEPTH, SHAPE, TARGET, ") + (smp ? "DECAY, SUSTAIN, RELEASE" : "FLT ENV, GLIDE, DETUNE (WITH UNISON), SUB") +
                       ". FUNC = " + (track == kChordTrackIndex ? "ARP" : "SONG"));
-        if (!OverviewOn()) TempScreen("LFO", "RATE DEPTH SHAPE..", now);
+        if (!overviewOn_) TempScreen("LFO", "RATE DEPTH SHAPE..", now);
     }
     void SetSong(AppState& app, bool on, double now) {
         if (on == songOn_) return;
@@ -1389,7 +1670,7 @@ public:
         DropPicture();
         if (!on) return;
         app.SetStatus("LAUNCHKEY KNOBS SONG: BPM, SWING, KEY, SCALE (THE KEY AND SCALE ALSO SET THE CHORD KEYS). FUNC = KNOBS 1");
-        if (!OverviewOn()) TempScreen("SONG", "BPM SWING KEY SCALE", now);
+        if (!overviewOn_) TempScreen("SONG", "BPM SWING KEY SCALE", now);
     }
     void SetArp(AppState& app, bool on, double now) {
         if (on == arpOn_) return;
@@ -1404,12 +1685,12 @@ public:
             if (arpOpenedLab_) app.OpenTool(AppState::Tool::ChordLab);
             const ChordPlay& cp = app.CurrentPattern().chordPlay;
             app.SetStatus(std::string("LAUNCHKEY ARP: KNOBS = MODE RATE GATE OCTAVES ORDER SMOOTH (CHORD LAB > PLAY). NOW ") + ChordPlayModeName(cp.mode) + ". FUNC = KNOBS BACK");
-            if (!OverviewOn()) TempScreen("ARP KNOBS", ChordPlayModeName(cp.mode), now);   // overview: the ARP page's 8 knobs at once
+            if (!overviewOn_) TempScreen("ARP KNOBS", ChordPlayModeName(cp.mode), now);   // overview: the ARP page's 8 knobs at once
         } else {
             if (arpOpenedLab_ && app.ChordLabOpen()) app.CloseTool(AppState::Tool::ChordLab);
             arpOpenedLab_ = false;
             app.SetStatus("LAUNCHKEY ARP: KNOBS BACK (THE CHORDS KEEP THEIR PLAY MODE)");
-            if (!OverviewOn()) TempScreen("KNOBS BACK", ChordPlayModeName(app.CurrentPattern().chordPlay.mode), now);
+            if (!overviewOn_) TempScreen("KNOBS BACK", ChordPlayModeName(app.CurrentPattern().chordPlay.mode), now);
         }
     }
     // An ARP knob turned: the lists move one entry per 3 detents, GATE 1 % per detent, SMOOTH on to the right / off to the left.
@@ -1528,6 +1809,13 @@ public:
     }
     const Browse& BrowseState() const { return browse_; }
 private:
+    // REC MIDI: the keys write notes into the selected instrument while the loop plays (Rec button and top pad 7). Under the scene lock.
+    void ToggleRecMidi(AppState& app, double now) {
+        app.ToggleNoteRec();
+        const bool on = app.NoteRecArmed();
+        TempScreen(on ? "REC MIDI ON" : "REC MIDI OFF",
+                   on ? lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(app.seqCursorTrack, 0, kNumTracks - 1))])) + " " + app.NoteRecSummary() : std::string(), now);
+    }
     void TempScreen(const std::string& a, const std::string& b, double now) {   // two lines on the global temporary screen for a moment
         Out(lk::ConfigureDisplay(0x21, 0x01));
         Out(lk::DisplayText(0x21, 0, a));
@@ -1553,7 +1841,7 @@ private:
         app.SetStatus(page ? "LAUNCHKEY KNOBS 2: REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH. FUNC = EQ"
                            : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN + ENVELOPE / SAMPLE. FUNC = KNOBS 2");
         // The overview is up (instruments pads): FUNC goes straight to the next page's 8 knobs, no text screen (the person, 2026-12-08)
-        if (OverviewOn()) { DropPicture(); return; }
+        if (overviewOn_) { DropPicture(); return; }   // every pad page has a picture screen at rest
         TempScreen(page ? "KNOBS 2: FX" : "KNOBS 1: SOUND", page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..", now);
     }
     static constexpr bool kSendPadRgb = false;   // the RGB pad message (padID = the DAW note, assumed) changed nothing on a Mini
@@ -1576,6 +1864,24 @@ private:
     bool lfoOn_ = false;          // FUNC's LFO page (after the EQ): LFO RATE DEPTH SHAPE TARGET + 4 sound knobs
     bool songOn_ = false;         // FUNC's SONG page (the last): BPM SWING KEY SCALE
     int listSlot_ = -1, listAcc_ = 0;   // a list knob's detents not yet a whole step
+    // the SEQ pad page
+    int seqPage_ = 0;             // which 16 steps the pads are
+    int seqSel_ = 0;              // the selected step (the last pad pressed): knobs 3-8 change it
+    int seqHeld_ = -1;            // the step whose pad is held (a key then sets its note)
+    bool seqFunc_ = false;        // FUNC: the instrument's knobs (HUMANIZE, SWING, LENGTH)
+    std::array<int, 8> seqAcc_{}; // list knobs' detents not yet a whole step
+    int lastKeyNote_ = -1;        // the last key played (a new step on a synth takes it)
+    double seqUndoAt_ = -100.0; int seqUndoKnob_ = -1;
+    // HUMANIZE (like the LANE panel's button, the person 2026-12-09): the knob sets a percent, half a second after the last detent
+    // the instrument's notes get a random push in time and velocity, always from the notes as they were before (not piled up).
+    struct Humanize {
+        int pct = 0, track = -1, scene = -1;
+        bool pending = false;
+        double at = 0.0;
+        std::array<Step, kMaxSteps> base{}, written{};
+        bool haveBase = false;
+        void Forget() { haveBase = false; pct = 0; pending = false; }
+    } hum_;
     bool arpOpenedLab_ = false;   // SetArp opened CHORD LAB (so Arp off closes it again)
     bool arpMomentary_ = false;   // the Arp button sent a 0 at release (a press, not a state)
     double arpOnAt_ = -100.0;     // when the Arp button last sent 127
