@@ -111,8 +111,11 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     {
         SceneLock lock(app.sequencer.PatternMutex(), "SCREEN EDITOR");
         trackName = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
-        for (int s = 0; s < lkscreens::kSlots; ++s) names[static_cast<size_t>(s)] = lk::ReadKnob(app, track, s).name;
-        if (knob) {
+        for (int s = 0; s < lkscreens::kSlots; ++s)
+            names[static_cast<size_t>(s)] = lkscreens::IsSeqSlot(s) ? std::string(lkscreens::SeqName(s - lkscreens::kSeqSlot0)) : lk::ReadKnob(app, track, s).name;
+        if (knob && lkscreens::IsSeqSlot(index)) {   // a SEQ knob: only its name (its screen is the SEQ overview)
+            sd::TextScreen(bm, {lkscreens::NameFor(g, index, drumLike, names[static_cast<size_t>(index)]), "SEQ KNOB", ""});
+        } else if (knob) {
             lkscreens::KnobScreen& ks = g.screens.knobs[static_cast<size_t>(index)];
             if (ks.pic == lkscreens::Pic::Drawing) {   // the program's own picture, for START FROM AUTO
                 ks.pic = lkscreens::Pic::Auto;
@@ -147,17 +150,25 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     // No "AT REST" screens: every pad page shows a picture of its own at rest (the person, 2026-12-08 / 09: remove the text
     // screens), so only the knobs are listed.
     auto slotItems = [&](const char* title, int from, int to) {
-        header(title);
+        if (title[0] != 0) header(title);
         for (int s = from; s < to; ++s) {
             char b[48];
-            std::snprintf(b, sizeof b, "%d %s", s >= lk::kLfoSlot0 ? s - lk::kLfoSlot0 + 3 : s % 8 + 1, names[static_cast<size_t>(s)].c_str());
+            const int knobNo = s < lk::kLfoSlot0 ? s % 8 + 1 : s < lk::kArpSlot0 ? s - lk::kLfoSlot0 + 1 : s < lk::kLfoXSlot0 ? s - lk::kArpSlot0 + 1
+                             : s < lk::kSongSlot0 ? s - lk::kLfoXSlot0 + 3 : s < lkscreens::kSeqSlot0 ? s - lk::kSongSlot0 + 1
+                             : (s - lkscreens::kSeqSlot0) % 8 + 1;   // the knob it is on its page
+            std::snprintf(b, sizeof b, "%d %s", knobNo, names[static_cast<size_t>(s)].c_str());
             item(lkscreens::kRestPages + s, b, g.screens.knobs[static_cast<size_t>(s)].Changed());
         }
     };
     slotItems("KNOBS 1", 0, 8);
     slotItems("KNOBS 2", 8, 16);
     slotItems("EQ (FUNC)", lk::kEqSlot0, lk::kLfoSlot0);
-    slotItems("SHIFT + KNOB", lk::kLfoSlot0, lkscreens::kSlots);
+    slotItems("LFO (FUNC)", lk::kLfoSlot0, lk::kArpSlot0);
+    slotItems("", lk::kLfoXSlot0, lk::kSongSlot0);   // LFO knobs 3-8 right under 1-2
+    slotItems("ARP (FUNC ON CHORD)", lk::kArpSlot0, lk::kLfoXSlot0);
+    slotItems("SONG (FUNC)", lk::kSongSlot0, lkscreens::kSeqSlot0);
+    slotItems("SEQ PADS: STEP", lkscreens::kSeqSlot0, lkscreens::kSeqSlot0 + 8);
+    slotItems("SEQ PADS: FUNC", lkscreens::kSeqSlot0 + 8, lkscreens::kSlots);
     ImGui::EndChild();
 
     // ---- middle: the screen ----
@@ -286,6 +297,13 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
             changed();
         }
         if (ImGui::IsItemHovered()) Hint("Empty = the program's own name (%s). Up to %d letters.", names[static_cast<size_t>(index)].c_str(), lkscreens::kNameMax);
+        if (lkscreens::IsSeqSlot(index)) {   // the SEQ overview draws all 8 at once: a name, nothing else
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rightW);
+            ImGui::TextDisabled("A SEQ knob has only a name: the SEQ screen shows all 8 knobs at once (the first 4 letters fit).");
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            return;
+        }
         ImGui::TextDisabled("PICTURE");
         static const char* kPic[lkscreens::kPicKinds] = {"AUTO", "TEXT ONLY", "BIG NUMBER", "BAR", "MY DRAWING"};
         int pic = static_cast<int>(k.pic);

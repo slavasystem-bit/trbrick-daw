@@ -419,6 +419,8 @@ int main(int argc, char** argv) {
     const std::string midiMapPath = userdirs::LibraryDir() + "/midi_map.txt";
     const std::string lkScreensDir = userdirs::LibraryDir() + "/launchkey_screens";
     lkscreens::G().screens.Load(lkScreensDir);   // the screen editor: the person's Launchkey screens (no file = the program's own)
+    const std::string lkLayoutsPath = userdirs::LibraryDir() + "/launchkey_layouts.txt";
+    lklayout::G().layouts.Load(lkLayoutsPath);   // the person's knob pages (no file = the program's own FUNC ring)
     midimap::G().map.Load(midiMapPath);   // MIDI LEARN: the person's own Launchkey knobs (no file = the Launchkey's own map)
     double midiRescanTimer = 2.0;   // the first frame looks for devices at once
 
@@ -553,6 +555,10 @@ int main(int argc, char** argv) {
             if (lkscreens::State& ls = lkscreens::G(); ls.dirty) {
                 ls.dirty = false;
                 if (!ls.screens.Save(lkScreensDir)) app.SetStatus("CANNOT SAVE THE LAUNCHKEY SCREENS (Library/launchkey_screens)");
+            }
+            if (lklayout::State& ll = lklayout::G(); ll.dirty) {
+                ll.dirty = false;
+                if (!ll.layouts.Save(lkLayoutsPath)) app.SetStatus("CANNOT SAVE THE LAUNCHKEY KNOB PAGES (Library/launchkey_layouts.txt)");
             }
         }
         if (app.statusMessageTimer > 0.0f) app.statusMessageTimer -= static_cast<float>(dt);
