@@ -10312,6 +10312,17 @@ int main(int argc, char** argv) {
             dk.Handle(cc(lk::kPlayCc, 127), app, 902.0);
             check(started && green && !app.sequencer.IsPlaying(), "launchkey: PLAY starts and stops like the PLAY button, its light green while playing");
             check(lk::ButtonLight(lk::kRecCc, 5) == Bytes({0xB0, 0x75, 5}), "launchkey: REC light = CC 75h on channel 1");
+            {   // Rec = REC MIDI (sem, 2026-12-09), its light red while armed
+                const bool was = app.NoteRecArmed();
+                const bool wav = app.recorder.IsRecording();
+                dk.Handle(cc(lk::kRecCc, 127), app, 903.0); dk.Handle(cc(lk::kRecCc, 0), app, 903.1);
+                sent.clear(); dk.Update(app, 903.2);
+                bool red = false; for (const Bytes& b2 : sent) if (b2 == lk::ButtonLight(lk::kRecCc, 5)) red = true;
+                check(app.NoteRecArmed() != was && (was || red) && app.recorder.IsRecording() == wav, "launchkey: Rec = REC MIDI on / off (not the WAV), its light red while armed");
+                dk.Handle(cc(lk::kRecCc, 127), app, 904.0);
+                check(app.NoteRecArmed() == was, "launchkey: Rec again = REC MIDI off");
+                dk.Update(app, 904.1);
+            }
         }
         {   // part 3: pictures on the screen (LaunchkeyBitmap.h)
             lk::Bitmap bm;

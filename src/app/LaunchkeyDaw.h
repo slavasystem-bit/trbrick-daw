@@ -1027,7 +1027,8 @@ public:
             return;
         }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kPlayCc) { app.TransportToggle(); return; }   // like the PLAY button / Space
-        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kRecCc) { app.SetStatus(app.recorder.Toggle()); return; }   // like REC: the set to a WAV
+        // Rec = REC MIDI on / off (sem, 2026-12-09: the keys into the pattern; the set to a WAV stays on the app's REC)
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kRecCc) { ToggleRecMidi(app, now); return; }
         if (type == 0xB0 && m.d2 > 0 && browse_.kind != 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {   // a choice waits
             if (m.d1 == lk::kTrackRightCc) ConfirmBrowse(app, now);   // > = take it
             else { browse_.kind = 0; app.SetStatus("LAUNCHKEY: CHOICE CANCELLED"); TempScreen("CANCELLED", "", now); }   // < = leave it
@@ -1077,13 +1078,7 @@ public:
         }
         if (type == 0x90 && m.d2 > 0 && padMode_ == 0) {   // a pad selects its instrument
             const int pad = (m.d1 >= lk::kPadTop0 && m.d1 < lk::kPadTop0 + 8) ? m.d1 - lk::kPadTop0 : (m.d1 >= lk::kPadLow0 && m.d1 < lk::kPadLow0 + 8) ? 8 + m.d1 - lk::kPadLow0 : -1;
-            if (pad == lk::kRecMidiPad) {   // REC MIDI: the keys write notes into the selected instrument while the loop plays
-                app.ToggleNoteRec();
-                const bool on = app.NoteRecArmed();
-                TempScreen(on ? "REC MIDI ON" : "REC MIDI OFF",
-                           on ? lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(app.seqCursorTrack, 0, kNumTracks - 1))])) + " " + app.NoteRecSummary() : std::string(), now);
-                return;
-            }
+            if (pad == lk::kRecMidiPad) { ToggleRecMidi(app, now); return; }   // REC MIDI, like the Rec button
             if (pad == lk::kLfoPad) {   // the selected instrument's LFO on / off
                 const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
                 if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
@@ -1247,8 +1242,8 @@ public:
             Light(8 + c, lk::kPadLow0 + c, col, flash);
         }
         }
-        // PLAY green while playing, REC red while recording, FUNC: the knob page
-        const int buttons = (playing ? 1 : 0) | (app.recorder.IsRecording() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0) | (SeqPage() && seqFunc_ ? 128 : 0) | (SeqPage() ? 256 : 0);
+        // PLAY green while playing, Rec red while REC MIDI is on, FUNC: the knob page
+        const int buttons = (playing ? 1 : 0) | (app.NoteRecArmed() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0) | (SeqPage() && seqFunc_ ? 128 : 0) | (SeqPage() ? 256 : 0);
         if (buttons != buttonsSent_) {
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
@@ -1814,6 +1809,13 @@ public:
     }
     const Browse& BrowseState() const { return browse_; }
 private:
+    // REC MIDI: the keys write notes into the selected instrument while the loop plays (Rec button and top pad 7). Under the scene lock.
+    void ToggleRecMidi(AppState& app, double now) {
+        app.ToggleNoteRec();
+        const bool on = app.NoteRecArmed();
+        TempScreen(on ? "REC MIDI ON" : "REC MIDI OFF",
+                   on ? lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(app.seqCursorTrack, 0, kNumTracks - 1))])) + " " + app.NoteRecSummary() : std::string(), now);
+    }
     void TempScreen(const std::string& a, const std::string& b, double now) {   // two lines on the global temporary screen for a moment
         Out(lk::ConfigureDisplay(0x21, 0x01));
         Out(lk::DisplayText(0x21, 0, a));
