@@ -21,6 +21,7 @@
 // everything else here runs on the screen thread, under the scene lock while it changes the project.
 #include "app/AppState.h"
 #include "app/LaunchkeyBitmap.h"
+#include "app/LaunchkeyLayout.h"
 #include "app/LaunchkeyPictures.h"
 #include "app/LaunchkeyScreens.h"
 #include "app/MidiKeys.h"
@@ -193,6 +194,7 @@ inline bool IsArpSlot(int k) { return k >= kArpSlot0 && k < kArpSlot0 + kArpKnob
 constexpr int kLfoXSlot0 = kArpSlot0 + kArpKnobs, kLfoXKnobs = 6;
 constexpr int kSongSlot0 = kLfoXSlot0 + kLfoXKnobs, kSongKnobs = 4;
 static_assert(kSongSlot0 + kSongKnobs == lkscreens::kSeqSlot0, "the screen editor lists every knob slot, then the SEQ knobs");
+static_assert(lklayout::kSlotCount == lkscreens::kSeqSlot0, "a knob page can hold every knob slot");
 inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
 inline bool IsSongSlot(int k) { return k >= kSongSlot0 && k < kSongSlot0 + kSongKnobs; }
 inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
@@ -484,6 +486,12 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
     return r;
 }
 
+// The person's knob pages (LaunchkeyLayout.h) can name a knob on their page: LaunchkeyDaw sets this before it draws that knob
+// (screen thread only), empty = the screen editor's / the program's name.
+inline std::string& NameOverride() { static std::string s; return s; }
+inline std::string KnobName(int k, bool drumLike, const std::string& standard) {
+    return NameOverride().empty() ? lkscreens::NameFor(lkscreens::G(), k, drumLike, standard) : NameOverride();
+}
 // The picture of knob k (part 3, LaunchkeyBitmap.h): false = none (a drum, an FM synth's filter knobs: the text alone).
 inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm);
 inline bool HasPicture(AppState& app, int track, int k) { Bitmap scratch; return KnobPicture(app, track, k, scratch); }
@@ -493,7 +501,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     if (IsArpSlot(k)) {
         const ChordPlay& cp = app.CurrentPattern().chordPlay;
         const Knob kn = ReadArp(cp, k - kArpSlot0);
-        const std::string anm = lkscreens::NameFor(lkscreens::G(), k, drumLk, kn.name);   // the screen editor: the person's name / picture
+        const std::string anm = KnobName(k, drumLk, kn.name);   // the screen editor: the person's name / picture
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, anm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
         bm.Clear();
         DrawHeader(bm, anm, kn.text);
@@ -504,7 +512,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     if (IsExtraSlot(k)) {   // the LFO page: the wave for SHAPE / TARGET, a bar for the amounts; SONG: the text alone
         const Knob kn = ReadExtra(app, track, k);
         if (!kn.active) return false;
-        const std::string xnm = lkscreens::NameFor(lkscreens::G(), k, drumLk, kn.name);
+        const std::string xnm = KnobName(k, drumLk, kn.name);
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"), kn.norm, bm); mine >= 0) return mine == 1;
         if (IsSongSlot(k)) return false;
         bm.Clear();
@@ -519,7 +527,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     const KnobOwner o = OwnerOf(track);
     // the screen editor (LaunchkeyScreens.h): the person's name, and their picture instead of the program's
     const bool drumLike = o == KnobOwner::Drum || o == KnobOwner::Sampler;
-    const std::string nm = lkscreens::NameFor(lkscreens::G(), k, drumLike, kn.name);
+    const std::string nm = KnobName(k, drumLike, kn.name);
     if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLike, nm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
     const bool sampleKnob = (o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7;
     if (sampleKnob && k == 7) return false;   // KEY: the text alone
@@ -832,7 +840,28 @@ public:
     int KnobPage() const { return knobPage_; }
     bool EqMode() const { return eqOn_; }
     // MIDI LEARN (app/MidiMap.h): the knob page a learned knob belongs to; -1 = the knobs are never learned now (the EQ, Shift held)
-    int KnobLayer() const { return (eqOn_ || arpOn_ || lfoOn_ || songOn_ || SeqPage()) ? -1 : knobPage_; }
+    int KnobLayer() const { return (eqOn_ || arpOn_ || lfoOn_ || songOn_ || SeqPage() || CustomPage() != nullptr) ? -1 : knobPage_; }
+    // The person's knob pages (approved mockup launchkey_knob_layout, sem 2026-12-09): a layout chosen in MIDI Map > KNOB PAGES =
+    // FUNC goes round its pages (top to bottom, hidden ones skipped) for the selected instrument's group; STANDARD = nullptr.
+    static int LayoutGroup(int track) {
+        const lk::KnobOwner o = lk::OwnerOf(std::clamp(track, 0, kNumTracks - 1));
+        return o == lk::KnobOwner::Drum ? 1 : o == lk::KnobOwner::Sampler ? 2 : 0;
+    }
+    const lklayout::Page* CustomPage() const {
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        if (l == nullptr) return nullptr;
+        const int g = LayoutGroup(track_);
+        const std::vector<int> ring = lklayout::Ring(*l, g);
+        if (ring.empty()) return nullptr;   // every page hidden: the program's own ring
+        return &l->groups[static_cast<size_t>(g)][static_cast<size_t>(ring[static_cast<size_t>(std::clamp(custom_, 0, static_cast<int>(ring.size()) - 1))])];
+    }
+    int CustomIndex() const { return custom_; }
+    // The person's name of knob slot `slot` on the page in use ("" = none).
+    std::string CellName(int slot) const {
+        if (const lklayout::Page* p = CustomPage())
+            for (const lklayout::Cell& c : p->cells) if (c.slot == slot && slot >= 0) return c.name;
+        return std::string();
+    }
     bool SeqPage() const { return padMode_ == 3; }   // the pad arrow down three times: the step sequencer
     bool SeqTrackKnobs() const { return seqFunc_; }  // FUNC on SEQ: the knobs are the instrument's HUMANIZE, SWING, LENGTH
     int SeqPageIndex() const { return seqPage_; }
@@ -842,7 +871,8 @@ public:
     bool SongPage() const { return songOn_; }
     // Knob 0-7 -> its slot on the page in use (-1 = free): ARP, SONG, LFO, EQ, knobs 1 / 2.
     int SlotFor(int knob) const {
-        if (arpOn_) return knob < lk::kArpKnobs ? lk::kArpSlot0 + knob : -1;
+        if (arpOn_) return knob < lk::kArpKnobs ? lk::kArpSlot0 + knob : -1;   // the Arp button wins over the person's pages
+        if (const lklayout::Page* p = CustomPage()) return knob >= 0 && knob < lklayout::kKnobs ? p->cells[static_cast<size_t>(knob)].slot : -1;
         if (songOn_) return knob < lk::kSongKnobs ? lk::kSongSlot0 + knob : -1;
         if (lfoOn_) return knob < 2 ? lk::kLfoSlot0 + knob : lk::kLfoXSlot0 + knob - 2;
         if (eqOn_) return lk::kEqSlot0 + knob;
@@ -921,6 +951,7 @@ public:
     // One message from the DAW port. Screen thread; takes the scene lock itself.
     void Handle(const MidiMsg& m, AppState& app, double now) {
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const int type = m.Type();
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
@@ -944,11 +975,13 @@ public:
                 } else lk::TurnKnob(app, track, k, delta);
             }
             if (before.active && !lk::IsArpSlot(k) && !lk::IsSongSlot(k)) { midimap::G().wantPanelTab = lk::PanelTabFor(lk::OwnerOf(track), k); app.detailOpen = true; }   // its tab comes up in the DAW
+            lk::NameOverride() = CellName(k);   // the person's name of this knob on their page
             const bool pic = lk::HasPicture(app, track, k);
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
             // A knob with a picture: no knob screen over it (the picture's top line has the value); the person's Mac test of
             // 2026-12-07: the picture stays until a knob of another group draws its own.
             ShowKnob(lk::ReadKnob(app, track, k), knob, !pic, k, track);
+            lk::NameOverride().clear();
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
         }
@@ -977,6 +1010,19 @@ public:
             // 2026-12-09 (approved mockup launchkey_lfo_live): EQ -> LFO (drums have none: straight on) -> ARP on CHORD -> SONG -> 1.
             const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (overviewOn_ && padMode_ != 0) peekUntil_ = now + kFuncPeek;   // LIVE / scenes pages: the knob page's picture, never text
+            if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !lklayout::Ring(*l, LayoutGroup(cur)).empty()) {
+                // the person's pages: the next one down, round to the first
+                if (arpOn_) SetArp(app, false, now);
+                eqOn_ = lfoOn_ = songOn_ = false; knobPage_ = 0;
+                const int n = static_cast<int>(lklayout::Ring(*l, LayoutGroup(cur)).size());
+                custom_ = (std::clamp(custom_, 0, n - 1) + 1) % n;
+                DropPicture();
+                if (const lklayout::Page* p = CustomPage()) {
+                    app.SetStatus("LAUNCHKEY KNOBS " + p->name + " (" + std::to_string(custom_ + 1) + " OF " + std::to_string(n) + ", " + l->name + "). FUNC = NEXT PAGE");
+                    if (!overviewOn_) TempScreen(p->name, l->name, now);
+                }
+                return;
+            }
             if (arpOn_) { SetArp(app, false, now); SetSong(app, true, now); return; }
             if (songOn_) { SetSong(app, false, now); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
             if (lfoOn_) {
@@ -1137,6 +1183,7 @@ public:
     void Update(AppState& app, double now) {
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
+        track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         ApplyHumanize(app, now);         // the SEQ page's HUMANIZE knob, once it rests
         if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
         if (const int cnt = app.CountInLeft(); cnt != countShown_) {   // REC MIDI: the count-in 4 3 2 1 (the app has no metronome)
@@ -1158,7 +1205,10 @@ public:
         if ((picKnob_ >= 0 && now - picAt_ >= kPicGap) || resend) {
             const int k = resend ? resendKnob_ : picKnob_, trk = resend ? resendTrack_ : picTrack_;
             lk::Bitmap bm;
-            if (lk::KnobPicture(app, trk, k, bm)) {
+            lk::NameOverride() = CellName(k);
+            const bool drawn = lk::KnobPicture(app, trk, k, bm);
+            lk::NameOverride().clear();
+            if (drawn) {
                 // On the stationary screen: it stays there (the global temporary one goes away after the device's timeout) until a
                 // knob of another group draws its picture, another instrument is selected or the pad page changes.
                 Out(lk::BitmapMessage(0x20, bm));
@@ -1251,12 +1301,14 @@ public:
         }
         }
         // PLAY green while playing, Rec red while REC MIDI is on, FUNC: the knob page
-        const int buttons = (playing ? 1 : 0) | (app.NoteRecArmed() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0) | (SeqPage() && seqFunc_ ? 128 : 0) | (SeqPage() ? 256 : 0);
+        const int buttons = (playing ? 1 : 0) | (app.NoteRecArmed() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0) | (SeqPage() && seqFunc_ ? 128 : 0) | (SeqPage() ? 256 : 0) |
+                            (CustomPage() != nullptr && !arpOn_ ? 512 | (custom_ << 10) : 0);
         if (buttons != buttonsSent_) {
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
             Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
-            Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
+            static const int kPageColour[lklayout::kMaxPages] = {lk::kOff, lk::kGreen, lk::kWhite, lk::kAmber, lk::kPurple, lk::kGreenDim, lk::kPurpleDim, lk::kDimWhite};
+            Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : (buttons & 512) ? kPageColour[std::clamp(custom_, 0, lklayout::kMaxPages - 1)] : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
             Out(lk::ButtonLight(lk::kArpCc, arpOn_ ? lk::kPurple : lk::kOff));   // Arp: purple while its knobs are on (unchecked)
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -1403,6 +1455,8 @@ public:
     static constexpr double kOverviewBack = 1.5;   // a turned knob's picture, then the overview again after this long
     static constexpr double kFuncPeek = 2.5;       // FUNC on the LIVE / scenes pages: the knob page's overview this long
     double peekUntil_ = -1.0;
+    int custom_ = 0;     // the person's knob pages: which page of the ring (LaunchkeyLayout.h)
+    int track_ = 0;      // the selected instrument, as of the last Handle / Update (its group picks the pages)
     // The 8 knobs of the page in use (knobs 1-2, the EQ or ARP) of the selected instrument. Under the scene lock.
     void DrawOverviewFor(AppState& app, const std::string& title, lk::Bitmap& bm) const {
         const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -1415,11 +1469,13 @@ public:
             const lk::Knob kn = lk::ReadKnob(app, track, slot);
             lk::OverviewCell& c = cells[static_cast<size_t>(i)];
             c.active = kn.active;
-            c.name = lk::ShortName(lkscreens::NameFor(lkscreens::G(), slot, drumLike, kn.name));
+            const std::string mine = CellName(slot);   // the person's name on their page
+            c.name = lk::ShortName(mine.empty() ? lkscreens::NameFor(lkscreens::G(), slot, drumLike, kn.name) : mine);
             c.value = lk::ShortValue(kn.text);
             c.norm = kn.norm;
         }
-        const char* page = arpOn_ ? "ARP" : songOn_ ? "SONG" : lfoOn_ ? "LFO" : eqOn_ ? "EQ" : knobPage_ ? "KNOBS 2" : "KNOBS 1";
+        const lklayout::Page* cp = arpOn_ ? nullptr : CustomPage();
+        const std::string page = cp != nullptr ? cp->name : arpOn_ ? "ARP" : songOn_ ? "SONG" : lfoOn_ ? "LFO" : eqOn_ ? "EQ" : knobPage_ ? "KNOBS 2" : "KNOBS 1";
         const std::string t = title.rfind("EQ  ", 0) == 0 ? title.substr(4) : title.rfind("LFO  ", 0) == 0 ? title.substr(5) : title;   // the page says EQ / LFO already
         lk::DrawOverview(bm, arpOn_ ? std::string("CHORD") : songOn_ ? std::string("SONG") : t, page, cells);
     }
@@ -1870,7 +1926,7 @@ private:
         const int target = 0x15 + k;
         const lk::KnobOwner o = lk::OwnerOf(track);
         Out(lk::ConfigureDisplay(target, 0x01));   // name + text value, and the Launchkey's own "raw value" screen off (bits 5, 6 clear)
-        Out(lk::DisplayText(target, 0, lkscreens::NameFor(lkscreens::G(), slot, o == lk::KnobOwner::Drum || o == lk::KnobOwner::Sampler, kn.name)));   // the screen editor's name
+        Out(lk::DisplayText(target, 0, lk::KnobName(slot, o == lk::KnobOwner::Drum || o == lk::KnobOwner::Sampler, kn.name)));   // the person's / the screen editor's name
         Out(lk::DisplayText(target, 1, kn.text));
         if (show) Out(lk::ShowDisplay(target));
     }

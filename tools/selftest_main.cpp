@@ -10599,6 +10599,55 @@ int main(int argc, char** argv) {
                 if (has != lk::HasPicture(app, t2, k) || (has && any.Count() < 30)) { check(false, "launchkey picture: knob " + std::to_string(k) + " of track " + std::to_string(t2)); }
             }
         }
+        {   // the person's own knob pages (approved mockup launchkey_knob_layout, sem 2026-12-09; app/LaunchkeyLayout.h)
+            namespace ll = lklayout;
+            ll::Layouts lays;
+            ll::Layout my = ll::NewLayout("my live");
+            check(my.name == "MY LIVE" && my.groups[0].size() == 6 && my.groups[1].size() == 4 && my.groups[2].size() == 5,
+                  "knob pages: a new layout starts from the program's own ring (drums: no LFO / ARP, the sampler: no ARP)");
+            auto& sp = my.groups[0];
+            ll::Swap(sp, 0, 0, 1, 0);   // FILTER <-> REVERB
+            check(sp[0].cells[0].slot == 8 && sp[1].cells[0].slot == 0, "knob pages: two knobs swap, also between pages");
+            check(ll::MovePage(sp, 5, 0) && sp[0].name == "SONG" && sp[1].name == "KNOBS 1", "knob pages: a page moves up: FUNC goes round in the new order");
+            sp[2].hidden = true;
+            const std::vector<int> r = ll::Ring(my, 0);
+            check(r.size() == 5 && r[0] == 0 && r[1] == 1 && r[2] == 3, "knob pages: FUNC goes top to bottom and skips a hidden page");
+            ll::Page mine; mine.name = "PERFORM"; ll::Assign(mine, 0, 38); ll::Assign(mine, 1, 0); mine.cells[1].name = "CUTOFF";
+            sp.insert(sp.begin(), mine);
+            lays.list.push_back(my); lays.current = 0;
+            ll::Layouts back; back.Parse(lays.Serialize());
+            check(back.Serialize() == lays.Serialize() && back.Active() && back.list[0].groups[0][0].cells[1].name == "CUTOFF" && back.list[0].groups[0][3].hidden,
+                  "knob pages: the file reads back the same");
+            ll::Layouts junk; junk.Parse("current\t5\nlayout\tX\npage\t9\t0\tBAD\t1\t\nsomething\n");
+            check(!junk.Active() && junk.list.size() == 1 && junk.list[0].groups[0].size() == 6, "knob pages: a broken file: unknown lines skipped, a group with no pages gets the program's own");
+            // on the Launchkey
+            ll::G().layouts = lays;
+            LaunchkeyDaw dl;
+            std::vector<Bytes> ls2;
+            dl.Connect([&](const uint8_t* b, int n) { ls2.emplace_back(b, b + n); });
+            app.seqCursorTrack = kNumDrumTracks;   // BASS: the synths' pages
+            dl.Update(app, 2000.0);
+            check(dl.CustomPage() != nullptr && dl.CustomPage()->name == "PERFORM" && dl.SlotFor(0) == 38 && dl.SlotFor(2) < 0 && dl.KnobLayer() == -1,
+                  "knob pages: the Launchkey's knobs are the first page's (knob 1 = BPM, knob 3 empty)");
+            const float bpm0 = app.CurrentPattern().bpm;
+            dl.Handle(cc(lk::kKnobCc0, 64 + 2), app, 2000.1);
+            check(app.CurrentPattern().bpm > bpm0, "knob pages: knob 1 turns what the page says (BPM)");
+            { lk::Bitmap ov; dl.DrawOverviewFor(app, "BASS", ov); lk::Bitmap plain; std::array<lk::OverviewCell, 8> none; lk::DrawOverview(plain, "BASS", "PERFORM", none);
+              check(ov.Pack() != plain.Pack(), "knob pages: the overview shows the page's knobs"); }
+            dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.0);
+            check(dl.CustomPage()->name == "SONG" && dl.SlotFor(0) == 38, "knob pages: FUNC = the next page down");
+            for (int i = 0; i < 3; ++i) dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.1 + i * 0.1);   // KNOBS 1, KNOBS 2 (EQ hidden), LFO
+            check(dl.CustomPage()->name == "LFO", "knob pages: the hidden EQ is skipped");
+            dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.5); dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.6);
+            check(dl.CustomPage()->name == "PERFORM", "knob pages: after the last page FUNC goes round to the first");
+            app.seqCursorTrack = 0; dl.Update(app, 2002.0);   // KICK: the drums' pages
+            check(dl.CustomPage() != nullptr && dl.CustomPage()->name == "KNOBS 1" && dl.SlotFor(4) == 4,
+                  "knob pages: a drum uses the drums' pages");
+            ll::G().layouts.current = -1; dl.Update(app, 2003.0);
+            check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");
+            ll::G().layouts = ll::Layouts{};
+            app.seqCursorTrack = kNumDrumTracks;
+        }
         dk.Release();
         check(!dk.Connected(), "launchkey: quitting leaves DAW mode");
     }
