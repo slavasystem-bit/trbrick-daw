@@ -194,12 +194,24 @@ inline bool IsArpSlot(int k) { return k >= kArpSlot0 && k < kArpSlot0 + kArpKnob
 constexpr int kLfoXSlot0 = kArpSlot0 + kArpKnobs, kLfoXKnobs = 6;
 constexpr int kSongSlot0 = kLfoXSlot0 + kLfoXKnobs, kSongKnobs = 4;
 static_assert(kSongSlot0 + kSongKnobs == lkscreens::kSeqSlot0, "the screen editor lists every knob slot, then the SEQ knobs");
-static_assert(lklayout::kSlotCount == lkscreens::kSeqSlot0, "a knob page can hold every knob slot");
+static_assert(lklayout::kBaseSlots == lkscreens::kSeqSlot0 && lklayout::kMoreSlot0 == lkscreens::kMoreSlot0 &&
+              lklayout::kMoreSlots == lkscreens::kMoreSlots && lklayout::kSlotCount == lkscreens::kSlots, "a knob page can hold every knob slot");
+// MORE (sem 2026-12-09, «додай в список ще опцій»): jobs only a person's own knob page (KNOB PAGES) holds. Master: VOLUME, DRIVE,
+// the LIVE filter (the pitch strip's HPF / LPF); the MASTER FX delay (TIME, FEEDBACK, TONE, LEVEL) and reverb (SIZE, DAMP, PRE,
+// LEVEL); the instrument's FILTER DECAY, NOISE, UNISON, WT POSITION (wavetable), FM RANGE (FM). Ranges of the FX tab / sound panel.
+constexpr int kMoreSlot0 = lkscreens::kMoreSlot0, kMoreKnobs = lkscreens::kMoreSlots;
+enum MoreKnob { kMoreVolume, kMoreDrive, kMoreFilter, kMoreDlyTime, kMoreDlyFdbk, kMoreDlyTone, kMoreDlyLevel,
+                kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange };
+inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs; }
+// A MORE job of the whole project (master / MASTER FX): its own sound undo step, no instrument tab.
+inline bool IsProjectSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 <= kMoreRevLevel; }
 inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
 inline bool IsSongSlot(int k) { return k >= kSongSlot0 && k < kSongSlot0 + kSongKnobs; }
 inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
 // A list knob (one entry per few detents, like the ARP lists): SHAPE, TARGET, KEY, SCALE.
-inline bool IsListSlot(int k) { return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3; }
+inline bool IsListSlot(int k) {
+    return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3 || k == kMoreSlot0 + kMoreDlyTime || k == kMoreSlot0 + kMoreUnison;
+}
 constexpr int kArpCc = 0x49;   // the Arp button: the reference's feature control (needs FeatureControls() on); unchecked on a Mini
 inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
 enum class KnobOwner { Drum, Synth, Chord, Sampler };
@@ -212,7 +224,8 @@ inline KnobOwner OwnerOf(int track) {
 // The instrument block's tab that shows knob slot `k` (ContextPanel's tab names): the DAW follows the Launchkey (the person's map,
 // 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
 inline const char* PanelTabFor(KnobOwner o, int k) {
-    if (IsSongSlot(k)) return "";   // the header's BPM / SWING / KEY: no instrument tab
+    if (IsSongSlot(k) || IsProjectSlot(k)) return "";   // the header's BPM / SWING / KEY, the master: no instrument tab
+    if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
     if (k >= 24) return "ENV + LFO";
     if (o == KnobOwner::Drum) return "VOICE";
@@ -379,7 +392,112 @@ inline bool TurnExtra(AppState& app, int track, int k, int delta) {
     app.PushEditedPatchToEngine(chord, track - kNumDrumTracks);
     return true;
 }
+// The MORE jobs (kMoreSlot0..): read.
+inline Knob ReadMore(AppState& app, int track, int k) {
+    static const char* kNames[kMoreKnobs] = {"MASTER VOL", "MASTER DRV", "LIVE FILTER", "DELAY TIME", "DELAY FDBK", "DELAY TONE",
+                                             "DELAY LEVEL", "REVERB SIZE", "REVERB DAMP", "REVERB PRE", "REVERB LVL", "FLT DECAY",
+                                             "NOISE", "UNISON", "WT POS", "FM RANGE"};
+    const int i = std::clamp(k - kMoreSlot0, 0, kMoreKnobs - 1);
+    Knob r;
+    r.name = kNames[i];
+    r.active = true;
+    const FxSettings& fx = app.project.fx;
+    char b[24];
+    switch (i) {
+        case kMoreVolume: r.norm = app.project.masterVolume / 1.2f; r.text = Pct(app.project.masterVolume); return r;
+        case kMoreDrive: r.norm = fx.distortionDrive; r.text = Pct(fx.distortionDrive); return r;
+        case kMoreFilter: {   // one knob for both: the left half closes the LPF, the right half opens the HPF, the middle = off
+            const Mixer& mx = app.engine.GetMixer();
+            r.norm = std::clamp(0.5f + 0.5f * mx.masterHpfAmount - 0.5f * mx.masterLpfAmount, 0.0f, 1.0f);
+            if (mx.masterLpfAmount > 0.0f) r.text = "LP " + Pct(mx.masterLpfAmount);
+            else if (mx.masterHpfAmount > 0.0f) r.text = "HP " + Pct(mx.masterHpfAmount);
+            else r.text = "OFF";
+            return r;
+        }
+        case kMoreDlyTime: {
+            const int d = std::clamp(fx.delayDivisionIndex, 0, kNumDelayDivisions - 1);
+            r.norm = d / static_cast<float>(kNumDelayDivisions - 1); r.text = kDelayDivisions[d].label; return r;
+        }
+        case kMoreDlyFdbk: r.norm = fx.delayFeedback / 0.9f; r.text = Pct(fx.delayFeedback); return r;
+        case kMoreDlyTone: r.norm = fx.delayTone; r.text = Pct(fx.delayTone); return r;
+        case kMoreDlyLevel: r.norm = fx.delayLevel; r.text = Pct(fx.delayLevel); return r;
+        case kMoreRevSize: r.norm = fx.reverbSize / 0.97f; r.text = Pct(fx.reverbSize); return r;
+        case kMoreRevDamp: r.norm = fx.reverbDamp; r.text = Pct(fx.reverbDamp); return r;
+        case kMoreRevPre: r.norm = fx.reverbPreMs / 120.0f; std::snprintf(b, sizeof b, "%d ms", static_cast<int>(fx.reverbPreMs + 0.5f)); r.text = b; return r;
+        case kMoreRevLevel: r.norm = fx.reverbLevel; r.text = Pct(fx.reverbLevel); return r;
+        default: break;
+    }
+    // the instrument's: a synth / the chord (the sampler only FLT DECAY; the drums none)
+    const KnobOwner o = OwnerOf(std::clamp(track, 0, kNumTracks - 1));
+    if (o == KnobOwner::Drum) { r.active = false; return r; }
+    if (o == KnobOwner::Sampler) {
+        r.active = i == kMoreFltDecay;
+        if (r.active) { const float d = app.CurrentPattern().samplerPatch.filterDecay; r.norm = SqrtNorm(d, 2.0f); r.text = Ms(d); }
+        return r;
+    }
+    const SynthPatch& p = app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
+    switch (i) {
+        case kMoreFltDecay: r.active = p.engineType != SynthEngineType::FM; r.norm = SqrtNorm(p.filterDecay, 2.0f); r.text = Ms(p.filterDecay); break;
+        case kMoreNoise: r.norm = p.noiseLevel; r.text = Pct(p.noiseLevel); break;
+        case kMoreUnison: r.norm = (p.unisonVoices - 1) / static_cast<float>(kMaxUnisonVoices - 1); std::snprintf(b, sizeof b, "%dx", p.unisonVoices); r.text = b; break;
+        case kMoreWtPos: r.active = p.engineType == SynthEngineType::Wavetable; r.norm = p.wtPosition; r.text = Pct(p.wtPosition); break;
+        default: r.active = p.engineType == SynthEngineType::FM; r.norm = LogNorm(p.fmIndexScale, 0.25f, 8.0f); std::snprintf(b, sizeof b, "%.2f", p.fmIndexScale); r.text = b; break;
+    }
+    return r;
+}
+// Turns a MORE job: DELAY TIME / UNISON one entry per call (IsListSlot), the rest 1 % per detent. The caller holds the scene lock;
+// a master / MASTER FX job pushes its own sound undo step here (the caller's pattern step does not hold the FX), the instrument's
+// ones are covered by the caller's.
+inline bool TurnMore(AppState& app, int track, int k, int delta) {
+    const Knob cur = ReadMore(app, track, k);
+    if (!cur.active || delta == 0) return false;
+    const int i = k - kMoreSlot0, dir = delta > 0 ? 1 : -1;
+    const float n = std::clamp(cur.norm + delta * 0.01f, 0.0f, 1.0f);
+    if (i == kMoreFilter) {   // a live gesture like the pitch strip: no undo
+        const float v = n - 0.5f, a = std::fabs(v) < 0.015f ? 0.0f : std::min(1.0f, std::fabs(v) * 2.0f);
+        app.SetMasterLpfAmount(v < 0 ? a : 0.0f);
+        app.SetMasterHpfAmount(v > 0 ? a : 0.0f);
+        return true;
+    }
+    if (i == kMoreVolume) { desktop::SetMasterVolume(app, n * 1.2f); return true; }
+    if (IsProjectSlot(k)) {
+        app.PushSoundUndo();
+        FxSettings& fx = app.project.fx;
+        switch (i) {
+            case kMoreDrive: fx.distortionDrive = n; break;
+            case kMoreDlyTime: fx.delayDivisionIndex = std::clamp(fx.delayDivisionIndex + dir, 0, kNumDelayDivisions - 1); break;
+            case kMoreDlyFdbk: fx.delayFeedback = n * 0.9f; break;
+            case kMoreDlyTone: fx.delayTone = n; break;
+            case kMoreDlyLevel: fx.delayLevel = n; break;
+            case kMoreRevSize: fx.reverbSize = n * 0.97f; break;
+            case kMoreRevDamp: fx.reverbDamp = n; break;
+            case kMoreRevPre: fx.reverbPreMs = std::round(n * 120.0f); break;
+            default: fx.reverbLevel = n; break;
+        }
+        app.engine.GetMixer().fx = fx;   // like the FX tab: the audio thread's copy
+        return true;
+    }
+    const KnobOwner o = OwnerOf(track);
+    if (o == KnobOwner::Sampler) {
+        SamplerPatch sp = app.CurrentPattern().samplerPatch;
+        sp.filterDecay = std::clamp(SqrtFrom(n, 2.0f), 0.01f, 2.0f);
+        app.PutSampleTarget(-1, sp);
+        return true;
+    }
+    const bool chord = o == KnobOwner::Chord;
+    SynthPatch& p = app.EditedPatch(chord, track - kNumDrumTracks);
+    switch (i) {
+        case kMoreFltDecay: p.filterDecay = std::clamp(SqrtFrom(n, 2.0f), 0.01f, 2.0f); break;
+        case kMoreNoise: p.noiseLevel = n; break;
+        case kMoreUnison: p.unisonVoices = std::clamp(p.unisonVoices + dir, 1, kMaxUnisonVoices); break;
+        case kMoreWtPos: p.wtPosition = n; break;
+        default: p.fmIndexScale = std::clamp(LogFrom(n, 0.25f, 8.0f), 0.25f, 8.0f); break;
+    }
+    app.PushEditedPatchToEngine(chord, track - kNumDrumTracks);
+    return true;
+}
 inline Knob ReadKnob(AppState& app, int track, int k) {
+    if (IsMoreSlot(k)) return ReadMore(app, track, k);
     if (IsArpSlot(k)) return ReadArp(app.CurrentPattern().chordPlay, k - kArpSlot0);
     if (IsExtraSlot(k)) return ReadExtra(app, track, k);
     Knob r;
@@ -509,6 +627,24 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         return true;
     }
     track = std::clamp(track, 0, kNumTracks - 1);
+    if (IsMoreSlot(k)) {   // MORE: a bar (the screen editor can give it another picture); DELAY TIME / UNISON the text alone
+        const Knob kn = ReadMore(app, track, k);
+        if (!kn.active) return false;
+        const std::string mnm = KnobName(k, drumLk, kn.name);
+        if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, mnm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
+        const int i = k - kMoreSlot0;
+        if (IsListSlot(k)) return false;
+        bm.Clear();
+        DrawHeader(bm, mnm, kn.text);
+        switch (i) {
+            case kMoreVolume: DrawLevelPic(bm, kn.norm); break;
+            case kMoreDrive: DrawDrivePic(bm, kn.norm); break;
+            case kMoreRevSize: case kMoreRevLevel: DrawReverbPic(bm, kn.norm); break;
+            case kMoreDlyFdbk: case kMoreDlyLevel: DrawDelayPic(bm, kn.norm); break;
+            default: DrawBar(bm, kn.norm); break;
+        }
+        return true;
+    }
     if (IsExtraSlot(k)) {   // the LFO page: the wave for SHAPE / TARGET, a bar for the amounts; SONG: the text alone
         const Knob kn = ReadExtra(app, track, k);
         if (!kn.active) return false;
@@ -578,6 +714,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
 inline bool TurnKnob(AppState& app, int track, int k, int delta) {
     track = std::clamp(track, 0, kNumTracks - 1);
     if (IsExtraSlot(k)) return TurnExtra(app, track, k, delta);
+    if (IsMoreSlot(k)) return TurnMore(app, track, k, delta);
     const Knob cur = ReadKnob(app, track, k);
     if (!cur.active || delta == 0) return false;
     const float n = std::clamp(cur.norm + delta * 0.01f, 0.0f, 1.0f);
@@ -856,6 +993,12 @@ public:
         return &l->groups[static_cast<size_t>(g)][static_cast<size_t>(ring[static_cast<size_t>(std::clamp(custom_, 0, static_cast<int>(ring.size()) - 1))])];
     }
     int CustomIndex() const { return custom_; }
+    // The selected instrument; another group of instruments (synth -> drum) starts at its first page (review of #126).
+    void FollowTrack(const AppState& app) {
+        track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const int g = LayoutGroup(track_);
+        if (g != layoutGroup_) { layoutGroup_ = g; custom_ = 0; }
+    }
     // The person's name of knob slot `slot` on the page in use ("" = none).
     std::string CellName(int slot) const {
         if (const lklayout::Page* p = CustomPage())
@@ -951,7 +1094,7 @@ public:
     // One message from the DAW port. Screen thread; takes the scene lock itself.
     void Handle(const MidiMsg& m, AppState& app, double now) {
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
-        track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        FollowTrack(app);
         const int type = m.Type();
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
@@ -965,16 +1108,16 @@ public:
             peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
-                if (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8) app.PushUndo();   // one undo step per turn of a knob
+                if (!lk::IsProjectSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
-                else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE: one entry per 3 detents, like the ARP lists
+                else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE, DELAY TIME, UNISON: one entry per 3 detents, like the ARP lists
                     if (k != listSlot_) { listSlot_ = k; listAcc_ = 0; }
                     listAcc_ += delta;
                     if (std::abs(listAcc_) >= 3) { lk::TurnKnob(app, track, k, listAcc_); listAcc_ = 0; }
                 } else lk::TurnKnob(app, track, k, delta);
             }
-            if (before.active && !lk::IsArpSlot(k) && !lk::IsSongSlot(k)) { midimap::G().wantPanelTab = lk::PanelTabFor(lk::OwnerOf(track), k); app.detailOpen = true; }   // its tab comes up in the DAW
+            if (before.active && !lk::IsArpSlot(k) && *lk::PanelTabFor(lk::OwnerOf(track), k)) { midimap::G().wantPanelTab = lk::PanelTabFor(lk::OwnerOf(track), k); app.detailOpen = true; }   // its tab comes up in the DAW
             lk::NameOverride() = CellName(k);   // the person's name of this knob on their page
             const bool pic = lk::HasPicture(app, track, k);
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
@@ -1183,7 +1326,7 @@ public:
     void Update(AppState& app, double now) {
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
-        track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        FollowTrack(app);
         ApplyHumanize(app, now);         // the SEQ page's HUMANIZE knob, once it rests
         if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
         if (const int cnt = app.CountInLeft(); cnt != countShown_) {   // REC MIDI: the count-in 4 3 2 1 (the app has no metronome)
@@ -1456,6 +1599,7 @@ public:
     static constexpr double kFuncPeek = 2.5;       // FUNC on the LIVE / scenes pages: the knob page's overview this long
     double peekUntil_ = -1.0;
     int custom_ = 0;     // the person's knob pages: which page of the ring (LaunchkeyLayout.h)
+    int layoutGroup_ = 0;   // the group of track_ (another group = the first of its pages)
     int track_ = 0;      // the selected instrument, as of the last Handle / Update (its group picks the pages)
     // The 8 knobs of the page in use (knobs 1-2, the EQ or ARP) of the selected instrument. Under the scene lock.
     void DrawOverviewFor(AppState& app, const std::string& title, lk::Bitmap& bm) const {
@@ -1589,7 +1733,7 @@ public:
             }
         }
         if (knob == 0) {   // the instrument
-            if (const int d = list(0)) { app.seqCursorTrack = (track + d + kNumTracks) % kNumTracks; app.detailOpen = true; hum_.Forget(); seqPage_ = 0; seqSel_ = 0; }
+            if (const int d = list(0)) { app.seqCursorTrack = (track + d + kNumTracks) % kNumTracks; app.detailOpen = true; hum_.Forget(); seqPage_ = 0; seqSel_ = 0; seqHeld_ = -1; }   // a held pad belonged to the old instrument
             return;
         }
         if (knob == 1) {   // the page of 16 steps
@@ -1651,7 +1795,7 @@ public:
         const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         Track& t = app.StepTrack(app.CurrentPattern(), track);
         if (!IsNoteTrackType(t.type) || seqHeld_ >= kMaxSteps) return;
-        app.PushUndo();
+        // the pad press already made one undo step (ToggleStep): the keys played while it is held belong to it (review of #124)
         Step& st = t.steps[static_cast<size_t>(seqHeld_)];
         st.active = true;
         st.note = static_cast<int8_t>(lastKeyNote_);

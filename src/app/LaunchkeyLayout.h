@@ -5,13 +5,15 @@
 // program's own ring (no layout chosen): nothing here is used then.
 //
 // A knob is a knob slot of LaunchkeyDaw (lk:: slot numbers, the same as the screen editor's): 0-7 KNOBS 1, 8-15 KNOBS 2, 16-23 EQ,
-// 24 / 25 LFO RATE / DEPTH, 26-31 ARP, 32-37 the LFO page's knobs 3-8, 38-41 SONG. -1 = an empty knob.
+// 24 / 25 LFO RATE / DEPTH, 26-31 ARP, 32-37 the LFO page's knobs 3-8, 38-41 SONG, 53-68 MORE (master, delay, reverb, more synth
+// knobs; 42-52 are the SEQ pad page's knobs, never on a knob page). -1 = an empty knob.
 //
 // Rules here, no ImGui (t8_selftest tests them). Screen thread only. Saved on this Mac for every project:
 // Library/launchkey_layouts.txt (written safely, like the screen editor's file).
 #include "core/FileSafety.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -25,7 +27,10 @@ constexpr int kGroups = 3;        // 0 synths + chord, 1 the six drums, 2 the sa
 constexpr int kMaxPages = 8;
 constexpr int kMaxLayouts = 8;
 constexpr int kKnobs = 8;
-constexpr int kSlotCount = 42;    // = lkscreens::kSeqSlot0: every knob slot a page can hold
+constexpr int kBaseSlots = 42;    // = lkscreens::kSeqSlot0: the knob slots of the program's own pages
+constexpr int kMoreSlot0 = 53, kMoreSlots = 16;   // = lkscreens::kMoreSlot0 / kMoreSlots
+constexpr int kSlotCount = kMoreSlot0 + kMoreSlots;   // slot numbers below this; ValidSlot says which a page can hold
+inline bool ValidSlot(int s) { return (s >= 0 && s < kBaseSlots) || (s >= kMoreSlot0 && s < kSlotCount); }
 constexpr int kNameMax = 12;      // letters of a knob or page name
 
 inline const char* GroupName(int g) { return g == 1 ? "DRUMS" : g == 2 ? "SAMPLER" : "SYNTHS + CHORD"; }
@@ -92,7 +97,7 @@ inline std::vector<int> Ring(const Layout& l, int group) {
 inline void Assign(Page& p, int knob, int slot) {
     if (knob < 0 || knob >= kKnobs) return;
     Cell& c = p.cells[static_cast<size_t>(knob)];
-    c.slot = slot >= 0 && slot < kSlotCount ? slot : -1;
+    c.slot = ValidSlot(slot) ? slot : -1;
     c.name.clear();   // a new job: the program's name until the person types one
 }
 inline void Swap(std::vector<Page>& pages, int pageA, int knobA, int pageB, int knobB) {
@@ -125,7 +130,7 @@ struct Layouts {
         o << "# TR-Brick Launchkey knob pages (Settings > MIDI Map... > KNOB PAGES)\n";
         o << "current\t" << current << "\n";
         for (const Layout& l : list) {
-            o << "layout\t" << l.name << "\n";
+            o << "layout\t" << (l.name.empty() ? std::string("LAYOUT") : l.name) << "\n";   // never an empty field (review of #126)
             for (int g = 0; g < kGroups; ++g)
                 for (const Page& p : l.groups[static_cast<size_t>(g)]) {
                     o << "page\t" << g << "\t" << (p.hidden ? 1 : 0) << "\t" << p.name << "\t";
@@ -148,7 +153,11 @@ struct Layouts {
             { std::string x; std::istringstream ls(line); while (std::getline(ls, x, '\t')) f.push_back(x); }
             if (f.empty()) continue;
             if (f[0] == "current" && f.size() >= 2) cur = std::atoi(f[1].c_str());
-            else if (f[0] == "layout" && f.size() >= 2 && static_cast<int>(list.size()) < kMaxLayouts) { Layout l; l.name = Clean(f[1]); list.push_back(l); }
+            else if (f[0] == "layout" && static_cast<int>(list.size()) < kMaxLayouts) {
+                Layout l; l.name = f.size() >= 2 ? Clean(f[1]) : std::string();
+                if (l.name.empty()) l.name = "LAYOUT";
+                list.push_back(l);
+            }
             else if (f[0] == "page" && f.size() >= 5 && !list.empty()) {
                 const int g = std::atoi(f[1].c_str());
                 if (g < 0 || g >= kGroups) continue;
@@ -156,7 +165,7 @@ struct Layouts {
                 if (static_cast<int>(pages.size()) >= kMaxPages) continue;
                 Page p; p.hidden = f[2] == "1"; p.name = Clean(f[3]);
                 { std::string x; std::istringstream ss(f[4]); int i = 0;
-                  while (std::getline(ss, x, ',') && i < kKnobs) { const int s = std::atoi(x.c_str()); p.cells[static_cast<size_t>(i++)].slot = s >= 0 && s < kSlotCount ? s : -1; } }
+                  while (std::getline(ss, x, ',') && i < kKnobs) { const int s = std::atoi(x.c_str()); p.cells[static_cast<size_t>(i++)].slot = ValidSlot(s) ? s : -1; } }
                 if (f.size() >= 6) { std::string x; std::istringstream ss(f[5]); int i = 0;
                   while (std::getline(ss, x, '|') && i < kKnobs) p.cells[static_cast<size_t>(i++)].name = Clean(x); }
                 pages.push_back(p);

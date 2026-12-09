@@ -10551,9 +10551,11 @@ int main(int argc, char** argv) {
                         Track& bt = app.CurrentPattern().tracks[static_cast<size_t>(kNumDrumTracks)];
                         const auto keepB = bt.steps;
                         for (auto& st : bt.steps) st = Step{};
+                        const size_t undo0 = app.undoStack.size();
                         dk.Handle(note(lk::kPadLow0 + 1, 100), app, 465.3);   // step 9
-                        dk.KeyNote(app, 64, 90);
+                        dk.KeyNote(app, 62, 80); dk.KeyNote(app, 64, 90);      // looking for the note: one undo step for the whole hold
                         dk.Handle(note(lk::kPadLow0 + 1, 0), app, 465.4);
+                        check(app.undoStack.size() == std::min(undo0 + 1, static_cast<size_t>(AppState::kMaxUndo)), "launchkey SEQ: a held pad and its keys = one undo step");
                         check(bt.steps[9].active && bt.steps[9].note == 64 && bt.steps[9].vel == 90, "launchkey SEQ: hold a step + a key = its note and velocity");
                         dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.5);
                         check(bt.steps[9].slide && bt.steps[9].lengthSteps == 1, "launchkey SEQ: knob 8 = SLIDE");
@@ -10643,6 +10645,61 @@ int main(int argc, char** argv) {
             app.seqCursorTrack = 0; dl.Update(app, 2002.0);   // KICK: the drums' pages
             check(dl.CustomPage() != nullptr && dl.CustomPage()->name == "KNOBS 1" && dl.SlotFor(4) == 4,
                   "knob pages: a drum uses the drums' pages");
+            app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2002.1);
+            dl.Handle(cc(lk::kFunctionCc, 127), app, 2002.2); dl.Handle(cc(lk::kFunctionCc, 127), app, 2002.3);
+            const int onSynth = dl.CustomIndex();
+            app.seqCursorTrack = 0; dl.Update(app, 2002.4);
+            check(onSynth == 2 && dl.CustomIndex() == 0, "knob pages: another group of instruments starts at its first page");
+            { ll::Layouts e; e.list.push_back(ll::NewLayout("")); e.list.push_back(ll::NewLayout("B")); e.current = 1;
+              ll::Layouts eb; eb.Parse(e.Serialize());
+              check(eb.list.size() == 2 && eb.list[0].name == "LAYOUT" && eb.current == 1 && eb.list[1].groups[0].size() == 6,
+                    "knob pages: a layout with no name is saved as LAYOUT and the file stays whole"); }
+            {   // MORE jobs (sem 2026-12-09): master, MASTER FX, more of the synth, only on the person's pages
+                const int m0 = lk::kMoreSlot0;
+                ll::Layouts mo; mo.list.push_back(ll::NewLayout("MORE")); mo.current = 0;
+                ll::Page mp; mp.name = "MIXDOWN";
+                const int slots[8] = {m0 + lk::kMoreRevSize, m0 + lk::kMoreVolume, m0 + lk::kMoreDlyTime, m0 + lk::kMoreUnison,
+                                      m0 + lk::kMoreNoise, m0 + lk::kMoreFilter, m0 + lk::kMoreWtPos, lkscreens::kSeqSlot0};
+                for (int i = 0; i < 8; ++i) ll::Assign(mp, i, slots[i]);
+                check(mp.cells[0].slot == m0 + lk::kMoreRevSize && mp.cells[7].slot == -1, "knob pages: a MORE job goes on a knob, a SEQ knob does not");
+                mo.list[0].groups[0].insert(mo.list[0].groups[0].begin(), mp);
+                ll::Layouts mb; mb.Parse(mo.Serialize());
+                check(mb.list.size() == 1 && mb.list[0].groups[0][0].cells[3].slot == m0 + lk::kMoreUnison, "knob pages: a MORE job is saved and read back");
+                ll::G().layouts = mo;
+                app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2004.0);
+                check(dl.CustomPage() != nullptr && dl.CustomPage()->name == "MIXDOWN" && dl.SlotFor(0) == m0 + lk::kMoreRevSize, "knob pages: the MORE page is on the knobs");
+                const float size0 = app.project.fx.reverbSize, vol0 = app.project.masterVolume;
+                const int div0 = app.project.fx.delayDivisionIndex;
+                const size_t undo0 = app.undoStack.size();
+                dl.Handle(cc(lk::kKnobCc0, 64 + 10), app, 2004.1);
+                check(app.project.fx.reverbSize > size0 && app.engine.GetMixer().fx.reverbSize == app.project.fx.reverbSize,
+                      "knob pages: REVERB SIZE turns the master reverb, the audio's copy too");
+                check(app.undoStack.size() <= undo0 + 1, "knob pages: a master FX knob = at most one undo step (a sound step coalesces)");
+                app.Undo();
+                check(std::fabs(app.project.fx.reverbSize - size0) < 1e-6f, "knob pages: undo puts the master reverb back");
+                dl.Handle(cc(lk::kKnobCc0 + 1, 64 - 10), app, 2004.2);
+                check(app.project.masterVolume < vol0 && app.engine.GetMixer().masterVolume == app.project.masterVolume, "knob pages: MASTER VOL turns the master volume");
+                dl.Handle(cc(lk::kKnobCc0 + 2, 64 + 3), app, 2004.3);
+                check(app.project.fx.delayDivisionIndex == std::min(div0 + 1, kNumDelayDivisions - 1), "knob pages: DELAY TIME = the next division per 3 detents");
+                SynthPatch& bp = app.EditedPatch(false, 0);
+                const int uni0 = bp.unisonVoices; const float noise0 = bp.noiseLevel;
+                dl.Handle(cc(lk::kKnobCc0 + 3, 64 + 3), app, 2004.4);
+                check(app.EditedPatch(false, 0).unisonVoices == std::min(uni0 + 1, kMaxUnisonVoices), "knob pages: UNISON = one more voice per 3 detents");
+                dl.Handle(cc(lk::kKnobCc0 + 4, 64 + 20), app, 2004.5);
+                check(app.EditedPatch(false, 0).noiseLevel > noise0, "knob pages: NOISE turns the bass's noise");
+                dl.Handle(cc(lk::kKnobCc0 + 5, 64 - 30), app, 2004.6);
+                check(app.engine.GetMixer().masterLpfAmount > 0.0f && app.engine.GetMixer().masterHpfAmount == 0.0f, "knob pages: LIVE FILTER left = the low-pass closes");
+                dl.Handle(cc(lk::kKnobCc0 + 5, 64 + 60), app, 2004.7);
+                check(app.engine.GetMixer().masterLpfAmount == 0.0f && app.engine.GetMixer().masterHpfAmount > 0.0f, "knob pages: LIVE FILTER right = the high-pass opens");
+                app.SetMasterLpfAmount(0.0f); app.SetMasterHpfAmount(0.0f);
+                check(lk::ReadKnob(app, kNumDrumTracks, m0 + lk::kMoreWtPos).active == (app.EditedPatch(false, 0).engineType == SynthEngineType::Wavetable),
+                      "knob pages: WT POS works only on a wavetable synth");
+                check(!lk::ReadKnob(app, 0, m0 + lk::kMoreNoise).active && lk::ReadKnob(app, 0, m0 + lk::kMoreRevSize).active,
+                      "knob pages: a drum has no synth MORE jobs, the master ones still work");
+                lk::Bitmap pic;
+                check(lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreRevSize, pic) && !lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreDlyTime, pic),
+                      "knob pages: REVERB SIZE has a picture, DELAY TIME the text alone");
+            }
             ll::G().layouts.current = -1; dl.Update(app, 2003.0);
             check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");
             ll::G().layouts = ll::Layouts{};

@@ -155,8 +155,9 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
             char b[48];
             const int knobNo = s < lk::kLfoSlot0 ? s % 8 + 1 : s < lk::kArpSlot0 ? s - lk::kLfoSlot0 + 1 : s < lk::kLfoXSlot0 ? s - lk::kArpSlot0 + 1
                              : s < lk::kSongSlot0 ? s - lk::kLfoXSlot0 + 3 : s < lkscreens::kSeqSlot0 ? s - lk::kSongSlot0 + 1
-                             : (s - lkscreens::kSeqSlot0) % 8 + 1;   // the knob it is on its page
-            std::snprintf(b, sizeof b, "%d %s", knobNo, names[static_cast<size_t>(s)].c_str());
+                             : lkscreens::IsMoreSlot(s) ? 0 : (s - lkscreens::kSeqSlot0) % 8 + 1;   // the knob it is on its page (MORE: on the person's pages)
+            if (knobNo > 0) std::snprintf(b, sizeof b, "%d %s", knobNo, names[static_cast<size_t>(s)].c_str());
+            else std::snprintf(b, sizeof b, "%s", names[static_cast<size_t>(s)].c_str());
             item(lkscreens::kRestPages + s, b, g.screens.knobs[static_cast<size_t>(s)].Changed());
         }
     };
@@ -168,7 +169,8 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     slotItems("ARP (FUNC ON CHORD)", lk::kArpSlot0, lk::kLfoXSlot0);
     slotItems("SONG (FUNC)", lk::kSongSlot0, lkscreens::kSeqSlot0);
     slotItems("SEQ PADS: STEP", lkscreens::kSeqSlot0, lkscreens::kSeqSlot0 + 8);
-    slotItems("SEQ PADS: FUNC", lkscreens::kSeqSlot0 + 8, lkscreens::kSlots);
+    slotItems("SEQ PADS: FUNC", lkscreens::kSeqSlot0 + 8, lkscreens::kMoreSlot0);
+    slotItems("MORE (KNOB PAGES)", lkscreens::kMoreSlot0, lkscreens::kSlots);
     ImGui::EndChild();
 
     // ---- middle: the screen ----
