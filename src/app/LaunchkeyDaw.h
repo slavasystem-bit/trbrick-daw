@@ -21,6 +21,7 @@
 // everything else here runs on the screen thread, under the scene lock while it changes the project.
 #include "app/AppState.h"
 #include "app/LaunchkeyBitmap.h"
+#include "app/LaunchkeyPictures.h"
 #include "app/LaunchkeyScreens.h"
 #include "app/MidiKeys.h"
 #include "app/MidiMap.h"
@@ -398,7 +399,23 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         DrawEq(bm, ep, kBand[k - kEqSlot0]);
         return true;
     }
-    if (IsMixSlot(k) || sampleKnob || IsLfoSlot(k)) { DrawBar(bm, kn.norm); return true; }
+    // Live pictures (approved mockup launchkey_live_pictures, 2026-12-08, LaunchkeyPictures.h): drawn again from the value on each
+    // turn. The screen editor's BAR choice still gives the plain bar (lkscreens::Picture above).
+    if (sampleKnob) { DrawSamplePic(bm, ReadKnob(app, track, 4).norm, ReadKnob(app, track, 5).norm, ReadKnob(app, track, 6).norm, k - 4); return true; }
+    if (IsLfoSlot(k)) { DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm); return true; }
+    switch (k) {
+        case 2: DrawLevelPic(bm, kn.norm); return true;
+        case 3: DrawPanPic(bm, kn.norm * 2.0f - 1.0f); return true;
+        case 8: DrawReverbPic(bm, kn.norm); return true;
+        case 9: DrawDelayPic(bm, kn.norm); return true;
+        case 10: DrawWidthPic(bm, kn.norm * 2.0f); return true;
+        case 11: DrawSpreadPic(bm, kn.norm); return true;
+        case 12: DrawDrivePic(bm, kn.norm); return true;
+        case 13: DrawChorusPic(bm, kn.norm); return true;
+        case 14: case 15: DrawAutopanPic(bm, LogFrom(ReadKnob(app, track, 14).norm, 0.05f, 8.0f), ReadKnob(app, track, 15).norm); return true;
+        default: break;
+    }
+    if (IsMixSlot(k)) { DrawBar(bm, kn.norm); return true; }
     if (k <= 1) {
         if (o == KnobOwner::Sampler) {
             const SamplerPatch& sp = app.CurrentPattern().samplerPatch;

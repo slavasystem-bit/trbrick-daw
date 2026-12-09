@@ -10288,6 +10288,17 @@ int main(int argc, char** argv) {
             check(a1.Count() > a0.Count() + 20, "launchkey picture: the turned part of the envelope is thicker");
             lk::Bitmap b0, b1; lk::DrawBar(b0, 0.2f); lk::DrawBar(b1, 0.8f);
             check(b1.Count() > b0.Count() + 500, "launchkey picture: the level bar fills with the send");
+            {   // the live pictures (approved mockup launchkey_live_pictures, 2026-12-08): each changes with its value
+                lk::Bitmap p0, p1;
+                auto differs = [&](auto draw) { p0.Clear(); p1.Clear(); draw(p0, 0.1f); draw(p1, 0.9f); return p0.Count() > 0 && p1.Count() > 0 && p0.Pack() != p1.Pack(); };
+                check(differs([](lk::Bitmap& b, float v) { lk::DrawLevelPic(b, v); }) && differs([](lk::Bitmap& b, float v) { lk::DrawPanPic(b, v * 2 - 1); }) &&
+                      differs([](lk::Bitmap& b, float v) { lk::DrawReverbPic(b, v); }) && differs([](lk::Bitmap& b, float v) { lk::DrawDelayPic(b, v); }) &&
+                      differs([](lk::Bitmap& b, float v) { lk::DrawWidthPic(b, v * 2); }) && differs([](lk::Bitmap& b, float v) { lk::DrawSpreadPic(b, v); }) &&
+                      differs([](lk::Bitmap& b, float v) { lk::DrawDrivePic(b, v); }) && differs([](lk::Bitmap& b, float v) { lk::DrawChorusPic(b, v); }) &&
+                      differs([](lk::Bitmap& b, float v) { lk::DrawAutopanPic(b, 0.5f + v * 4, v); }) && differs([](lk::Bitmap& b, float v) { lk::DrawLfoPic(b, v, v); }) &&
+                      differs([](lk::Bitmap& b, float v) { lk::DrawSamplePic(b, v * 0.5f, 0.5f, 0.2f, 0); }),
+                      "launchkey live pictures: LEVEL, PAN, sends, inserts, autopan, LFO and the sample move with the knob");
+            }
 
             // in use: a knob turn sends its picture with the next update, at most one per kPicGap, the last one always
             dk.Connect([&](const uint8_t* b, int n) { sent.emplace_back(b, b + n); });
