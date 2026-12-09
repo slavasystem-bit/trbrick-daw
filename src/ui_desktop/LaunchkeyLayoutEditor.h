@@ -29,6 +29,7 @@ struct LayoutEditorUi {
     char layoutName[16] = {};
     bool deleteArmed = false;
     bool resetArmed = false;
+    bool savePending = false; // a change waits until no box is being typed in (not one file write per letter)
 };
 
 namespace layout_editor_detail {
@@ -43,6 +44,11 @@ inline const std::vector<Kind>& Kinds() {
         {"LFO", {24, 25, 32, 33, 34, 35, 36, 37}},
         {"ARP (THE CHORD'S PLAY)", {26, 27, 28, 29, 30, 31}},
         {"SONG", {38, 39, 40, 41}},
+        // MORE (only on these pages): master, MASTER FX, more of the instrument's sound
+        {"MASTER", {lk::kMoreSlot0 + lk::kMoreVolume, lk::kMoreSlot0 + lk::kMoreDrive, lk::kMoreSlot0 + lk::kMoreFilter}},
+        {"MASTER DELAY", {lk::kMoreSlot0 + lk::kMoreDlyTime, lk::kMoreSlot0 + lk::kMoreDlyFdbk, lk::kMoreSlot0 + lk::kMoreDlyTone, lk::kMoreSlot0 + lk::kMoreDlyLevel}},
+        {"MASTER REVERB", {lk::kMoreSlot0 + lk::kMoreRevSize, lk::kMoreSlot0 + lk::kMoreRevDamp, lk::kMoreSlot0 + lk::kMoreRevPre, lk::kMoreSlot0 + lk::kMoreRevLevel}},
+        {"MORE SOUND", {lk::kMoreSlot0 + lk::kMoreFltDecay, lk::kMoreSlot0 + lk::kMoreNoise, lk::kMoreSlot0 + lk::kMoreUnison, lk::kMoreSlot0 + lk::kMoreWtPos, lk::kMoreSlot0 + lk::kMoreFmRange}},
     };
     return k;
 }
@@ -52,6 +58,12 @@ inline int TrackOf(int group, int selected) {
     return group == 1 ? 0 : group == 2 ? kSamplerTrackIndex : kNumDrumTracks;
 }
 struct CellRef { int page, knob; };
+// A job the group's instruments have (the drums: no LFO, no chord, none of MORE SOUND; the sampler: of MORE SOUND only FLT DECAY).
+inline bool GroupHas(int group, int slot) {
+    if (group == 1 && ((slot >= lk::kLfoSlot0 && slot < lk::kLfoXSlot0 + lk::kLfoXKnobs) || slot >= lk::kMoreSlot0 + lk::kMoreFltDecay)) return false;
+    if (group == 2 && slot > lk::kMoreSlot0 + lk::kMoreFltDecay) return false;
+    return true;
+}
 
 } // namespace layout_editor_detail
 
@@ -107,7 +119,7 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
         ImGui::SetKeyboardFocusHere();
         if (ImGui::InputText("##lkname", ui.layoutName, sizeof ui.layoutName, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_EnterReturnsTrue) ||
             ImGui::IsItemDeactivated()) {
-            if (L.Active() && ui.layoutName[0] != 0) { L.Cur()->name = lklayout::Clean(ui.layoutName); changed = true; }
+            if (const std::string nm = lklayout::Clean(ui.layoutName); L.Active() && !nm.empty()) { L.Cur()->name = nm; changed = true; }
             ui.renaming = false;
         }
     }
@@ -153,9 +165,9 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
     std::array<std::string, lklayout::kSlotCount> names;
     {
         SceneLock lock(app.sequencer.PatternMutex(), "KNOB PAGES");
-        for (int s = 0; s < lklayout::kSlotCount; ++s) names[static_cast<size_t>(s)] = lk::ReadKnob(app, nameTrack, s).name;
+        for (int s = 0; s < lklayout::kSlotCount; ++s) if (lklayout::ValidSlot(s)) names[static_cast<size_t>(s)] = lk::ReadKnob(app, nameTrack, s).name;
     }
-    auto slotName = [&](int s) { return s >= 0 && s < lklayout::kSlotCount ? names[static_cast<size_t>(s)] : std::string("-"); };
+    auto slotName = [&](int s) { return lklayout::ValidSlot(s) ? names[static_cast<size_t>(s)] : std::string("-"); };
 
     // ---- left: the pages ----
     const float pagesW = 790.0f, listH = 430.0f;
@@ -243,8 +255,10 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
     ImGui::BeginChild("##lklib", ImVec2(libW, listH), ImGuiChildFlags_Borders);
     for (const ld::Kind& kd : ld::Kinds()) {
         if (ui.group == 1 && (kd.slots[0] == 24 || kd.slots[0] == 26)) continue;   // the drums: no LFO, no chord
+        if (!ld::GroupHas(ui.group, kd.slots[0])) continue;
         ImGui::Spacing(); ImGui::TextDisabled("%s", kd.title);
         for (int s : kd.slots) {
+            if (!ld::GroupHas(ui.group, s)) continue;
             const std::string nm = slotName(s);
             if (nm.empty() || nm == "-") continue;
             int uses = 0; for (const auto& pg : pages) for (const auto& c : pg.cells) uses += c.slot == s;
@@ -272,8 +286,10 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
         if (ChoiceBegin("##does", c.slot < 0 ? "- (nothing)" : slotName(c.slot).c_str())) {
             if (ImGui::Selectable("- (nothing)", c.slot < 0)) { lklayout::Assign(pg, ui.selKnob, -1); edited = true; }
             for (const ld::Kind& kd : ld::Kinds()) {
+                if (!ld::GroupHas(ui.group, kd.slots[0])) continue;
                 ImGui::TextDisabled("%s", kd.title);
                 for (int s : kd.slots) {
+                    if (!ld::GroupHas(ui.group, s)) continue;
                     ImGui::PushID(s);
                     if (ImGui::Selectable(slotName(s).c_str(), c.slot == s)) { lklayout::Assign(pg, ui.selKnob, s); edited = true; }
                     ImGui::PopID();
@@ -308,7 +324,8 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
     ImGui::EndGroup();
 
     if (edited && isStandard) addLayout(standard);   // the first change to STANDARD = a layout of the person's
-    if (edited || changed) { g.dirty = true; ++g.version; if (!edited) ui.resetArmed = false; }
+    if (edited || changed) { ++g.version; ui.savePending = true; if (!edited) ui.resetArmed = false; }   // the Launchkey follows at once
+    if (ui.savePending && !ImGui::IsAnyItemActive()) { g.dirty = true; ui.savePending = false; }    // saved when the typing stops
 }
 
 } // namespace t8::desktop

@@ -242,7 +242,10 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
             if (ImGui::IsItemHovered()) Hint("Every change works on the Launchkey at once. Saved on this Mac for every project (Library/launchkey_layouts.txt).");
             ImGui::SameLine();
             ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - 110.0f);
-            if (ImGui::Button("CLOSE", ImVec2(110.0f, 0)) || t8::desktop::interaction::KeyCancel()) ImGui::CloseCurrentPopup();
+            if (ImGui::Button("CLOSE", ImVec2(110.0f, 0)) || t8::desktop::interaction::KeyCancel()) {
+                if (layoutUi_.savePending) { lklayout::G().dirty = true; layoutUi_.savePending = false; }   // a name still being typed is kept
+                ImGui::CloseCurrentPopup();
+            }
         } else if (midiMapLayer_ == kScreenPage) {
             DrawScreenEditor(app, screenUi_);
             lkscreens::State& ls = lkscreens::G();

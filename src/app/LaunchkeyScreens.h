@@ -32,9 +32,12 @@ constexpr int kRestPages = 3;    // the pad pages: instruments, LIVE mutes, scen
 // The knob slots: two knob pages of 8, the EQ (16-23), LFO RATE / DEPTH (24, 25), ARP (26-31), the LFO page's knobs 3-8 (32-37),
 // SONG (38-41) = lk's slot numbers; then the SEQ pad page's knobs (42-52: 8 of the step, 3 of the instrument with FUNC), which
 // take only a name (their screen is the SEQ overview). 2026-12-09: every knob page is in the editor (sem).
+// 53-68: the MORE jobs only a person's own knob page holds (master, delay, reverb, more synth knobs; sem 2026-12-09).
 constexpr int kSeqSlot0 = 42, kSeqSlots = 11;
-constexpr int kSlots = kSeqSlot0 + kSeqSlots;
-inline bool IsSeqSlot(int s) { return s >= kSeqSlot0 && s < kSlots; }
+constexpr int kMoreSlot0 = kSeqSlot0 + kSeqSlots, kMoreSlots = 16;
+constexpr int kSlots = kMoreSlot0 + kMoreSlots;
+inline bool IsSeqSlot(int s) { return s >= kSeqSlot0 && s < kSeqSlot0 + kSeqSlots; }
+inline bool IsMoreSlot(int s) { return s >= kMoreSlot0 && s < kSlots; }
 // The program's own names of the SEQ knobs (the short names of the SEQ overview).
 inline const char* SeqName(int i) {
     static const char* k[kSeqSlots] = {"TRK", "PAGE", "VEL", "ACC", "RTCH", "PROB", "COND", "TIE", "HUM", "SWNG", "LEN"};
@@ -118,7 +121,7 @@ class Screens {
 public:
     std::array<RestScreen, kRestPages> rest{};
     std::array<KnobScreen, kSlots> knobs{};
-    std::vector<lk::Bitmap> drawing = std::vector<lk::Bitmap>(kSlots);   // MY DRAWING of each knob slot (kept when another picture is chosen); on the heap: 53 x 8 KB
+    std::vector<lk::Bitmap> drawing = std::vector<lk::Bitmap>(kSlots);   // MY DRAWING of each knob slot (kept when another picture is chosen); on the heap: 69 x 8 KB
 
     int Count() const {
         int n = 0;
