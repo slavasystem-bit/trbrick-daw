@@ -176,6 +176,8 @@ inline float SqrtNorm(float v, float hi) { return std::sqrt(std::clamp(v / hi, 0
 inline float SqrtFrom(float n, float hi) { const float c = std::clamp(n, 0.0f, 1.0f); return c * c * hi; }
 inline std::string Hz(float f) { char b[24]; if (f >= 1000.0f) std::snprintf(b, sizeof b, "%.1f kHz", f / 1000.0f); else std::snprintf(b, sizeof b, "%d Hz", static_cast<int>(f + 0.5f)); return b; }
 inline std::string Ms(float sec) { char b[24]; if (sec >= 1.0f) std::snprintf(b, sizeof b, "%.2f s", sec); else std::snprintf(b, sizeof b, "%d ms", static_cast<int>(sec * 1000.0f + 0.5f)); return b; }
+// The engine's name on the Launchkey screen: SUBTRACTIVE did not fit (sem, 2026-12-09), the rest as the app says.
+inline const char* EngineShort(SynthEngineType t) { return t == SynthEngineType::Subtractive ? "SUBSTR" : SynthEngineTypeName(t); }
 inline std::string Pct(float v) { char b[16]; std::snprintf(b, sizeof b, "%d%%", static_cast<int>(v * 100.0f + 0.5f)); return b; }
 
 constexpr int kKnobSlots = 26;   // two pages of 8, the EQ (FUNC), then Shift + knobs 3 / 4
@@ -227,6 +229,7 @@ inline const char* PanelTabFor(KnobOwner o, int k) {
     if (IsSongSlot(k) || IsProjectSlot(k)) return "";   // the header's BPM / SWING / KEY, the master: no instrument tab
     if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
+    if (k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
     if (k >= 24) return "ENV + LFO";
     if (o == KnobOwner::Drum) return "VOICE";
     if (k < 2) return "FILTER";
@@ -610,6 +613,13 @@ inline std::string& NameOverride() { static std::string s; return s; }
 inline std::string KnobName(int k, bool drumLike, const std::string& standard) {
     return NameOverride().empty() ? lkscreens::NameFor(lkscreens::G(), k, drumLike, standard) : NameOverride();
 }
+// The selected instrument's LFO wave for the LFO picture (0 sine, 1 triangle, 2 saw, 3 square; drums: sine).
+inline int LfoShapeOf(AppState& app, int track) {
+    const KnobOwner o = OwnerOf(std::clamp(track, 0, kNumTracks - 1));
+    if (o == KnobOwner::Sampler) return std::clamp<int>(app.CurrentPattern().samplerPatch.lfoShape, 0, 3);
+    if (o == KnobOwner::Drum) return 0;
+    return std::clamp(static_cast<int>(app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks).lfoShape), 0, 3);
+}
 // The picture of knob k (part 3, LaunchkeyBitmap.h): false = none (a drum, an FM synth's filter knobs: the text alone).
 inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm);
 inline bool HasPicture(AppState& app, int track, int k) { Bitmap scratch; return KnobPicture(app, track, k, scratch); }
@@ -653,7 +663,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         if (IsSongSlot(k)) return false;
         bm.Clear();
         DrawHeader(bm, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
-        if (k <= kLfoXSlot0 + 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm);
+        if (k <= kLfoXSlot0 + 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track));
         else DrawBar(bm, kn.norm);
         return true;
     }
@@ -679,7 +689,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     // Live pictures (approved mockup launchkey_live_pictures, 2026-12-08, LaunchkeyPictures.h): drawn again from the value on each
     // turn. The screen editor's BAR choice still gives the plain bar (lkscreens::Picture above).
     if (sampleKnob) { DrawSamplePic(bm, ReadKnob(app, track, 4).norm, ReadKnob(app, track, 5).norm, ReadKnob(app, track, 6).norm, k - 4); return true; }
-    if (IsLfoSlot(k)) { DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm); return true; }
+    if (IsLfoSlot(k)) { DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track)); return true; }
     switch (k) {
         case 2: DrawLevelPic(bm, kn.norm); return true;
         case 3: DrawPanPic(bm, kn.norm * 2.0f - 1.0f); return true;
@@ -984,11 +994,25 @@ public:
         const lk::KnobOwner o = lk::OwnerOf(std::clamp(track, 0, kNumTracks - 1));
         return o == lk::KnobOwner::Drum ? 1 : o == lk::KnobOwner::Sampler ? 2 : 0;
     }
+    // The ring of the person's knob pages for instrument `track`: a page of ARP knobs only is the chord's (the app's arpeggiator is
+    // the CHORD's PLAY layer), so the other synths skip it (sem, 2026-12-09).
+    static std::vector<int> KnobRing(const lklayout::Layout& l, int track) {
+        const int g = LayoutGroup(track);
+        std::vector<int> ring = lklayout::Ring(l, g);
+        if (g != 0 || std::clamp(track, 0, kNumTracks - 1) == kChordTrackIndex) return ring;
+        const auto& pages = l.groups[0];
+        ring.erase(std::remove_if(ring.begin(), ring.end(), [&](int i) {
+            bool arp = false, other = false;
+            for (const lklayout::Cell& c : pages[static_cast<size_t>(i)].cells) { if (c.slot < 0) continue; if (lk::IsArpSlot(c.slot)) arp = true; else other = true; }
+            return arp && !other;
+        }), ring.end());
+        return ring;
+    }
     const lklayout::Page* CustomPage() const {
         const lklayout::Layout* l = lklayout::G().layouts.Cur();
         if (l == nullptr) return nullptr;
         const int g = LayoutGroup(track_);
-        const std::vector<int> ring = lklayout::Ring(*l, g);
+        const std::vector<int> ring = KnobRing(*l, track_);
         if (ring.empty()) return nullptr;   // every page hidden: the program's own ring
         return &l->groups[static_cast<size_t>(g)][static_cast<size_t>(ring[static_cast<size_t>(std::clamp(custom_, 0, static_cast<int>(ring.size()) - 1))])];
     }
@@ -1000,9 +1024,15 @@ public:
         if (g != layoutGroup_) { layoutGroup_ = g; custom_ = 0; }
     }
     // The person's name of knob slot `slot` on the page in use ("" = none).
+    // The page in use first; else the same job on another page of the group (the Arp button's knobs: the names the person gave them
+    // on their ARP page, sem 2026-12-09).
     std::string CellName(int slot) const {
+        if (slot < 0) return std::string();
         if (const lklayout::Page* p = CustomPage())
-            for (const lklayout::Cell& c : p->cells) if (c.slot == slot && slot >= 0) return c.name;
+            for (const lklayout::Cell& c : p->cells) if (c.slot == slot && !c.name.empty()) return c.name;
+        if (const lklayout::Layout* l = lklayout::G().layouts.Cur())
+            for (const lklayout::Page& pg : l->groups[static_cast<size_t>(LayoutGroup(track_))])
+                for (const lklayout::Cell& c : pg.cells) if (c.slot == slot && !c.name.empty()) return c.name;
         return std::string();
     }
     bool SeqPage() const { return padMode_ == 3; }   // the pad arrow down three times: the step sequencer
@@ -1037,7 +1067,7 @@ public:
         const Pattern& pat = app.CurrentPattern();
         t.v[0] = lk::TrackName(pat.tracks[static_cast<size_t>(tr)]);
         const lk::KnobOwner o = lk::OwnerOf(tr);
-        if (o == lk::KnobOwner::Synth || o == lk::KnobOwner::Chord) t.v[1] = SynthEngineTypeName(app.EditedPatch(o == lk::KnobOwner::Chord, tr - kNumDrumTracks).engineType);
+        if (o == lk::KnobOwner::Synth || o == lk::KnobOwner::Chord) t.v[1] = lk::EngineShort(app.EditedPatch(o == lk::KnobOwner::Chord, tr - kNumDrumTracks).engineType);
         const int scene = std::clamp(AppState::IsBrickSlot(app.project.currentPattern) ? app.project.liveScene : app.project.currentPattern, 0, kNumLiveScenes - 1);
         const int shown = playing ? std::clamp(sq.PlayPatternIndex(), 0, kNumPatterns - 1) : scene;
         char b[32];
@@ -1153,11 +1183,11 @@ public:
             // 2026-12-09 (approved mockup launchkey_lfo_live): EQ -> LFO (drums have none: straight on) -> ARP on CHORD -> SONG -> 1.
             const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (overviewOn_ && padMode_ != 0) peekUntil_ = now + kFuncPeek;   // LIVE / scenes pages: the knob page's picture, never text
-            if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !lklayout::Ring(*l, LayoutGroup(cur)).empty()) {
+            if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !KnobRing(*l, cur).empty()) {
                 // the person's pages: the next one down, round to the first
                 if (arpOn_) SetArp(app, false, now);
                 eqOn_ = lfoOn_ = songOn_ = false; knobPage_ = 0;
-                const int n = static_cast<int>(lklayout::Ring(*l, LayoutGroup(cur)).size());
+                const int n = static_cast<int>(KnobRing(*l, cur).size());
                 custom_ = (std::clamp(custom_, 0, n - 1) + 1) % n;
                 DropPicture();
                 if (const lklayout::Page* p = CustomPage()) {
@@ -1461,7 +1491,7 @@ public:
         const lk::KnobOwner o = lk::OwnerOf(t);
         if (o == lk::KnobOwner::Synth || o == lk::KnobOwner::Chord) {
             const SynthPatch& p = app.EditedPatch(o == lk::KnobOwner::Chord, t - kNumDrumTracks);
-            line1 += std::string(" ") + SynthEngineTypeName(p.engineType);
+            line1 += std::string(" ") + lk::EngineShort(p.engineType);
         }
         char l2[32], l3[32];
         const int scene = std::clamp(AppState::IsBrickSlot(app.project.currentPattern) ? app.project.liveScene : app.project.currentPattern, 0, kNumLiveScenes - 1);
