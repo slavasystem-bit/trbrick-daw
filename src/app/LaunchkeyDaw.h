@@ -1563,7 +1563,7 @@ public:
             case 4: st.ratchet = static_cast<uint8_t>(std::clamp(static_cast<int>(st.ratchet) + d, 1, 4)); break;
             case 5: {
                 int i = 0; for (int k = 0; k < 5; ++k) if (lk::kProbs[k] == st.probability) i = k;
-                st.probability = static_cast<uint8_t>(lk::kProbs[std::clamp(i - d, 0, 4)]);   // right = less likely
+                st.probability = static_cast<uint8_t>(lk::kProbs[std::clamp(i + d, 0, 4)]);   // right = less likely
                 break;
             }
             case 6: {

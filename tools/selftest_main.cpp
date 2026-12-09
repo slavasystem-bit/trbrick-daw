@@ -10148,8 +10148,11 @@ int main(int argc, char** argv) {
             }
             dk.Handle(cc(lk::kPageDownCc, 127), app, 38.9);
             check(dk.ScenesPage() && !dk.MuteMode(), "launchkey: the pad arrow down again = scenes and chords");
+            dk.Handle(cc(lk::kPageDownCc, 127), app, 38.93);
+            check(dk.SeqPage() && !dk.ScenesPage(), "launchkey: down once more = the SEQ page (the 4th)");
             dk.Handle(cc(lk::kPageDownCc, 127), app, 38.95);
-            check(dk.ScenesPage(), "launchkey: down at the last pad mode stays there");
+            check(dk.SeqPage(), "launchkey: down at the last pad mode stays there");
+            dk.Handle(cc(lk::kPageUpCc, 127), app, 38.97);
             dk.Handle(cc(lk::kPageUpCc, 127), app, 39.0); dk.Handle(cc(lk::kPageUpCc, 127), app, 39.05);
             check(!dk.MuteMode() && !dk.ScenesPage(), "launchkey: the pad arrow up twice = the pads select instruments again");
             dk.Handle(note(lk::kPadTop0 + static_cast<int>(DrumSlot::Snare), 100), app, 39.1);
