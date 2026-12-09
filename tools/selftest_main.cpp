@@ -10230,6 +10230,7 @@ int main(int argc, char** argv) {
         dk.Handle(note(lk::kPadTop0 + 7, 100), app, 85.2);
         check(app.seqCursorTrack == kChordTrackIndex && app.project.currentPattern == curScene, "launchkey: a pad with no instrument does nothing");
         app.sequencer.Stop();
+        dk.SetOverview(false);   // the old text screens of the scenes page (its picture: the overview checks below)
         dk.Update(app, 1000.0); sent.clear();
         dk.Handle(cc(lk::kPageDownCc, 127), app, 88.9); dk.Handle(cc(lk::kPageDownCc, 127), app, 89.0);   // instruments -> LIVE -> scenes
         dk.Update(app, 1000.0);
@@ -10253,6 +10254,7 @@ int main(int argc, char** argv) {
         check(amber, "launchkey: on the scenes page the edited chord slot is amber like on the screen");
         sent.clear(); dk.Update(app, 1000.0);
         check(sent.empty(), "launchkey: nothing is sent again while nothing changes");
+        dk.SetOverview(true);
         sent.clear();
         dk.Handle(cc(lk::kPageUpCc, 127), app, 92.9); dk.Handle(cc(lk::kPageUpCc, 127), app, 93.0);
         sent.clear(); dk.Update(app, 1000.0);
