@@ -10487,12 +10487,65 @@ int main(int argc, char** argv) {
                       check(back && !temp, "launchkey scenes screen: then the scenes picture comes back"); }
                     for (int i = 0; i < 4; ++i) dk.Handle(cc(lk::kFunctionCc, 127), app, 463.3 + i * 0.01);   // round to KNOBS 1 again (bass: 2 EQ LFO SONG 1)
                     check(dk.KnobPage() == 0 && !dk.LfoPage(), "launchkey scenes screen: FUNC goes round the pages there too");
-                    dk.Handle(cc(lk::kPageUpCc, 127), app, 463.5);
+                    {   // the SEQ pad page (approved mockup launchkey_seq v2, 2026-12-09)
+                        sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 463.91);
+                        bool tmp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) tmp = true;
+                        const int ovs = dk.OverviewsSent();
+                        const int selWas2 = app.seqCursorTrack;
+                        app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
+                        for (int i = 1; i <= 5; ++i) dk.Update(app, 463.92 + i * 0.07);
+                        check(dk.SeqPage() && !tmp && dk.OverviewsSent() > ovs && dk.KnobLayer() == -1, "launchkey SEQ: the 4th pad page, straight to its picture");
+                        Track& kt = app.CurrentPattern().tracks[static_cast<size_t>(DrumSlot::Kick)];
+                        const auto keepK = kt.steps;
+                        for (auto& st : kt.steps) st = Step{};
+                        dk.Handle(note(lk::kPadTop0 + 2, 100), app, 464.3); dk.Handle(note(lk::kPadTop0 + 2, 0), app, 464.35);
+                        check(kt.steps[2].active && dk.SeqSelected() == 2, "launchkey SEQ: a pad toggles its step and selects it");
+                        dk.Handle(cc(0x55 + 2, 64 + 5), app, 464.4);
+                        check(kt.steps[2].vel == static_cast<uint8_t>(std::lround(kDefaultVelocity * 127.0f)) + 5, "launchkey SEQ: knob 3 = VEL of the selected step");
+                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 4, 64 + 1), app, 464.5 + i * 0.01);
+                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 5, 64 + 1), app, 464.6 + i * 0.01);
+                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 6, 64 + 1), app, 464.7 + i * 0.01);
+                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 7, 64 + 1), app, 464.8 + i * 0.01);
+                        check(kt.steps[2].ratchet == 2 && kt.steps[2].probability == 75 && kt.steps[2].cond == 1 && kt.steps[2].condA == 1 && kt.steps[2].condB == 2 &&
+                              kt.steps[2].lengthSteps == 1 && !kt.steps[2].slide, "launchkey SEQ: RATCHET 2, PROB 75 %, COND 1:2; a drum has no TIE / SLIDE");
+                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 3, 64 - 1), app, 464.9 + i * 0.01);
+                        check(StepIsGhost(kt.steps[2]), "launchkey SEQ: knob 4 left = GHOST");
+                        kt.steps = keepK;
+                        // a synth: hold a step + a key = its note; TIE / SLIDE
+                        app.seqCursorTrack = kNumDrumTracks;
+                        Track& bt = app.CurrentPattern().tracks[static_cast<size_t>(kNumDrumTracks)];
+                        const auto keepB = bt.steps;
+                        for (auto& st : bt.steps) st = Step{};
+                        dk.Handle(note(lk::kPadLow0 + 1, 100), app, 465.3);   // step 9
+                        dk.KeyNote(app, 64, 90);
+                        dk.Handle(note(lk::kPadLow0 + 1, 0), app, 465.4);
+                        check(bt.steps[9].active && bt.steps[9].note == 64 && bt.steps[9].vel == 90, "launchkey SEQ: hold a step + a key = its note and velocity");
+                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.5 + i * 0.01);
+                        check(bt.steps[9].slide && bt.steps[9].lengthSteps == 1, "launchkey SEQ: knob 8 = SLIDE");
+                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.6 + i * 0.01);
+                        check(!bt.steps[9].slide && bt.steps[9].lengthSteps == 2, "launchkey SEQ: then TIE 2");
+                        // FUNC: HUMANIZE from the notes as they were
+                        bt.steps[3].active = true; bt.steps[3].note = 60;
+                        dk.Handle(cc(lk::kFunctionCc, 127), app, 465.7);
+                        check(dk.SeqTrackKnobs(), "launchkey SEQ: FUNC = the instrument's knobs");
+                        dk.Handle(cc(0x55, 64 + 20), app, 465.8);
+                        dk.Update(app, 466.5);
+                        check(dk.SeqHumanize() == 20 && (bt.steps[3].nudge != 0 || bt.steps[9].nudge != 0) && bt.steps[3].vel > 0, "launchkey SEQ: HUMANIZE 20 % pushes time and velocity");
+                        dk.Handle(cc(0x55, 64 - 20), app, 466.6);
+                        dk.Update(app, 467.3);
+                        check(dk.SeqHumanize() == 0 && bt.steps[3].nudge == 0 && bt.steps[9].nudge == 0 && bt.steps[3].vel == 0 && bt.steps[9].vel == 90,
+                              "launchkey SEQ: HUMANIZE back to 0 % = the notes as they were");
+                        dk.Handle(cc(lk::kFunctionCc, 127), app, 467.4);
+                        bt.steps = keepB;
+                        app.seqCursorTrack = selWas2;
+                        dk.Handle(cc(lk::kPageUpCc, 127), app, 467.5);
+                    }
+                    dk.Handle(cc(lk::kPageUpCc, 127), app, 467.6);
                 }
-                sent.clear(); dk.Handle(cc(lk::kPageUpCc, 127), app, 464.0);
+                sent.clear(); dk.Handle(cc(lk::kPageUpCc, 127), app, 467.8);
                 { bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
                   check(!temp, "launchkey overview: the pad arrow back to the instruments, no text screen"); }
-                dk.Update(app, 465.0);
+                dk.Update(app, 468.5);
                 dk.SetOverview(false);
             }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);

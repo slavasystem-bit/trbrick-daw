@@ -63,6 +63,7 @@ struct MidiContext {
     MidiParser dawParser;
     MidiMsgRing dawRing;       // CoreMIDI's thread writes, the screen reads
     MidiMsgRing keysCcRing;    // CC messages of the keys port the keys do not use: written in the status line (finding the buttons' numbers)
+    MidiMsgRing keysNoteRing;  // the keys' note-ons, also for the screen: the SEQ pad page (a held step pad + a key = that step's note)
     std::atomic<int> pitch{-1};   // the pitch strip's latest value (0..16383), -1 = no new one; the screen takes it
     AudioEngine* engine = nullptr;
     SceneMutex* scene = nullptr;
@@ -74,6 +75,7 @@ void OnMidiBytes(void* ctx, midi::PortKind kind, const uint8_t* bytes, int len) 
     m->keysParser.Feed(bytes, len, [m](const MidiMsg& msg) {
         if (msg.Type() == 0xE0) { m->pitch.store(msg.d1 | (msg.d2 << 7), std::memory_order_relaxed); return; }   // the screen reads it
         if (msg.Type() == 0xB0 && (msg.d2 > 0 || msg.d1 == lk::kArpCc) && msg.d1 != 1 && msg.d1 != 64 && msg.d1 < 120) m->keysCcRing.Push(msg);   // not mod / sustain / mode
+        if (msg.Type() == 0x90 && msg.d2 > 0) m->keysNoteRing.Push(msg);   // lock-free, full = dropped (the keys still play)
         m->keys.OnMessage(msg, *m->engine, *m->scene);
     });
 }
@@ -488,6 +490,7 @@ int main(int argc, char** argv) {
                 if (dm.Type() == 0xB0 && dm.d1 == lk::kArpCc) launchkey.Handle(dm, app, nowSec);
                 else LaunchkeyDaw::ShowUnknown(app, dm, "KEYS PORT");
             }
+            while (midiCtx.keysNoteRing.Pop(dm)) launchkey.KeyNote(app, dm.d1, dm.d2);   // SEQ: a held step takes the key's note
             if (const int pv = midiCtx.pitch.exchange(-1, std::memory_order_relaxed); pv >= 0) LaunchkeyDaw::Pitch(app, pv);   // the LIVE filter
             launchkey.Update(app, nowSec);   // pad lights and the screen at rest, sent only when they change
             if (launchkey.Connected()) {     // MIDI LEARN: its notes and a learned knob's own name and value on the screen
