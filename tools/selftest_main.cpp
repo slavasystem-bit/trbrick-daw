@@ -10151,10 +10151,11 @@ int main(int argc, char** argv) {
             dk.Handle(cc(lk::kPageDownCc, 127), app, 38.93);
             check(dk.SeqPage() && !dk.ScenesPage(), "launchkey: down once more = the SEQ page (the 4th)");
             dk.Handle(cc(lk::kPageDownCc, 127), app, 38.95);
-            check(dk.SeqPage(), "launchkey: down at the last pad mode stays there");
+            check(!dk.SeqPage() && !dk.MuteMode() && !dk.ScenesPage(), "launchkey: down from SEQ = round to the instruments");
             dk.Handle(cc(lk::kPageUpCc, 127), app, 38.97);
-            dk.Handle(cc(lk::kPageUpCc, 127), app, 39.0); dk.Handle(cc(lk::kPageUpCc, 127), app, 39.05);
-            check(!dk.MuteMode() && !dk.ScenesPage(), "launchkey: the pad arrow up twice = the pads select instruments again");
+            check(dk.SeqPage(), "launchkey: up from the instruments = SEQ at once (sem, 2026-12-09)");
+            dk.Handle(cc(lk::kPageUpCc, 127), app, 39.0); dk.Handle(cc(lk::kPageUpCc, 127), app, 39.02); dk.Handle(cc(lk::kPageUpCc, 127), app, 39.05);
+            check(!dk.MuteMode() && !dk.ScenesPage() && !dk.SeqPage(), "launchkey: up through scenes and LIVE = the pads select instruments again");
             dk.Handle(note(lk::kPadTop0 + static_cast<int>(DrumSlot::Snare), 100), app, 39.1);
             check(app.seqCursorTrack == static_cast<int>(DrumSlot::Snare) && app.SwMuted(-1, static_cast<int>(DrumSlot::Snare)) == snMuted0,
                   "launchkey: back to normal, a pad selects (no mute)");
@@ -10523,17 +10524,22 @@ int main(int argc, char** argv) {
                         dk.KeyNote(app, 64, 90);
                         dk.Handle(note(lk::kPadLow0 + 1, 0), app, 465.4);
                         check(bt.steps[9].active && bt.steps[9].note == 64 && bt.steps[9].vel == 90, "launchkey SEQ: hold a step + a key = its note and velocity");
-                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.5 + i * 0.01);
+                        dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.5);
                         check(bt.steps[9].slide && bt.steps[9].lengthSteps == 1, "launchkey SEQ: knob 8 = SLIDE");
-                        for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.6 + i * 0.01);
-                        check(!bt.steps[9].slide && bt.steps[9].lengthSteps == 2, "launchkey SEQ: then TIE 2");
+                        dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.51);
+                        check(!bt.steps[9].slide && bt.steps[9].lengthSteps == 2, "launchkey SEQ: then TIE 2 (one detent each)");
+                        for (int i = 0; i < 80; ++i) dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.52);
+                        check(bt.steps[9].lengthSteps == TrackLoopSteps(bt, app.CurrentPattern()) - 9 && TrackLoopSteps(bt, app.CurrentPattern()) - 9 > 2,
+                              "launchkey SEQ: TIE goes up to the end of the loop (64 steps max), not 16 (sem, 2026-12-09)");
+                        for (int i = 0; i < 80; ++i) dk.Handle(cc(0x55 + 7, 64 - 1), app, 465.53);
+                        dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.54); dk.Handle(cc(0x55 + 7, 64 + 1), app, 465.55);
                         // FUNC: HUMANIZE from the notes as they were
                         bt.steps[3].active = true; bt.steps[3].note = 60;
                         dk.Handle(cc(lk::kFunctionCc, 127), app, 465.7);
                         check(dk.SeqTrackKnobs(), "launchkey SEQ: FUNC = the instrument's knobs");
                         dk.Handle(cc(0x55, 64 + 20), app, 465.8);
                         dk.Update(app, 466.5);
-                        check(dk.SeqHumanize() == 20 && (bt.steps[3].nudge != 0 || bt.steps[9].nudge != 0) && bt.steps[3].vel > 0, "launchkey SEQ: HUMANIZE 20 % pushes time and velocity");
+                        check(dk.SeqHumanize() == 20 && bt.steps[3].nudge == 0 && bt.steps[9].nudge == 0 && bt.steps[3].vel > 0, "launchkey SEQ: HUMANIZE 20 % changes the velocity only, never the timing (sem, 2026-12-09)");
                         dk.Handle(cc(0x55, 64 - 20), app, 466.6);
                         dk.Update(app, 467.3);
                         check(dk.SeqHumanize() == 0 && bt.steps[3].nudge == 0 && bt.steps[9].nudge == 0 && bt.steps[3].vel == 0 && bt.steps[9].vel == 90,

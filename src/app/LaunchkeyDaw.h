@@ -1005,7 +1005,7 @@ public:
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kPageUpCc || m.d1 == lk::kPageDownCc)) {
             // The pad arrows = what the pads do (the person, 2026-12-07): instruments -> (down) the LIVE mutes, fill and riser -> (down)
             // scenes and chords; up goes back
-            const int mode = std::clamp(padMode_ + (m.d1 == lk::kPageDownCc ? 1 : -1), 0, 3);   // 2026-12-09: SEQ below the scenes
+            const int mode = (padMode_ + (m.d1 == lk::kPageDownCc ? 1 : 3)) % 4;   // a ring: SEQ below the scenes and above the instruments (sem, 2026-12-09)
             if (mode != padMode_) {
                 padMode_ = mode;
                 browse_.kind = 0;    // a waiting preset choice belongs to the instruments page
@@ -1540,7 +1540,7 @@ public:
         const bool tieable = t.type == TrackType::Synth || t.type == TrackType::Chord;
         if (knob == 7 && !tieable) return;   // drums and the sampler: no tie / slide
         int d = 0;
-        if (knob >= 3) { d = list(knob); if (d == 0) return; }
+        if (knob >= 3) { d = knob == 7 ? dir : list(knob); if (d == 0) return; }   // TIE: one step per detent (long ties)
         undoOnce();
         if (!st.active) {   // a knob on an empty step turns it on (seeded like a click)
             st.active = true;
@@ -1572,8 +1572,9 @@ public:
                 st.cond = c.cond; st.condA = c.a; st.condB = c.b;
                 break;
             }
-            default: {   // NORMAL -> SLIDE -> TIE 2 .. TIE 16
-                const int cur = st.lengthSteps > 1 ? st.lengthSteps : st.slide ? 1 : 0, nv = std::clamp(cur + d, 0, 16);
+            default: {   // NORMAL -> SLIDE -> TIE 2 .. up to the end of the instrument's loop (like the step popup's LENGTH)
+                const int maxTie = std::clamp(TrackLoopSteps(t, pat) - seqSel_, 1, kMaxSteps);
+                const int cur = st.lengthSteps > 1 ? st.lengthSteps : st.slide ? 1 : 0, nv = std::clamp(cur + d, 0, std::max(1, maxTie));
                 st.slide = nv == 1;
                 st.lengthSteps = static_cast<uint8_t>(nv >= 2 ? nv : 1);
                 break;
@@ -1610,7 +1611,6 @@ public:
         app.PushUndo();
         static std::mt19937 rng{std::random_device{}()};
         std::uniform_real_distribution<float> r(-1.0f, 1.0f);
-        const int nmin = t.type == TrackType::Drum ? -50 : 0;
         const int len = std::min(kMaxSteps, TrackLoopSteps(t, pat));
         for (int i = 0; i < len; ++i) {
             Step& st = t.steps[static_cast<size_t>(i)];
@@ -1620,12 +1620,9 @@ public:
             if (hum_.pct <= 0) continue;
             const float p = hum_.pct / 100.0f;
             st.vel = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(StepVelocity(b) * 127.0f + r(rng) * 127.0f * p)), 8, 127));
-            int n = static_cast<int>(std::lround(b.nudge + r(rng) * 40.0f * p));
-            if (std::abs(n) < 3) n = n < 0 ? -3 : 3;   // never "snap to zero", like the LANE's HUMANIZE
-            st.nudge = static_cast<int8_t>(std::clamp(n, nmin, 50));
         }
         for (int i = 0; i < kMaxSteps; ++i) hum_.written[static_cast<size_t>(i)] = t.steps[static_cast<size_t>(i)];
-        app.SetStatus("LAUNCHKEY SEQ: HUMANIZE " + std::to_string(hum_.pct) + "% (TIME AND VELOCITY)");
+        app.SetStatus("LAUNCHKEY SEQ: HUMANIZE " + std::to_string(hum_.pct) + "% (VELOCITY ONLY, THE TIMING STAYS)");
     }
     // The SEQ screen: the 8 knobs of the selected step (or of the instrument with FUNC). Under the scene lock.
     void DrawSeqFor(AppState& app, lk::Bitmap& bm) const {
@@ -1657,7 +1654,7 @@ public:
             char cb[8]; StepCondShort(st, cb, sizeof cb);
             c[6] = {"COND", StepHasCond(st) ? std::string(cb) : std::string("ALL"), lk::SeqCondIndex(st) / static_cast<float>(lk::SeqConds().size() - 1), st.active};
             if (t.type == TrackType::Synth || t.type == TrackType::Chord)
-                c[7] = {"TIE", st.lengthSteps > 1 ? "TIE" + std::to_string(st.lengthSteps) : st.slide ? "SLIDE" : "-", st.lengthSteps > 1 ? st.lengthSteps / 16.0f : st.slide ? 0.05f : 0.0f, st.active};
+                c[7] = {"TIE", st.lengthSteps > 1 ? "TIE" + std::to_string(st.lengthSteps) : st.slide ? "SLIDE" : "-", st.lengthSteps > 1 ? std::min(1.0f, st.lengthSteps / static_cast<float>(kMaxSteps)) : st.slide ? 0.05f : 0.0f, st.active};
         }
         lk::DrawOverview(bm, "SEQ " + name, right, c);
     }
