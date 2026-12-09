@@ -305,9 +305,11 @@ int main(int argc, char** argv) {
                 have.samples = static_cast<Uint16>(std::clamp(nativeOut.Frames(), 1, 65535));
                 app.audioOpenedRate = have.freq;
                 app.audioOpenedFrames = have.samples;
+                app.audioDirect.store(true, std::memory_order_relaxed);
                 return kNativeAudioDev;
             }
         }
+        app.audioDirect.store(false, std::memory_order_relaxed);   // SDL's queue absorbs a late buffer: the longer wait is fine
         SDL_AudioSpec want{};
         want.freq = freq; want.format = AUDIO_F32SYS; want.channels = 2;
         want.samples = static_cast<Uint16>(audiosettings::ValidBuffer(app.audioBufferChoice));

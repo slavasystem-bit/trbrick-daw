@@ -7,5 +7,7 @@
   for just before the device plays it, so a key is heard about one buffer (Settings > Audio: 128 frames = ~3 ms) plus the
   device's own latency after it is pressed. Same callback, same output choice and buffer size from Settings > Audio; the
   system output is followed when it changes (AirPods, headphones), like before.
+- With no queue behind it, the audio callback waits for the scene lock at most half a buffer on this path (it used to be
+  up to 4 ms, longer than a 128-frame buffer).
 - If the native output cannot be opened, the program falls back to SDL as before. Other systems (the Linux test builds)
   always use SDL.
