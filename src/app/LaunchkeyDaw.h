@@ -894,6 +894,7 @@ public:
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
             knobAt_ = now;
+            peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
                 if (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8) app.PushUndo();   // one undo step per turn of a knob
@@ -931,6 +932,7 @@ public:
             // EQ goes on to ARP (Mac test of 2026-12-08: the Arp button starts the Launchkey's own arpeggiator, the app never hears it)
             // 2026-12-09 (approved mockup launchkey_lfo_live): EQ -> LFO (drums have none: straight on) -> ARP on CHORD -> SONG -> 1.
             const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            if (overviewOn_ && padMode_ != 0) peekUntil_ = now + kFuncPeek;   // LIVE / scenes pages: the knob page's picture, never text
             if (arpOn_) { SetArp(app, false, now); SetSong(app, true, now); return; }
             if (songOn_) { SetSong(app, false, now); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
             if (lfoOn_) {
@@ -951,7 +953,7 @@ public:
             const std::string name = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
             app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = " + std::string(lk::OwnerOf(track) == lk::KnobOwner::Drum ? "SONG" : "LFO"));
             DropPicture();
-            if (!OverviewOn()) { picKnob_ = lk::kEqSlot0; picTrack_ = track; }   // the EQ's curve at once, held while in the EQ (overview: its 8 knobs)
+            if (!overviewOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = track; }   // the EQ's curve at once, held while in the EQ (overview: its 8 knobs)
             return;
         }
         // The device's own knob modes (Mixer / Plugin / Sends / Transport): if its arrows switch them, the device reports the new mode on
@@ -973,7 +975,7 @@ public:
                 browse_.kind = 0;    // a waiting preset choice belongs to the instruments page
                 restText_.clear();   // the screen at rest changes with the page
                 DropPicture();       // and comes back over a held picture
-                if (eqOn_ && !OverviewOn()) { picKnob_ = lk::kEqSlot0; picTrack_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1); }   // the EQ's curve stays
+                if (eqOn_ && !overviewOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1); }   // the EQ's curve stays
                 static const char* kStatus[3] = {"LAUNCHKEY PADS: INSTRUMENTS",
                                                  "LAUNCHKEY PADS: LIVE MUTES, TOP 7 = CHOOSE FILL, TOP 8 = FILL, LOW 7 = CHOOSE RISER, LOW 8 = RISER",
                                                  "LAUNCHKEY PADS: SCENES (TOP) AND CHORDS (BOTTOM)"};
@@ -1094,7 +1096,7 @@ public:
         const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         if ((heldTrack_ >= 0 && heldTrack_ != cur) || (picKnob_ >= 0 && picTrack_ != cur) || (resendKnob_ >= 0 && resendTrack_ != cur)) {
             DropPicture();
-            if (EqMode() && !arpOn_ && !OverviewOn()) { picKnob_ = lk::kEqSlot0; picTrack_ = cur; }   // in the EQ: the new instrument's curve
+            if (EqMode() && !arpOn_ && !overviewOn_) { picKnob_ = lk::kEqSlot0; picTrack_ = cur; }   // in the EQ: the new instrument's curve
         }
         const bool resend = picKnob_ < 0 && resendKnob_ >= 0 && now - picAt_ >= kPicResend;
         if ((picKnob_ >= 0 && now - picAt_ >= kPicGap) || resend) {
@@ -1202,6 +1204,7 @@ public:
         if (EqMode()) line1 = "EQ  " + line1;   // the knobs are the EQ (FUNC)
         if (lfoOn_) line1 = "LFO  " + line1;
         if (songOn_) line1 = "SONG  " + line1;
+        const std::string knobTitle = line1;   // the knob overview's title (also shown for a moment on the LIVE / scenes pages after FUNC)
         if (MuteMode()) {   // the LIVE mutes: what the pads mean, the fill and the riser that the 8th pads play
             char m1[32];
             int muted = 0;
@@ -1235,7 +1238,9 @@ public:
             if (heldTrack_ >= 0 && holdUntil_ < 0.0 && picKnob_ < 0 && resendKnob_ < 0 && now - knobAt_ > kOverviewBack) heldTrack_ = -1;
             if (heldTrack_ < 0 && picKnob_ < 0 && now - picAt_ >= kPicGap) {
                 lk::Bitmap bm;
-                if (LiveScreenOn()) DrawLiveFor(app, bm); else if (ScenesScreenOn()) DrawScenesFor(app, bm, now); else DrawOverviewFor(app, line1, bm);
+                // FUNC on the LIVE / scenes pages: the new knob page's 8 knobs for a moment, then the page's own screen (the person, 2026-12-09)
+                if (now < peekUntil_) DrawOverviewFor(app, knobTitle, bm);
+                else if (LiveScreenOn()) DrawLiveFor(app, bm); else if (ScenesScreenOn()) DrawScenesFor(app, bm, now); else DrawOverviewFor(app, knobTitle, bm);
                 const lk::Bytes msg = lk::BitmapMessage(0x20, bm);
                 std::string key(msg.begin(), msg.end());
                 if (key != overviewSent_) {
@@ -1322,7 +1327,9 @@ public:
         lk::DrawLive(bm, title, right, cells);
     }
     void SetOverview(bool on) { overviewOn_ = on; overviewSent_.clear(); restText_.clear(); }   // tests: off = the text screen at rest
-    static constexpr double kOverviewBack = 1.5;   // a turned knob's picture, then the overview again after this long
+    static constexpr double kOverviewBack = 1.5;
+    static constexpr double kFuncPeek = 2.5;       // FUNC on the LIVE / scenes pages: the knob page's overview this long
+    double peekUntil_ = -1.0;   // a turned knob's picture, then the overview again after this long
     // The 8 knobs of the page in use (knobs 1-2, the EQ or ARP) of the selected instrument. Under the scene lock.
     void DrawOverviewFor(AppState& app, const std::string& title, lk::Bitmap& bm) const {
         const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -1426,7 +1433,7 @@ public:
         const bool smp = lk::OwnerOf(track) == lk::KnobOwner::Sampler;
         app.SetStatus(std::string("LAUNCHKEY KNOBS LFO: RATE, DEPTH, SHAPE, TARGET, ") + (smp ? "DECAY, SUSTAIN, RELEASE" : "FLT ENV, GLIDE, DETUNE (WITH UNISON), SUB") +
                       ". FUNC = " + (track == kChordTrackIndex ? "ARP" : "SONG"));
-        if (!OverviewOn()) TempScreen("LFO", "RATE DEPTH SHAPE..", now);
+        if (!overviewOn_) TempScreen("LFO", "RATE DEPTH SHAPE..", now);
     }
     void SetSong(AppState& app, bool on, double now) {
         if (on == songOn_) return;
@@ -1434,7 +1441,7 @@ public:
         DropPicture();
         if (!on) return;
         app.SetStatus("LAUNCHKEY KNOBS SONG: BPM, SWING, KEY, SCALE (THE KEY AND SCALE ALSO SET THE CHORD KEYS). FUNC = KNOBS 1");
-        if (!OverviewOn()) TempScreen("SONG", "BPM SWING KEY SCALE", now);
+        if (!overviewOn_) TempScreen("SONG", "BPM SWING KEY SCALE", now);
     }
     void SetArp(AppState& app, bool on, double now) {
         if (on == arpOn_) return;
@@ -1449,12 +1456,12 @@ public:
             if (arpOpenedLab_) app.OpenTool(AppState::Tool::ChordLab);
             const ChordPlay& cp = app.CurrentPattern().chordPlay;
             app.SetStatus(std::string("LAUNCHKEY ARP: KNOBS = MODE RATE GATE OCTAVES ORDER SMOOTH (CHORD LAB > PLAY). NOW ") + ChordPlayModeName(cp.mode) + ". FUNC = KNOBS BACK");
-            if (!OverviewOn()) TempScreen("ARP KNOBS", ChordPlayModeName(cp.mode), now);   // overview: the ARP page's 8 knobs at once
+            if (!overviewOn_) TempScreen("ARP KNOBS", ChordPlayModeName(cp.mode), now);   // overview: the ARP page's 8 knobs at once
         } else {
             if (arpOpenedLab_ && app.ChordLabOpen()) app.CloseTool(AppState::Tool::ChordLab);
             arpOpenedLab_ = false;
             app.SetStatus("LAUNCHKEY ARP: KNOBS BACK (THE CHORDS KEEP THEIR PLAY MODE)");
-            if (!OverviewOn()) TempScreen("KNOBS BACK", ChordPlayModeName(app.CurrentPattern().chordPlay.mode), now);
+            if (!overviewOn_) TempScreen("KNOBS BACK", ChordPlayModeName(app.CurrentPattern().chordPlay.mode), now);
         }
     }
     // An ARP knob turned: the lists move one entry per 3 detents, GATE 1 % per detent, SMOOTH on to the right / off to the left.
@@ -1598,7 +1605,7 @@ private:
         app.SetStatus(page ? "LAUNCHKEY KNOBS 2: REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH. FUNC = EQ"
                            : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN + ENVELOPE / SAMPLE. FUNC = KNOBS 2");
         // The overview is up (instruments pads): FUNC goes straight to the next page's 8 knobs, no text screen (the person, 2026-12-08)
-        if (OverviewOn()) { DropPicture(); return; }
+        if (overviewOn_) { DropPicture(); return; }   // every pad page has a picture screen at rest
         TempScreen(page ? "KNOBS 2: FX" : "KNOBS 1: SOUND", page ? "REVERB DELAY WIDTH.." : "FILTER RESO LEVEL..", now);
     }
     static constexpr bool kSendPadRgb = false;   // the RGB pad message (padID = the DAW note, assumed) changed nothing on a Mini

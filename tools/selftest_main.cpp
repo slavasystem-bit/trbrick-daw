@@ -10474,12 +10474,25 @@ int main(int argc, char** argv) {
                     sc[2].on = true; sc[9].edit = true; lk::DrawScenes(s1, "SCENES", "120 BPM", sc, false);
                     check(s1.Get(32 + 3, 14) && !s0.Get(32 + 3, 14) && s1.Get(16 + 5, 39 + 17) && !s0.Get(16 + 5, 39 + 17),
                           "launchkey scenes screen: the playing scene inverted, the edited chord scene underlined");
-                    dk.Handle(cc(lk::kPageUpCc, 127), app, 460.6);
+                    // FUNC on the scenes page: the next knob page's 8 knobs for a moment, never a text screen (the person, 2026-12-09)
+                    sent.clear(); dk.Handle(cc(lk::kFunctionCc, 127), app, 460.5); dk.Update(app, 460.56);
+                    { lk::Bitmap ovw; dk.DrawOverviewFor(app, lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])), ovw);
+                      bool temp = false, ovs = false;
+                      for (const Bytes& b : sent) { if (b == lk::ShowDisplay(0x21)) temp = true; if (b.size() > 1000) ovs = true; }
+                      check(!temp && ovs && dk.KnobPage() == 1, "launchkey scenes screen: FUNC shows the next knob page's picture, no text screen"); }
+                    sent.clear(); for (int i = 1; i <= 70; ++i) dk.Update(app, 460.56 + i * 0.04);
+                    { lk::Bitmap sb; dk.DrawScenesFor(app, sb, 460.56 + 70 * 0.04);
+                      bool back = false, temp = false;
+                      for (const Bytes& b : sent) { if (b.size() > 1000 && b[7] == 0x20) back = true; if (b == lk::ShowDisplay(0x21)) temp = true; }
+                      check(back && !temp, "launchkey scenes screen: then the scenes picture comes back"); }
+                    for (int i = 0; i < 4; ++i) dk.Handle(cc(lk::kFunctionCc, 127), app, 463.3 + i * 0.01);   // round to KNOBS 1 again (bass: 2 EQ LFO SONG 1)
+                    check(dk.KnobPage() == 0 && !dk.LfoPage(), "launchkey scenes screen: FUNC goes round the pages there too");
+                    dk.Handle(cc(lk::kPageUpCc, 127), app, 463.5);
                 }
-                sent.clear(); dk.Handle(cc(lk::kPageUpCc, 127), app, 461.0);
+                sent.clear(); dk.Handle(cc(lk::kPageUpCc, 127), app, 464.0);
                 { bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
                   check(!temp, "launchkey overview: the pad arrow back to the instruments, no text screen"); }
-                dk.Update(app, 462.0);
+                dk.Update(app, 465.0);
                 dk.SetOverview(false);
             }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
