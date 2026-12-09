@@ -748,6 +748,26 @@ inline void DrawLive(Bitmap& bm, const std::string& title, const std::string& ri
     }
 }
 
+// The scenes pad page's screen at rest (the person, 2026-12-09: a picture like the other pad pages): 8 scenes on top, the 8 chord
+// scenes below, laid out like the pads. A cell: its number ("-" = empty); playing / sounding = inverted, waiting = blinking,
+// the one being edited = underlined.
+struct SlotCell { std::string label; bool empty = true, on = false, edit = false, pending = false; };
+inline void DrawScenes(Bitmap& bm, const std::string& title, const std::string& right, const std::array<SlotCell, 16>& c, bool blink) {
+    bm.Clear();
+    DrawText(bm, 0, 0, title);
+    DrawText(bm, kScreenW - TextWidth(right), 0, right);
+    for (int x = 0; x < kScreenW; x += 2) bm.Set(x, 9);
+    for (int i = 0; i < 16; ++i) {
+        const SlotCell& s = c[static_cast<size_t>(i)];
+        const int cx = (i % 8) * 16, cy = i < 8 ? 13 : 39;
+        bm.Rect(cx + 1, cy, cx + 14, cy + 20);
+        const std::string t = s.empty ? std::string("-") : s.label;
+        DrawText(bm, cx + 8 - TextWidth(t) / 2, cy + 7, t);
+        if (s.edit) bm.Fill(cx + 3, cy + 17, cx + 12, cy + 18);
+        if (s.on || (s.pending && blink)) for (int y = cy; y <= cy + 20; ++y) for (int x = cx + 1; x <= cx + 14; ++x) bm.Put(x, y, !bm.Get(x, y));
+    }
+}
+
 } // namespace lk
 
 class LaunchkeyDaw {
@@ -960,9 +980,8 @@ public:
                 static const char* kScreen[3] = {"PADS = INSTRUMENTS", "PADS = LIVE MUTES", "PADS = SCN + CHORD"};
                 if (mode == 1 && app.activeTab != 2) app.uiTabRequest = 2;   // the LIVE mutes: the LIVE tab comes up in the DAW
                 app.SetStatus(kStatus[mode]);
-                // The instruments and LIVE pages have their own pictures at rest: straight to them, no text screen (the person,
-                // 2026-12-09). The scenes page keeps its text.
-                if (!(overviewOn_ && mode <= 1))
+                // Every pad page has its own picture at rest: straight to it, no text screen (the person, 2026-12-09)
+                if (!overviewOn_)
                     TempScreen(kScreen[mode], mode == 1 ? "7 CHOOSE  8 PLAY" : mode == 2 ? "TOP SCENES LOW CHORDS" : "SELECT INSTRUMENT", now);
             }
             return;
@@ -1212,11 +1231,11 @@ public:
         // of the page; a turned knob shows its own picture for a moment, then the overview comes back (the person, 2026-12-08). The
         // instruments page has no text screen at rest any more (the person, 2026-12-08: remove the text screens); old saved lines
         // for it are ignored.
-        if (OverviewOn() || LiveScreenOn()) {
+        if (OverviewOn() || LiveScreenOn() || ScenesScreenOn()) {
             if (heldTrack_ >= 0 && holdUntil_ < 0.0 && picKnob_ < 0 && resendKnob_ < 0 && now - knobAt_ > kOverviewBack) heldTrack_ = -1;
             if (heldTrack_ < 0 && picKnob_ < 0 && now - picAt_ >= kPicGap) {
                 lk::Bitmap bm;
-                if (LiveScreenOn()) DrawLiveFor(app, bm); else DrawOverviewFor(app, line1, bm);
+                if (LiveScreenOn()) DrawLiveFor(app, bm); else if (ScenesScreenOn()) DrawScenesFor(app, bm, now); else DrawOverviewFor(app, line1, bm);
                 const lk::Bytes msg = lk::BitmapMessage(0x20, bm);
                 std::string key(msg.begin(), msg.end());
                 if (key != overviewSent_) {
@@ -1249,6 +1268,32 @@ public:
     bool OverviewOn() const { return overviewOn_ && padMode_ == 0; }
     // The LIVE pad page's own screen at rest (the instruments, their steps and playheads, mute and solo), 2026-12-09.
     bool LiveScreenOn() const { return overviewOn_ && padMode_ == 1; }
+    bool ScenesScreenOn() const { return overviewOn_ && padMode_ == 2; }
+    // Under the scene lock.
+    void DrawScenesFor(AppState& app, lk::Bitmap& bm, double now) const {
+        const Sequencer& sq = app.sequencer;
+        const bool playing = sq.IsPlaying(), bank = app.project.chordBankOn;
+        std::array<lk::SlotCell, 16> c;
+        for (int i = 0; i < 8; ++i) {
+            lk::SlotCell& s = c[static_cast<size_t>(i)];
+            s.label = std::to_string(i + 1);
+            s.empty = !SceneHasNotes(app.project.patterns[static_cast<size_t>(i)]);
+            s.on = playing && sq.PlayPatternIndex() == i;
+            s.pending = playing && sq.PendingScene() == i;
+            s.edit = i == app.project.currentPattern;
+        }
+        for (int k = 0; k < 8; ++k) {
+            lk::SlotCell& s = c[static_cast<size_t>(8 + k)];
+            s.label = "C" + std::to_string(k + 1);
+            s.empty = app.ChordSceneEmpty(k);
+            s.on = bank && !s.empty && sq.ChordSceneCur() == k;
+            s.pending = bank && sq.PendingChordScene() == k;
+            s.edit = bank && k == app.project.chordSceneEdit;
+        }
+        char right[16];
+        std::snprintf(right, sizeof right, "%d BPM", static_cast<int>(std::lround(playing ? sq.PlayBpm() : app.CurrentPattern().bpm)));
+        lk::DrawScenes(bm, bank ? "SCENES+CHORDS" : "SCENES", right, c, std::fmod(now, 0.5) < 0.25);
+    }
     // Under the scene lock.
     void DrawLiveFor(AppState& app, lk::Bitmap& bm) const {
         static const char* kShort[kNumTracks] = {"KIK", "SNR", "CLP", "CHH", "OHH", "PRC", "BAS", "SY2", "SY3", "CHD", "SMP"};

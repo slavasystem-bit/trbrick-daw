@@ -20,8 +20,8 @@
 namespace t8::desktop {
 
 struct ScreenEditorUi {
-    int sel = 2;                  // 2 = the screen at rest of the scenes pad page (0 instruments, 1 LIVE: their own pictures,
-                                  // not edited here), 3.. = knob slot sel - 3
+    int sel = 3;                  // 3.. = knob slot sel - 3 (0-2, the pad pages' screens at rest, are pictures of their own now:
+                                  // not edited here)
     char line[3][72] = {};        // the three line boxes
     int cursor[3] = {0, 0, 0};    // where each box's text cursor is (INSERT puts the word there)
     int lastLine = 0;             // the box that was typed in last
@@ -88,7 +88,7 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     lkscreens::State& g = lkscreens::G();
     const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
     const bool drumLike = sd::IsDrumLike(track);
-    ui.sel = std::clamp(ui.sel, 2, lkscreens::kRestPages + lkscreens::kSlots - 1);   // 0 / 1 = the knob overview / the LIVE screen
+    ui.sel = std::clamp(ui.sel, lkscreens::kRestPages, lkscreens::kRestPages + lkscreens::kSlots - 1);   // the pad pages: own pictures
     const bool knob = ui.sel >= lkscreens::kRestPages;
     const int index = knob ? ui.sel - lkscreens::kRestPages : ui.sel;
     g.preview.on = true; g.preview.knob = knob; g.preview.index = index;   // the same screen on the Launchkey while this is open
@@ -144,11 +144,8 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
         if (changed && ImGui::IsItemHovered()) Hint("* = changed by you");
         ImGui::PopID();
     };
-    header("AT REST (nothing turns)");
-    // No "Instruments pads" / "LIVE pads": they show the 8-knob overview / the LIVE screen at rest (the person, 2026-12-08: remove
-    // the text screens; approved mockup launchkey_lfo_live, 2026-12-09).
-    static const char* kRest[lkscreens::kRestPages] = {"Instruments pads", "LIVE pads", "Scenes + chords pads"};
-    for (int p = 2; p < lkscreens::kRestPages; ++p) item(p, kRest[p], g.screens.rest[static_cast<size_t>(p)].Changed());
+    // No "AT REST" screens: every pad page shows a picture of its own at rest (the person, 2026-12-08 / 09: remove the text
+    // screens), so only the knobs are listed.
     auto slotItems = [&](const char* title, int from, int to) {
         header(title);
         for (int s = from; s < to; ++s) {

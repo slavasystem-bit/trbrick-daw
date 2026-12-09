@@ -10460,6 +10460,20 @@ int main(int argc, char** argv) {
                           "launchkey LIVE screen: muted = struck through, its bar dotted, no playhead");
                     check(marked.Get(19, 38 + 12) != plain.Get(19, 38 + 12) && plain.Get(2, 12 + 18), "launchkey LIVE screen: solo = the cell inverted; the bar runs with the playhead");
                 }
+                {   // the scenes page: its own picture too (the person, 2026-12-09)
+                    sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 460.0);
+                    bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
+                    const int before = dk.OverviewsSent();
+                    sent.clear(); for (int i = 1; i <= 10; ++i) dk.Update(app, 460.0 + i * 0.04);
+                    bool text = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) text = true;
+                    check(dk.ScenesPage() && !temp && !text && dk.OverviewsSent() > before, "launchkey scenes screen: the scenes page shows its picture, no text screen");
+                    std::array<lk::SlotCell, 16> sc; for (auto& c : sc) { c.label = "1"; c.empty = false; }
+                    lk::Bitmap s0, s1; lk::DrawScenes(s0, "SCENES", "120 BPM", sc, false);
+                    sc[2].on = true; sc[9].edit = true; lk::DrawScenes(s1, "SCENES", "120 BPM", sc, false);
+                    check(s1.Get(32 + 3, 14) && !s0.Get(32 + 3, 14) && s1.Get(16 + 5, 39 + 17) && !s0.Get(16 + 5, 39 + 17),
+                          "launchkey scenes screen: the playing scene inverted, the edited chord scene underlined");
+                    dk.Handle(cc(lk::kPageUpCc, 127), app, 460.6);
+                }
                 sent.clear(); dk.Handle(cc(lk::kPageUpCc, 127), app, 461.0);
                 { bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
                   check(!temp, "launchkey overview: the pad arrow back to the instruments, no text screen"); }
