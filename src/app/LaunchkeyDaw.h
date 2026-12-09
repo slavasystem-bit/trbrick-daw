@@ -187,6 +187,16 @@ inline bool IsLfoSlot(int k) { return k >= kLfoSlot0 && k < kKnobSlots; }
 // ChordPlay): MODE RATE GATE OCTAVES ORDER SMOOTH. Slots past kKnobSlots: the screen editor (kSlots = 26) never sees them.
 constexpr int kArpSlot0 = kKnobSlots, kArpKnobs = 6;
 inline bool IsArpSlot(int k) { return k >= kArpSlot0 && k < kArpSlot0 + kArpKnobs; }
+// FUNC's LFO and SONG pages (approved mockup launchkey_lfo_live, 2026-12-09). The LFO page = LFO RATE / DEPTH (slots 24, 25) and
+// these 6: SHAPE, TARGET, then FLT ENV, GLIDE, DETUNE, SUB on a synth / the chord (the sampler: DECAY, SUSTAIN, RELEASE). The SONG
+// page = BPM, SWING, KEY, SCALE of the scene / project. Past the ARP slots: the screen editor never sees them.
+constexpr int kLfoXSlot0 = kArpSlot0 + kArpKnobs, kLfoXKnobs = 6;
+constexpr int kSongSlot0 = kLfoXSlot0 + kLfoXKnobs, kSongKnobs = 4;
+inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
+inline bool IsSongSlot(int k) { return k >= kSongSlot0 && k < kSongSlot0 + kSongKnobs; }
+inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
+// A list knob (one entry per few detents, like the ARP lists): SHAPE, TARGET, KEY, SCALE.
+inline bool IsListSlot(int k) { return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3; }
 constexpr int kArpCc = 0x49;   // the Arp button: the reference's feature control (needs FeatureControls() on); unchecked on a Mini
 inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
 enum class KnobOwner { Drum, Synth, Chord, Sampler };
@@ -199,6 +209,7 @@ inline KnobOwner OwnerOf(int track) {
 // The instrument block's tab that shows knob slot `k` (ContextPanel's tab names): the DAW follows the Launchkey (the person's map,
 // 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
 inline const char* PanelTabFor(KnobOwner o, int k) {
+    if (IsSongSlot(k)) return "";   // the header's BPM / SWING / KEY: no instrument tab
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
     if (k >= 24) return "ENV + LFO";
     if (o == KnobOwner::Drum) return "VOICE";
@@ -261,8 +272,113 @@ inline void DrawArp(Bitmap& bm, const ChordPlay& cp, int i) {
         block(4 + h * 10, lv, gw);
     }
 }
+// The LFO page's 6 more knobs and the SONG page (ranges of the sound panel and the header: GLIDE 0..1 s, DETUNE 0..40 cents, the
+// sampler's DECAY 5 ms..4 s and RELEASE 5 ms..END; BPM 20..300, SWING 0..75 %).
+inline Knob ReadExtra(AppState& app, int track, int k) {
+    Knob r;
+    Pattern& pat = app.CurrentPattern();
+    char b[24];
+    if (IsSongSlot(k)) {
+        static const char* kNames[kSongKnobs] = {"BPM", "SWING", "KEY", "SCALE"};
+        const int i = k - kSongSlot0;
+        r.name = kNames[i];
+        r.active = true;
+        switch (i) {
+            case 0: r.norm = (pat.bpm - 20.0f) / 280.0f; std::snprintf(b, sizeof b, "%.0f", pat.bpm); r.text = b; break;
+            case 1: r.norm = pat.swing / 0.75f; r.text = Pct(pat.swing); break;
+            case 2: { const int key = std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1); r.norm = key / 11.0f; r.text = kKeyNames[key]; break; }
+            default: {
+                const int sc = std::clamp(app.project.randomizerScale, 0, kNumScales - 1);
+                std::string n = kScaleNames[sc];
+                if (const size_t par = n.find(" ("); par != std::string::npos) n.resize(par);
+                r.norm = sc / static_cast<float>(kNumScales - 1); r.text = n; break;
+            }
+        }
+        return r;
+    }
+    const int i = std::clamp(k - kLfoXSlot0, 0, kLfoXKnobs - 1);
+    const KnobOwner o = OwnerOf(std::clamp(track, 0, kNumTracks - 1));
+    if (o == KnobOwner::Drum) { static const char* kD[kLfoXKnobs] = {"SHAPE", "TARGET", "FLT ENV", "GLIDE", "DETUNE", "SUB"}; r.name = kD[i]; return r; }   // drums: no LFO
+    if (o == KnobOwner::Sampler) {
+        static const char* kNames[kLfoXKnobs] = {"SHAPE", "TARGET", "DECAY", "SUSTAIN", "RELEASE", "-"};
+        const SamplerPatch& sp = pat.samplerPatch;
+        r.name = kNames[i];
+        r.active = i < 5;
+        switch (i) {
+            case 0: r.norm = sp.lfoShape / 3.0f; r.text = SamplerLfoShapeName(sp.lfoShape); break;
+            case 1: r.norm = sp.lfoTarget / 3.0f; r.text = SamplerLfoTargetName(sp.lfoTarget); break;
+            case 2: r.norm = SqrtNorm(sp.envDecay, 4.0f); r.text = Ms(sp.envDecay); break;
+            case 3: r.norm = sp.sustain; r.text = Pct(sp.sustain); break;
+            case 4: r.norm = SqrtNorm(sp.release, kSamplerReleaseEnd); r.text = sp.release >= kSamplerReleaseEnd ? std::string("END") : Ms(sp.release); break;
+            default: break;
+        }
+        return r;
+    }
+    static const char* kNames[kLfoXKnobs] = {"SHAPE", "TARGET", "FLT ENV", "GLIDE", "DETUNE", "SUB"};
+    const SynthPatch& p = app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
+    r.name = kNames[i];
+    r.active = true;
+    switch (i) {
+        case 0: r.norm = static_cast<int>(p.lfoShape) / 3.0f; r.text = Upper(WaveformName(p.lfoShape)); break;
+        case 1: r.norm = static_cast<int>(p.lfoTarget) / static_cast<float>(kNumLfoTargets - 1); r.text = LfoTargetName(p.lfoTarget); break;
+        case 2: r.norm = p.envAmount; r.text = Pct(p.envAmount); break;
+        case 3: r.norm = std::clamp(p.glideTime, 0.0f, 1.0f); r.text = Ms(p.glideTime); break;
+        case 4: r.norm = p.unisonDetune; std::snprintf(b, sizeof b, "%d ct", static_cast<int>(p.unisonDetune * 40.0f + 0.5f)); r.text = b; break;
+        default: r.norm = p.subLevel; r.text = Pct(p.subLevel); break;
+    }
+    return r;
+}
+// Turns an LFO / SONG knob: a list knob (IsListSlot) one entry per call in delta's direction, BPM one per detent, the rest 1 % per
+// detent. The caller holds the scene lock and pushes the undo step.
+inline bool TurnExtra(AppState& app, int track, int k, int delta) {
+    const Knob cur = ReadExtra(app, track, k);
+    if (!cur.active || delta == 0) return false;
+    const float n = std::clamp(cur.norm + delta * 0.01f, 0.0f, 1.0f);
+    const int dir = delta > 0 ? 1 : -1;
+    auto wrap = [](int v, int count) { return ((v % count) + count) % count; };
+    Pattern& pat = app.CurrentPattern();
+    if (IsSongSlot(k)) {
+        switch (k - kSongSlot0) {
+            case 0: {   // like the header's BPM field: a tempo set by hand is heard (live decks KEEP / RAMP end)
+                pat.bpm = std::clamp(std::round(pat.bpm) + static_cast<float>(delta), 20.0f, 300.0f);
+                if (app.sequencer.TempoKept() && app.EditIsPlaying()) app.sequencer.EndTempoKeep();
+                return true;
+            }
+            case 1: pat.swing = std::clamp(std::round(n * 75.0f) / 100.0f, 0.0f, 0.75f); return true;
+            case 2: app.project.randomizerKeyRoot = wrap(app.project.randomizerKeyRoot + dir, kNumKeys); return true;
+            default: app.project.randomizerScale = wrap(app.project.randomizerScale + dir, kNumScales); return true;
+        }
+    }
+    const int i = k - kLfoXSlot0;
+    const KnobOwner o = OwnerOf(track);
+    if (o == KnobOwner::Sampler) {
+        SamplerPatch sp = pat.samplerPatch;
+        switch (i) {
+            case 0: sp.lfoShape = static_cast<uint8_t>(wrap(sp.lfoShape + dir, kNumSamplerLfoShapes)); break;
+            case 1: sp.lfoTarget = static_cast<uint8_t>(wrap(sp.lfoTarget + dir, kNumSamplerLfoTargets)); break;
+            case 2: sp.envDecay = std::clamp(SqrtFrom(n, 4.0f), 0.005f, 4.0f); break;
+            case 3: sp.sustain = n; break;
+            default: sp.release = n >= 0.999f ? kSamplerReleaseEnd : std::clamp(SqrtFrom(n, kSamplerReleaseEnd), 0.005f, kSamplerReleaseEnd * 0.98f); break;
+        }
+        app.PutSampleTarget(-1, sp);
+        return true;
+    }
+    const bool chord = o == KnobOwner::Chord;
+    SynthPatch& p = app.EditedPatch(chord, track - kNumDrumTracks);
+    switch (i) {
+        case 0: p.lfoShape = static_cast<Waveform>(wrap(static_cast<int>(p.lfoShape) + dir, 4)); break;
+        case 1: p.lfoTarget = static_cast<LfoTarget>(wrap(static_cast<int>(p.lfoTarget) + dir, kNumLfoTargets)); break;
+        case 2: p.envAmount = n; break;
+        case 3: p.glideTime = n; break;
+        case 4: p.unisonDetune = n; break;
+        default: p.subLevel = n; break;
+    }
+    app.PushEditedPatchToEngine(chord, track - kNumDrumTracks);
+    return true;
+}
 inline Knob ReadKnob(AppState& app, int track, int k) {
     if (IsArpSlot(k)) return ReadArp(app.CurrentPattern().chordPlay, k - kArpSlot0);
+    if (IsExtraSlot(k)) return ReadExtra(app, track, k);
     Knob r;
     // k = the knob's slot: 0-7 the first knob page, 8-15 the second (the person's map of 2026-12-07)
     static const char* kNames[kKnobSlots] = {"FILTER", "RESO", "LEVEL", "PAN", "ATTACK", "DECAY", "SUSTAIN", "RELEASE",
@@ -380,6 +496,15 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         return true;
     }
     track = std::clamp(track, 0, kNumTracks - 1);
+    if (IsExtraSlot(k)) {   // the LFO page: the wave for SHAPE / TARGET, a bar for the amounts; SONG: the text alone
+        const Knob kn = ReadExtra(app, track, k);
+        if (!kn.active || IsSongSlot(k)) return false;
+        bm.Clear();
+        DrawHeader(bm, kn.name, AsciiOnly(kn.text) ? kn.text : std::string("?"));
+        if (k <= kLfoXSlot0 + 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm);
+        else DrawBar(bm, kn.norm);
+        return true;
+    }
     k = std::clamp(k, 0, kKnobSlots - 1);
     const Knob kn = ReadKnob(app, track, k);
     if (!kn.active) return false;
@@ -436,6 +561,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
 // Returns false when the knob has nothing to turn. The caller holds the scene lock and pushes the undo step.
 inline bool TurnKnob(AppState& app, int track, int k, int delta) {
     track = std::clamp(track, 0, kNumTracks - 1);
+    if (IsExtraSlot(k)) return TurnExtra(app, track, k, delta);
     const Knob cur = ReadKnob(app, track, k);
     if (!cur.active || delta == 0) return false;
     const float n = std::clamp(cur.norm + delta * 0.01f, 0.0f, 1.0f);
@@ -595,6 +721,33 @@ inline void DrawOverview(Bitmap& bm, const std::string& title, const std::string
     }
 }
 
+// The LIVE pad page's screen at rest (approved mockup launchkey_lfo_live, 2026-12-09): the 11 instruments laid out like the pads
+// (6 drums on top, 5 below), each its short name, its number of steps and a bar that runs with the playhead. Muted = the name struck
+// through and the bar dotted; solo = the cell inverted; no notes = "-".
+struct LiveCell { std::string name; int steps = 16, pos = -1; bool notes = false, muted = false, solo = false; };
+inline void DrawLive(Bitmap& bm, const std::string& title, const std::string& right, const std::array<LiveCell, kNumTracks>& c) {
+    bm.Clear();
+    DrawText(bm, 0, 0, title);
+    DrawText(bm, kScreenW - TextWidth(right), 0, right);
+    for (int x = 0; x < kScreenW; x += 2) bm.Set(x, 9);
+    for (int i = 0; i < kNumTracks; ++i) {
+        const LiveCell& l = c[static_cast<size_t>(i)];
+        const int col = i < kNumDrumTracks ? i : i - kNumDrumTracks, cx = col * 21, cy = i < kNumDrumTracks ? 12 : 38;
+        DrawText(bm, cx + 1, cy, l.name.substr(0, 3));
+        if (l.muted) bm.HLine(cx, cx + 18, cy + 3);
+        DrawText(bm, cx + 1, cy + 8, l.notes ? std::to_string(l.steps) : std::string("-"));
+        if (l.notes) {
+            if (l.muted) { for (int x = cx + 1; x <= cx + 19; x += 2) { bm.Set(x, cy + 17); bm.Set(x, cy + 20); } }
+            else {
+                bm.Rect(cx + 1, cy + 17, cx + 19, cy + 20);
+                const int w = l.pos < 0 ? 0 : (l.pos + 1) * 17 / std::max(1, l.steps);
+                if (w > 0) bm.Fill(cx + 2, cy + 18, cx + 1 + std::min(w, 17), cy + 19);
+            }
+        }
+        if (l.solo) for (int y = cy - 1; y <= cy + 22; ++y) for (int x = cx; x <= cx + 20; ++x) bm.Put(x, y, !bm.Get(x, y));
+    }
+}
+
 } // namespace lk
 
 class LaunchkeyDaw {
@@ -628,7 +781,17 @@ public:
     int KnobPage() const { return knobPage_; }
     bool EqMode() const { return eqOn_; }
     // MIDI LEARN (app/MidiMap.h): the knob page a learned knob belongs to; -1 = the knobs are never learned now (the EQ, Shift held)
-    int KnobLayer() const { return (eqOn_ || arpOn_) ? -1 : knobPage_; }
+    int KnobLayer() const { return (eqOn_ || arpOn_ || lfoOn_ || songOn_) ? -1 : knobPage_; }
+    bool LfoPage() const { return lfoOn_; }
+    bool SongPage() const { return songOn_; }
+    // Knob 0-7 -> its slot on the page in use (-1 = free): ARP, SONG, LFO, EQ, knobs 1 / 2.
+    int SlotFor(int knob) const {
+        if (arpOn_) return knob < lk::kArpKnobs ? lk::kArpSlot0 + knob : -1;
+        if (songOn_) return knob < lk::kSongKnobs ? lk::kSongSlot0 + knob : -1;
+        if (lfoOn_) return knob < 2 ? lk::kLfoSlot0 + knob : lk::kLfoXSlot0 + knob - 2;
+        if (eqOn_) return lk::kEqSlot0 + knob;
+        return knob + 8 * knobPage_;
+    }
     bool ArpOn() const { return arpOn_; }
     // MIDI LEARN part 2: the pad page a learned pad belongs to (0 instruments, 1 LIVE mutes, 2 scenes + chords)
     int PadLayer() const { return padMode_; }
@@ -706,8 +869,8 @@ public:
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
             // the slot: the second page = 8..15, the EQ = 16..23; Shift + knob 3 / 4 = LFO RATE / DEPTH (24, 25)
-            if (arpOn_ && knob >= lk::kArpKnobs) return;   // ARP: knobs 7 / 8 are free
-            const int k = arpOn_ ? lk::kArpSlot0 + knob : EqMode() ? lk::kEqSlot0 + knob : knob + 8 * knobPage_;
+            const int k = SlotFor(knob);
+            if (k < 0) return;   // ARP: knobs 7 / 8 are free; SONG: 5-8
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
             knobAt_ = now;
@@ -715,9 +878,14 @@ public:
             if (before.active) {
                 if (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8) app.PushUndo();   // one undo step per turn of a knob
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
-                if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta); else lk::TurnKnob(app, track, k, delta);
+                if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
+                else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE: one entry per 3 detents, like the ARP lists
+                    if (k != listSlot_) { listSlot_ = k; listAcc_ = 0; }
+                    listAcc_ += delta;
+                    if (std::abs(listAcc_) >= 3) { lk::TurnKnob(app, track, k, listAcc_); listAcc_ = 0; }
+                } else lk::TurnKnob(app, track, k, delta);
             }
-            if (before.active && !lk::IsArpSlot(k)) { midimap::G().wantPanelTab = lk::PanelTabFor(lk::OwnerOf(track), k); app.detailOpen = true; }   // its tab comes up in the DAW
+            if (before.active && !lk::IsArpSlot(k) && !lk::IsSongSlot(k)) { midimap::G().wantPanelTab = lk::PanelTabFor(lk::OwnerOf(track), k); app.detailOpen = true; }   // its tab comes up in the DAW
             const bool pic = lk::HasPicture(app, track, k);
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
             // A knob with a picture: no knob screen over it (the picture's top line has the value); the person's Mac test of
@@ -741,11 +909,19 @@ public:
             // FUNC = the knob pages round and round (the person, 2026-12-07: the arrows beside the knobs send nothing on a Mini):
             // 1 FILTER RESO LEVEL PAN + envelope / sample -> 2 REVERB .. PAN DEPTH -> EQ of the selected instrument -> 1; on CHORD the
             // EQ goes on to ARP (Mac test of 2026-12-08: the Arp button starts the Launchkey's own arpeggiator, the app never hears it)
-            if (arpOn_) { SetArp(app, false, now); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
+            // 2026-12-09 (approved mockup launchkey_lfo_live): EQ -> LFO (drums have none: straight on) -> ARP on CHORD -> SONG -> 1.
+            const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            if (arpOn_) { SetArp(app, false, now); SetSong(app, true, now); return; }
+            if (songOn_) { SetSong(app, false, now); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
+            if (lfoOn_) {
+                lfoOn_ = false; DropPicture();
+                if (cur == kChordTrackIndex) { SetArp(app, true, now); return; }
+                SetSong(app, true, now); return;
+            }
             if (eqOn_) {
                 eqOn_ = false; DropPicture();
-                if (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) == kChordTrackIndex) { SetArp(app, true, now); return; }
-                knobPage_ = 1; SetKnobPage(app, 0, now); return;
+                if (lk::OwnerOf(cur) != lk::KnobOwner::Drum) { SetLfo(app, now); return; }
+                SetSong(app, true, now); return;
             }
             if (knobPage_ == 0) { SetKnobPage(app, 1, now); midimap::G().wantPanelTab = "CHANNEL"; return; }   // the sends and inserts are there
             eqOn_ = true;
@@ -753,7 +929,7 @@ public:
             app.detailOpen = true;
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             const std::string name = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
-            app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = " + std::string(track == kChordTrackIndex ? "ARP" : "KNOBS 1"));
+            app.SetStatus("LAUNCHKEY KNOBS EQ (" + name + "): LOW CUT, LOW GAIN, LOW FREQ, MID GAIN, MID FREQ, Q, HIGH GAIN, HIGH FREQ. FUNC = " + std::string(lk::OwnerOf(track) == lk::KnobOwner::Drum ? "SONG" : "LFO"));
             DropPicture();
             if (!OverviewOn()) { picKnob_ = lk::kEqSlot0; picTrack_ = track; }   // the EQ's curve at once, held while in the EQ (overview: its 8 knobs)
             return;
@@ -764,7 +940,7 @@ public:
         if (modeReport) Out(lk::KnobModePlugin());
         if (modeReport || (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc))) {   // the knob pages
             const int page = modeReport ? 1 - knobPage_ : m.d1 == lk::kKnobPageDownCc ? 1 : 0;
-            if (eqOn_) { eqOn_ = false; DropPicture(); knobPage_ = 1 - page; }   // out of the EQ onto the page asked for
+            if (eqOn_ || lfoOn_ || songOn_) { eqOn_ = lfoOn_ = songOn_ = false; DropPicture(); knobPage_ = 1 - page; }   // out of the EQ / LFO / SONG onto the page asked for
             SetKnobPage(app, page, now);
             return;
         }
@@ -977,12 +1153,12 @@ public:
         }
         }
         // PLAY green while playing, REC red while recording, FUNC: the knob page
-        const int buttons = (playing ? 1 : 0) | (app.recorder.IsRecording() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0);
+        const int buttons = (playing ? 1 : 0) | (app.recorder.IsRecording() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0);
         if (buttons != buttonsSent_) {
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
             Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
-            Out(lk::ButtonLight(lk::kFunctionCc, arpOn_ ? lk::kPurple : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, purple = ARP
+            Out(lk::ButtonLight(lk::kFunctionCc, arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
             Out(lk::ButtonLight(lk::kArpCc, arpOn_ ? lk::kPurple : lk::kOff));   // Arp: purple while its knobs are on (unchecked)
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
@@ -999,6 +1175,8 @@ public:
         std::snprintf(l2, sizeof l2, "SCENE %02d %s", scene + 1, lk::AsciiOnly(pat.name) ? lk::Upper(pat.name).c_str() : "");   // a Cyrillic name would be ???s
         std::snprintf(l3, sizeof l3, "%d BPM %s", static_cast<int>(std::lround(playing ? sq.PlayBpm() : pat.bpm)), playing ? "PLAY" : "STOP");
         if (EqMode()) line1 = "EQ  " + line1;   // the knobs are the EQ (FUNC)
+        if (lfoOn_) line1 = "LFO  " + line1;
+        if (songOn_) line1 = "SONG  " + line1;
         if (MuteMode()) {   // the LIVE mutes: what the pads mean, the fill and the riser that the 8th pads play
             char m1[32];
             int muted = 0;
@@ -1028,11 +1206,11 @@ public:
         // of the page; a turned knob shows its own picture for a moment, then the overview comes back (the person, 2026-12-08). The
         // instruments page has no text screen at rest any more (the person, 2026-12-08: remove the text screens); old saved lines
         // for it are ignored.
-        if (OverviewOn()) {
+        if (OverviewOn() || LiveScreenOn()) {
             if (heldTrack_ >= 0 && holdUntil_ < 0.0 && picKnob_ < 0 && resendKnob_ < 0 && now - knobAt_ > kOverviewBack) heldTrack_ = -1;
             if (heldTrack_ < 0 && picKnob_ < 0 && now - picAt_ >= kPicGap) {
                 lk::Bitmap bm;
-                DrawOverviewFor(app, line1, bm);
+                if (LiveScreenOn()) DrawLiveFor(app, bm); else DrawOverviewFor(app, line1, bm);
                 const lk::Bytes msg = lk::BitmapMessage(0x20, bm);
                 std::string key(msg.begin(), msg.end());
                 if (key != overviewSent_) {
@@ -1063,6 +1241,35 @@ public:
     int OverviewsSent() const { return overviewsSent_; }
     // The knob overview is the screen at rest on the instruments pad page (the screen editor has no lines for that page any more).
     bool OverviewOn() const { return overviewOn_ && padMode_ == 0; }
+    // The LIVE pad page's own screen at rest (the instruments, their steps and playheads, mute and solo), 2026-12-09.
+    bool LiveScreenOn() const { return overviewOn_ && padMode_ == 1; }
+    // Under the scene lock.
+    void DrawLiveFor(AppState& app, lk::Bitmap& bm) const {
+        static const char* kShort[kNumTracks] = {"KIK", "SNR", "CLP", "CHH", "OHH", "PRC", "BAS", "SY2", "SY3", "CHD", "SMP"};
+        const Sequencer& sq = app.sequencer;
+        const bool playing = sq.IsPlaying();
+        AppState::ArmScope arm(app, app.ArmedScene());   // like the LIVE pads: a coming scene's own mutes
+        const int scene = app.project.currentPattern;
+        const int shown = playing ? std::clamp(sq.PlayPatternIndex(), 0, kNumPatterns - 1) : scene;
+        const Pattern& p = app.project.patterns[static_cast<size_t>(shown)];
+        const bool anySolo = app.SwAnySolo(-1);
+        std::array<lk::LiveCell, kNumTracks> cells;
+        for (int t = 0; t < kNumTracks; ++t) {
+            const Track& tr = p.tracks[static_cast<size_t>(t)];
+            lk::LiveCell& c = cells[static_cast<size_t>(t)];
+            c.name = kShort[t];
+            c.steps = std::max(1, tr.useOwnLength ? tr.length : p.masterLength);
+            c.notes = app.TrackHasNotes(shown, t);
+            c.muted = app.SwMuted(-1, t) || (anySolo && !app.SwSolo(-1, t));
+            c.solo = app.SwSolo(-1, t);
+            c.pos = playing ? sq.StepForTrack(t) : -1;
+        }
+        const int liveScene = std::clamp(AppState::IsBrickSlot(scene) ? app.project.liveScene : scene, 0, kNumLiveScenes - 1);
+        char title[24], right[24];
+        std::snprintf(title, sizeof title, "LIVE SCN %02d", (playing ? shown : liveScene) + 1);
+        std::snprintf(right, sizeof right, "%d BPM", static_cast<int>(std::lround(playing ? sq.PlayBpm() : p.bpm)));
+        lk::DrawLive(bm, title, right, cells);
+    }
     void SetOverview(bool on) { overviewOn_ = on; overviewSent_.clear(); restText_.clear(); }   // tests: off = the text screen at rest
     static constexpr double kOverviewBack = 1.5;   // a turned knob's picture, then the overview again after this long
     // The 8 knobs of the page in use (knobs 1-2, the EQ or ARP) of the selected instrument. Under the scene lock.
@@ -1072,7 +1279,7 @@ public:
         const bool drumLike = o == lk::KnobOwner::Drum || o == lk::KnobOwner::Sampler;
         std::array<lk::OverviewCell, 8> cells;
         for (int i = 0; i < 8; ++i) {
-            const int slot = arpOn_ ? (i < lk::kArpKnobs ? lk::kArpSlot0 + i : -1) : eqOn_ ? lk::kEqSlot0 + i : i + 8 * knobPage_;
+            const int slot = SlotFor(i);
             if (slot < 0) continue;
             const lk::Knob kn = lk::ReadKnob(app, track, slot);
             lk::OverviewCell& c = cells[static_cast<size_t>(i)];
@@ -1081,9 +1288,9 @@ public:
             c.value = lk::ShortValue(kn.text);
             c.norm = kn.norm;
         }
-        const char* page = arpOn_ ? "ARP" : eqOn_ ? "EQ" : knobPage_ ? "KNOBS 2" : "KNOBS 1";
-        const std::string t = title.rfind("EQ  ", 0) == 0 ? title.substr(4) : title;   // the page says EQ already
-        lk::DrawOverview(bm, arpOn_ ? std::string("CHORD") : t, page, cells);
+        const char* page = arpOn_ ? "ARP" : songOn_ ? "SONG" : lfoOn_ ? "LFO" : eqOn_ ? "EQ" : knobPage_ ? "KNOBS 2" : "KNOBS 1";
+        const std::string t = title.rfind("EQ  ", 0) == 0 ? title.substr(4) : title.rfind("LFO  ", 0) == 0 ? title.substr(5) : title;   // the page says EQ / LFO already
+        lk::DrawOverview(bm, arpOn_ ? std::string("CHORD") : songOn_ ? std::string("SONG") : t, page, cells);
     }
     bool PictureHeld() const { return heldTrack_ >= 0; }
     static constexpr double kPicGap = 0.06;      // seconds between two pictures (~16 per second)
@@ -1159,6 +1366,25 @@ private:
 public:
     // The Arp button (approved mockup launchkey_arp): on = the knobs are the CHORD's PLAY layer, CHORD is selected and CHORD LAB opens
     // (its PLAY shows the same setting); off = the knobs come back, the chords keep playing the way they were set. Under the scene lock.
+    void SetLfo(AppState& app, double now) {
+        lfoOn_ = true;
+        DropPicture();
+        midimap::G().wantPanelTab = "ENV + LFO";   // the LFO is there
+        app.detailOpen = true;
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const bool smp = lk::OwnerOf(track) == lk::KnobOwner::Sampler;
+        app.SetStatus(std::string("LAUNCHKEY KNOBS LFO: RATE, DEPTH, SHAPE, TARGET, ") + (smp ? "DECAY, SUSTAIN, RELEASE" : "FLT ENV, GLIDE, DETUNE (WITH UNISON), SUB") +
+                      ". FUNC = " + (track == kChordTrackIndex ? "ARP" : "SONG"));
+        if (!OverviewOn()) TempScreen("LFO", "RATE DEPTH SHAPE..", now);
+    }
+    void SetSong(AppState& app, bool on, double now) {
+        if (on == songOn_) return;
+        songOn_ = on;
+        DropPicture();
+        if (!on) return;
+        app.SetStatus("LAUNCHKEY KNOBS SONG: BPM, SWING, KEY, SCALE (THE KEY AND SCALE ALSO SET THE CHORD KEYS). FUNC = KNOBS 1");
+        if (!OverviewOn()) TempScreen("SONG", "BPM SWING KEY SCALE", now);
+    }
     void SetArp(AppState& app, bool on, double now) {
         if (on == arpOn_) return;
         arpOn_ = on;
@@ -1341,6 +1567,9 @@ private:
     static std::array<int, kNumTracks> MakeLfoLast() { std::array<int, kNumTracks> a{}; a.fill(1); return a; }
     bool eqOn_ = false;           // FUNC's third knob page: the knobs are the channel EQ of the selected instrument
     bool arpOn_ = false;          // the Arp button: the knobs are the CHORD's PLAY layer
+    bool lfoOn_ = false;          // FUNC's LFO page (after the EQ): LFO RATE DEPTH SHAPE TARGET + 4 sound knobs
+    bool songOn_ = false;         // FUNC's SONG page (the last): BPM SWING KEY SCALE
+    int listSlot_ = -1, listAcc_ = 0;   // a list knob's detents not yet a whole step
     bool arpOpenedLab_ = false;   // SetArp opened CHORD LAB (so Arp off closes it again)
     bool arpMomentary_ = false;   // the Arp button sent a 0 at release (a press, not a state)
     double arpOnAt_ = -100.0;     // when the Arp button last sent 127
