@@ -15,6 +15,7 @@
 #include "app/MidiKeyTarget.h"
 #include "app/LaunchkeyDaw.h"
 #include "app/MidiMap.h"
+#include "platform/AudioOut.h"
 #include "platform/MidiInput.h"
 #include "ui_desktop/DesktopTheme.h"
 #include "ui_desktop/Shell.h"
@@ -284,8 +285,29 @@ int main(int argc, char** argv) {
         const int n = SDL_GetNumAudioDevices(0);
         for (int i = 0; i < n; ++i) if (const char* nm = SDL_GetAudioDeviceName(i, 0)) app.audioOutputs.emplace_back(nm);
     };
+    // On the Mac the sound goes straight to CoreAudio (platform/AudioOut.h): SDL's audio queue kept ~35 ms of buffers, so a MIDI
+    // key was heard that late. audioDev is then kNativeAudioDev; SDL is used only when the native output cannot be opened.
+    audioout::NativeOutput nativeOut;
+    constexpr SDL_AudioDeviceID kNativeAudioDev = 0xFFFFFFFFu;   // SDL numbers its devices from 2 and never reaches this
     auto openAudio = [&](int freq, int allowedChanges, SDL_AudioSpec& have) -> SDL_AudioDeviceID {
         refreshAudioOutputs();
+        {
+            const std::string want = audiosettings::OutputToOpen(app.audioOutputChoice, app.audioOutputs);
+            const int frames = audiosettings::ValidBuffer(app.audioBufferChoice);
+            const int rate = (allowedChanges & SDL_AUDIO_ALLOW_FREQUENCY_CHANGE) ? 0 : freq;   // 0 = the device's own rate
+            bool ok = !want.empty() && nativeOut.Open(want, rate, frames, AudioCallback, &app);
+            app.audioOpenedName = ok ? want : std::string();
+            if (!ok) ok = nativeOut.Open(std::string(), rate, frames, AudioCallback, &app);
+            if (ok) {
+                app.audioOnFallback = !app.audioOutputChoice.empty() && app.audioOpenedName.empty();
+                have = SDL_AudioSpec{};
+                have.freq = nativeOut.Rate(); have.format = AUDIO_F32SYS; have.channels = 2;
+                have.samples = static_cast<Uint16>(std::clamp(nativeOut.Frames(), 1, 65535));
+                app.audioOpenedRate = have.freq;
+                app.audioOpenedFrames = have.samples;
+                return kNativeAudioDev;
+            }
+        }
         SDL_AudioSpec want{};
         want.freq = freq; want.format = AUDIO_F32SYS; want.channels = 2;
         want.samples = static_cast<Uint16>(audiosettings::ValidBuffer(app.audioBufferChoice));
@@ -300,6 +322,9 @@ int main(int argc, char** argv) {
         app.audioOpenedFrames = dev != 0 ? have.samples : 0;
         return dev;
     };
+    auto startAudio = [&](SDL_AudioDeviceID dev) { if (dev == kNativeAudioDev) nativeOut.Start(); else if (dev != 0) SDL_PauseAudioDevice(dev, 0); };
+    auto closeAudio = [&](SDL_AudioDeviceID dev) { if (dev == kNativeAudioDev) nativeOut.Close(); else if (dev != 0) SDL_CloseAudioDevice(dev); };
+    auto audioPlaying = [&](SDL_AudioDeviceID dev) { return dev == kNativeAudioDev ? nativeOut.Running() : dev != 0 && SDL_GetAudioDeviceStatus(dev) == SDL_AUDIO_PLAYING; };
     SDL_AudioSpec have{};
     SDL_AudioDeviceID audioDev = openAudio(kSampleRate, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE, have);
     int engineRate = kSampleRate;
@@ -350,20 +375,20 @@ int main(int argc, char** argv) {
     app.loader.Start();   // N1: from here on samples, kits and folder scans are read off the scene lock (the first sound above is already loaded)
 
     // The audio device was opened above (paused); only now start the callback.
-    if (audioDev != 0) SDL_PauseAudioDevice(audioDev, 0);
+    startAudio(audioDev);
 
     // v44.3 audio recovery. After the laptop sleeps (or the output device changes: headphones, a display's speakers, Bluetooth)
     // the old device can go dead while the sequencer keeps counting, so the playhead moves and nothing is heard. The watchdog
     // below reopens the device (at the engine's own rate, SDL converts if the new device differs) and clears the effect state.
     auto restartAudio = [&](const char* why) {
         std::fprintf(stderr, "Restarting audio (%s)\n", why);
-        if (audioDev != 0) { SDL_CloseAudioDevice(audioDev); audioDev = 0; }
+        closeAudio(audioDev); audioDev = 0;
         const bool wasFallback = app.audioOnFallback;
         SDL_AudioSpec h2{};
         audioDev = openAudio(engineRate, 0, h2);   // at the engine's own rate: SDL converts if the new device differs
         app.engine.ResetDsp();
         if (audioDev != 0) {
-            SDL_PauseAudioDevice(audioDev, 0);
+            startAudio(audioDev);
             if (app.audioOnFallback) app.SetStatus("AUDIO: CHOSEN OUTPUT NOT AVAILABLE, PLAYING ON THE SYSTEM OUTPUT");
             else if (wasFallback && !app.audioOpenedName.empty()) app.SetStatus("AUDIO: BACK ON " + app.audioOpenedName);
             else app.SetStatus("AUDIO RESTARTED");
@@ -541,16 +566,17 @@ int main(int argc, char** argv) {
             const double expectedBlocks = dt * engineRate / bufFrames;
             if (dt > 2.5 && audioDev != 0 && static_cast<double>(blocksNow - lastBlocks) < 0.25 * expectedBlocks) why = "woke up after a long pause";   // the laptop slept
             else if (app.audioRestartRequested) why = "requested";
+            else if (audioDev == kNativeAudioDev && nativeOut.TakeSystemOutputChanged()) why = "the system output changed";   // AirPods, headphones: follow it, like SDL did
             else if (deviceChangeTimer >= 0.0 && (deviceChangeTimer -= dt) < 0.0) {
                 deviceChangeTimer = -1.0;
-                const bool stillPlaying = audioDev != 0 && SDL_GetAudioDeviceStatus(audioDev) == SDL_AUDIO_PLAYING && app.engine.GetMixer().audioBlocks.load() != blocksAtDeviceChange;
+                const bool stillPlaying = audioPlaying(audioDev) && app.engine.GetMixer().audioBlocks.load() != blocksAtDeviceChange;
                 if (!stillPlaying) why = "output device removed";   // our output is gone: reopen the default one
             }
             else if (audioDev != 0) {
                 const unsigned blocks = app.engine.GetMixer().audioBlocks.load();
                 if (blocks == lastBlocks) { if ((stallTimer += dt) > 1.0) why = "the audio callback stopped"; } else stallTimer = 0.0;
                 lastBlocks = blocks;
-                if (!why && SDL_GetAudioDeviceStatus(audioDev) != SDL_AUDIO_PLAYING) SDL_PauseAudioDevice(audioDev, 0);
+                if (!why && !audioPlaying(audioDev)) startAudio(audioDev);
             } else if ((audioRetryTimer += dt) > 3.0) { audioRetryTimer = 0.0; why = "no device yet, trying again"; }
             if (why) {
                 app.audioRestartRequested = false; stallTimer = 0.0; audioRetryTimer = 0.0;
@@ -643,7 +669,7 @@ int main(int argc, char** argv) {
     launchkey.Release();   // the Launchkey back to its own mode
     midiIn.Stop();   // no MIDI callback after this
     midiCtx.keys.Panic(app.engine, app.sequencer.PatternMutex());
-    if (audioDev != 0) SDL_CloseAudioDevice(audioDev);
+    closeAudio(audioDev);
     app.recorder.Shutdown();               // N1: a take still running at quit is closed properly (the file is already on disk)
     app.engine.Multitrack().Shutdown();
     app.CancelShifts();   // a copy being made stops at its next frame, so quitting does not wait for it
