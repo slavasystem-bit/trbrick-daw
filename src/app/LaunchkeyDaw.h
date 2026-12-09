@@ -192,6 +192,7 @@ inline bool IsArpSlot(int k) { return k >= kArpSlot0 && k < kArpSlot0 + kArpKnob
 // page = BPM, SWING, KEY, SCALE of the scene / project. Past the ARP slots: the screen editor never sees them.
 constexpr int kLfoXSlot0 = kArpSlot0 + kArpKnobs, kLfoXKnobs = 6;
 constexpr int kSongSlot0 = kLfoXSlot0 + kLfoXKnobs, kSongKnobs = 4;
+static_assert(kSongSlot0 + kSongKnobs == lkscreens::kSeqSlot0, "the screen editor lists every knob slot, then the SEQ knobs");
 inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
 inline bool IsSongSlot(int k) { return k >= kSongSlot0 && k < kSongSlot0 + kSongKnobs; }
 inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
@@ -487,20 +488,27 @@ inline Knob ReadKnob(AppState& app, int track, int k) {
 inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm);
 inline bool HasPicture(AppState& app, int track, int k) { Bitmap scratch; return KnobPicture(app, track, k, scratch); }
 inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
+    if (lkscreens::IsSeqSlot(k)) return false;   // the SEQ knobs: a name only (the SEQ overview)
+    const bool drumLk = OwnerOf(std::clamp(track, 0, kNumTracks - 1)) == KnobOwner::Drum || OwnerOf(std::clamp(track, 0, kNumTracks - 1)) == KnobOwner::Sampler;
     if (IsArpSlot(k)) {
         const ChordPlay& cp = app.CurrentPattern().chordPlay;
         const Knob kn = ReadArp(cp, k - kArpSlot0);
+        const std::string anm = lkscreens::NameFor(lkscreens::G(), k, drumLk, kn.name);   // the screen editor: the person's name / picture
+        if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, anm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
         bm.Clear();
-        DrawHeader(bm, kn.name, kn.text);
+        DrawHeader(bm, anm, kn.text);
         DrawArp(bm, cp, k - kArpSlot0);
         return true;
     }
     track = std::clamp(track, 0, kNumTracks - 1);
     if (IsExtraSlot(k)) {   // the LFO page: the wave for SHAPE / TARGET, a bar for the amounts; SONG: the text alone
         const Knob kn = ReadExtra(app, track, k);
-        if (!kn.active || IsSongSlot(k)) return false;
+        if (!kn.active) return false;
+        const std::string xnm = lkscreens::NameFor(lkscreens::G(), k, drumLk, kn.name);
+        if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"), kn.norm, bm); mine >= 0) return mine == 1;
+        if (IsSongSlot(k)) return false;
         bm.Clear();
-        DrawHeader(bm, kn.name, AsciiOnly(kn.text) ? kn.text : std::string("?"));
+        DrawHeader(bm, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
         if (k <= kLfoXSlot0 + 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm);
         else DrawBar(bm, kn.norm);
         return true;
@@ -1433,9 +1441,11 @@ public:
         lk::Bitmap bm;
         bool pic = false;
         if (g.preview.knob) {
-            const int slot = std::clamp(g.preview.index, 0, lk::kKnobSlots - 1);
+            const int slot = std::clamp(g.preview.index, 0, lkscreens::kSlots - 1);
             pic = lk::KnobPicture(app, track, slot, bm);
-            if (!pic) {
+            if (!pic && lkscreens::IsSeqSlot(slot)) {   // a SEQ knob: its name (and the program's own) on the text screen
+                lines = {lkscreens::NameFor(g, slot, false, lkscreens::SeqName(slot - lkscreens::kSeqSlot0)), "SEQ KNOB", ""};
+            } else if (!pic) {
                 const lk::Knob kn = lk::ReadKnob(app, track, slot);
                 const lk::KnobOwner o = lk::OwnerOf(track);
                 lines = {lkscreens::NameFor(g, slot, o == lk::KnobOwner::Drum || o == lk::KnobOwner::Sampler, kn.name), kn.text, ""};
@@ -1628,10 +1638,19 @@ public:
         std::array<lk::OverviewCell, 8> c;
         char b[24];
         const std::string name = lk::Upper(lk::TrackName(pat.tracks[static_cast<size_t>(track)]));
+        const lk::KnobOwner ow = lk::OwnerOf(track);
+        auto names = [&](int first) {   // the screen editor: the person's names of the SEQ knobs
+            for (int i = 0; i < 8; ++i) {
+                lk::OverviewCell& cell = c[static_cast<size_t>(i)];
+                if (!cell.name.empty() && first + i < lkscreens::kSlots)
+                    cell.name = lk::ShortName(lkscreens::NameFor(lkscreens::G(), first + i, ow == lk::KnobOwner::Drum || ow == lk::KnobOwner::Sampler, cell.name));
+            }
+        };
         if (seqFunc_) {
             std::snprintf(b, sizeof b, "%d%%", hum_.pct); c[0] = {"HUM", b, hum_.pct / 60.0f, true};
             if (t.swing < 0.0f) c[1] = {"SWNG", "SCENE", pat.swing / 0.75f, true}; else c[1] = {"SWNG", lk::Pct(t.swing), t.swing / 0.75f, true};
             c[2] = {"LEN", std::to_string(TrackLoopSteps(t, pat)), TrackLoopSteps(t, pat) / static_cast<float>(kMaxSteps), true};
+            names(lkscreens::kSeqSlot0 + 8);
             lk::DrawOverview(bm, "SEQ " + name, "TRACK", c);
             return;
         }
@@ -1651,6 +1670,7 @@ public:
             if (t.type == TrackType::Synth || t.type == TrackType::Chord)
                 c[7] = {"TIE", st.lengthSteps > 1 ? "TIE" + std::to_string(st.lengthSteps) : st.slide ? "SLIDE" : "-", st.lengthSteps > 1 ? std::min(1.0f, st.lengthSteps / static_cast<float>(kMaxSteps)) : st.slide ? 0.05f : 0.0f, st.active};
         }
+        names(lkscreens::kSeqSlot0);
         lk::DrawOverview(bm, "SEQ " + name, right, c);
     }
     void SetLfo(AppState& app, double now) {

@@ -10515,6 +10515,26 @@ int main(int argc, char** argv) {
                         for (auto& st : kt.steps) st = Step{};
                         dk.Handle(note(lk::kPadTop0 + 2, 100), app, 464.3); dk.Handle(note(lk::kPadTop0 + 2, 0), app, 464.35);
                         check(kt.steps[2].active && dk.SeqSelected() == 2, "launchkey SEQ: a pad toggles its step and selects it");
+                        {   // the screen editor has every knob page now (sem, 2026-12-09): a SEQ knob's name, an LFO / ARP knob's picture
+                            lkscreens::State& sg = lkscreens::G();
+                            const lkscreens::Screens keepScr = sg.screens;
+                            lk::Bitmap plain, named; dk.DrawSeqFor(app, plain);
+                            sg.screens.knobs[lkscreens::kSeqSlot0 + 2].name = "LOUD";
+                            dk.DrawSeqFor(app, named);
+                            bool differ = false; for (int y = 0; y < lk::kScreenH; ++y) for (int x = 0; x < lk::kScreenW; ++x) differ = differ || plain.Get(x, y) != named.Get(x, y);
+                            check(differ, "launchkey screens: the person's name of a SEQ knob is on the SEQ screen");
+                            lkscreens::Screens rt; rt.Parse(sg.screens.Serialize());
+                            check(rt.knobs[lkscreens::kSeqSlot0 + 2].name == "LOUD", "launchkey screens: a SEQ knob's name is saved and read back");
+                            lk::Bitmap pic;
+                            const bool lfoAuto = lk::KnobPicture(app, kNumDrumTracks, lk::kLfoXSlot0 + 2, pic);
+                            sg.screens.knobs[lk::kLfoXSlot0 + 2].pic = lkscreens::Pic::Text;
+                            sg.screens.knobs[lk::kArpSlot0].pic = lkscreens::Pic::Text;
+                            check(lfoAuto && !lk::KnobPicture(app, kNumDrumTracks, lk::kLfoXSlot0 + 2, pic) && !lk::KnobPicture(app, kChordTrackIndex, lk::kArpSlot0, pic),
+                                  "launchkey screens: the LFO page and ARP knobs take the person's picture choice (TEXT ONLY)");
+                            sg.screens.knobs[lk::kSongSlot0].pic = lkscreens::Pic::BigNumber;
+                            check(lk::KnobPicture(app, kNumDrumTracks, lk::kSongSlot0, pic), "launchkey screens: SONG's BPM can get a BIG NUMBER");
+                            sg.screens = keepScr;
+                        }
                         dk.Handle(cc(0x55 + 2, 64 + 5), app, 464.4);
                         check(kt.steps[2].vel == static_cast<uint8_t>(std::lround(kDefaultVelocity * 127.0f)) + 5, "launchkey SEQ: knob 3 = VEL of the selected step");
                         for (int i = 0; i < 3; ++i) dk.Handle(cc(0x55 + 4, 64 + 1), app, 464.5 + i * 0.01);
