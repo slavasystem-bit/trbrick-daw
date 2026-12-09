@@ -153,12 +153,23 @@ inline void DrawAutopanPic(Bitmap& bm, float rateHz, float depth) {
 }
 
 // LFO RATE / DEPTH: the LFO's wave, as many cycles as the rate knob gives (0..1 = 1..8 shown), as tall as the depth.
-inline void DrawLfoPic(Bitmap& bm, float rateN, float depthN) {
+// `shape` = the LFO's wave (0 sine, 1 triangle, 2 saw, 3 square: Waveform / the sampler's LFO SHAPE, the same order).
+inline void DrawLfoPic(Bitmap& bm, float rateN, float depthN, int shape = 0) {
     using namespace pic_detail;
     const int mid = Mid(), h = (kPicBottom - kPicTop) / 2 - 2;
     DottedH(bm, mid, 4);
     const float cycles = 1.0f + std::clamp(rateN, 0.0f, 1.0f) * 7.0f, a = std::clamp(depthN, 0.0f, 1.0f) * h;
-    Wave(bm, 0, kScreenW - 1, [&](int x) { return mid - a * std::sin(static_cast<float>(x) / (kScreenW - 1) * cycles * 2.0f * kPi); });
+    Wave(bm, 0, kScreenW - 1, [&](int x) {
+        const float ph = static_cast<float>(x) / (kScreenW - 1) * cycles, f = ph - std::floor(ph);   // 0..1 within a cycle
+        float v;
+        switch (shape) {
+            case 1: v = f < 0.25f ? 4.0f * f : f < 0.75f ? 2.0f - 4.0f * f : 4.0f * f - 4.0f; break;   // triangle
+            case 2: v = 1.0f - 2.0f * f; break;                                                         // saw (down)
+            case 3: v = f < 0.5f ? 1.0f : -1.0f; break;                                                 // square
+            default: v = std::sin(f * 2.0f * kPi); break;
+        }
+        return mid - a * v;
+    });
 }
 
 // The sample (START / LENGTH / ATTACK): a made-up hit across the screen; the part that plays solid, the rest dotted; ATTACK as a

@@ -10026,6 +10026,9 @@ int main(int argc, char** argv) {
                 check(std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 4)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 2)) == "CHANNEL" &&
                       std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kEqSlot0)) == "CHANNEL" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 6)) == "VOICE",
                       "launchkey: drum sample knobs = VOICE, LEVEL / EQ = CHANNEL, sampler sample knobs = VOICE");
+                check(std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kLfoXSlot0 + 2)) == "FILTER" && std::string(lk::PanelTabFor(lk::KnobOwner::Chord, lk::kLfoXSlot0 + 2)) == "FILTER" &&
+                      std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 2)) == "ENV + LFO",
+                      "launchkey: FLT ENV (ENV AMT) stays on the FILTER tab; the sampler's DECAY there stays ENV + LFO");
                 midimap::G().wantPanelTab.clear();
                 app.activeTab = 1; app.uiTabRequest = 0;
                 dk.Handle(cc(lk::kPageDownCc, 127), app, 34.4805);
@@ -10640,7 +10643,7 @@ int main(int argc, char** argv) {
             check(dl.CustomPage()->name == "SONG" && dl.SlotFor(0) == 38, "knob pages: FUNC = the next page down");
             for (int i = 0; i < 3; ++i) dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.1 + i * 0.1);   // KNOBS 1, KNOBS 2 (EQ hidden), LFO
             check(dl.CustomPage()->name == "LFO", "knob pages: the hidden EQ is skipped");
-            dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.5); dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.6);
+            dl.Handle(cc(lk::kFunctionCc, 127), app, 2001.5);   // BASS skips the ARP page (the chord's, sem 2026-12-09)
             check(dl.CustomPage()->name == "PERFORM", "knob pages: after the last page FUNC goes round to the first");
             app.seqCursorTrack = 0; dl.Update(app, 2002.0);   // KICK: the drums' pages
             check(dl.CustomPage() != nullptr && dl.CustomPage()->name == "KNOBS 1" && dl.SlotFor(4) == 4,
@@ -10699,6 +10702,28 @@ int main(int argc, char** argv) {
                 lk::Bitmap pic;
                 check(lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreRevSize, pic) && !lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreDlyTime, pic),
                       "knob pages: REVERB SIZE has a picture, DELAY TIME the text alone");
+            }
+            {   // sem 2026-12-09: ARP pages only on CHORD; the Arp button's knobs take the names of the person's ARP page
+                ll::Layouts al; al.list.push_back(ll::NewLayout("ARPS")); al.current = 0;
+                for (auto& pg : al.list[0].groups[0]) if (pg.name == "ARP") pg.cells[0].name = "PLAYMODE";
+                ll::G().layouts = al;
+                check(LaunchkeyDaw::KnobRing(al.list[0], kNumDrumTracks).size() == 5 && LaunchkeyDaw::KnobRing(al.list[0], kChordTrackIndex).size() == 6,
+                      "knob pages: the ARP page is in the ring of CHORD only (the other synths skip it)");
+                app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2005.0);
+                for (int i = 0; i < 6; ++i) { dl.Handle(cc(lk::kFunctionCc, 127), app, 2005.1 + i * 0.1); check(dl.CustomPage() == nullptr || dl.CustomPage()->name != "ARP", "knob pages: FUNC on BASS never lands on ARP"); }
+                app.seqCursorTrack = kChordTrackIndex; dl.Update(app, 2006.0);
+                check(dl.CellName(lk::kArpSlot0) == "PLAYMODE", "knob pages: the Arp button's MODE knob is called what the person named it on their ARP page");
+                ll::G().layouts = ll::Layouts{};
+                app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2006.1);
+            }
+            {   // sem 2026-12-09: the LFO picture shows the chosen wave, not always a sine
+                SynthPatch& lp = app.EditedPatch(false, 0);
+                const Waveform was = lp.lfoShape;
+                lk::Bitmap a, b;
+                lp.lfoShape = Waveform::Sine; lk::KnobPicture(app, kNumDrumTracks, lk::kLfoXSlot0, a);
+                lp.lfoShape = Waveform::Square; lk::KnobPicture(app, kNumDrumTracks, lk::kLfoXSlot0, b);
+                check(a.Pack() != b.Pack(), "launchkey: the LFO SHAPE picture changes with the wave (square is not drawn as a sine)");
+                lp.lfoShape = was;
             }
             ll::G().layouts.current = -1; dl.Update(app, 2003.0);
             check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");
