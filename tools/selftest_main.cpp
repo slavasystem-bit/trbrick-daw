@@ -9971,13 +9971,49 @@ int main(int argc, char** argv) {
                 app.seqCursorTrack = kChordTrackIndex;
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 36.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.2);
                 check(dk.EqMode() && !dk.ArpOn(), "launchkey: FUNC twice on CHORD = the EQ");
+                // 2026-12-09 (approved mockup launchkey_lfo_live): EQ -> LFO -> ARP (CHORD) -> SONG -> 1
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.25);
+                check(dk.LfoPage() && !dk.EqMode() && !dk.ArpOn() && dk.KnobLayer() == -1, "launchkey: FUNC from the EQ = the LFO page");
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 36.3);
-                check(dk.ArpOn() && !dk.EqMode() && app.ChordLabOpen() && dk.KnobLayer() == -1, "launchkey: FUNC from the EQ on CHORD = the ARP knobs (CHORD LAB open)");
+                check(dk.ArpOn() && !dk.LfoPage() && app.ChordLabOpen() && dk.KnobLayer() == -1, "launchkey: FUNC from the LFO on CHORD = the ARP knobs (CHORD LAB open)");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.35);
+                check(dk.SongPage() && !dk.ArpOn() && !app.ChordLabOpen(), "launchkey: FUNC from ARP = the SONG page");
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 36.4);
-                check(!dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0 && !app.ChordLabOpen(), "launchkey: FUNC from ARP = knobs 1 again");
+                check(!dk.SongPage() && !dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0, "launchkey: FUNC from SONG = knobs 1 again");
                 app.seqCursorTrack = kNumDrumTracks;
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 36.5); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.6); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.7);
-                check(!dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0, "launchkey: on another instrument the EQ goes back to knobs 1 (no ARP)");
+                check(dk.LfoPage() && !dk.ArpOn(), "launchkey: on BASS the EQ goes on to the LFO page");
+                {   // the LFO page's knobs on BASS
+                    SynthPatch& bp = app.EditedPatch(false, 0);
+                    const LfoTarget tg0 = bp.lfoTarget; const float env0 = bp.envAmount;
+                    dk.Handle(cc(0x55 + 3, 64 + 1), app, 36.71); dk.Handle(cc(0x55 + 3, 64 + 1), app, 36.72);
+                    check(bp.lfoTarget == tg0, "launchkey LFO: TARGET waits for the third detent");
+                    dk.Handle(cc(0x55 + 3, 64 + 1), app, 36.73);
+                    check(static_cast<int>(bp.lfoTarget) == (static_cast<int>(tg0) + 1) % kNumLfoTargets, "launchkey LFO: knob 4 = the next TARGET");
+                    dk.Handle(cc(0x55 + 4, 64 + 5), app, 36.74);
+                    check(std::fabs(bp.envAmount - std::min(1.0f, env0 + 0.05f)) < 0.011f, "launchkey LFO: knob 5 = FLT ENV");
+                    check(std::string(lk::ReadKnob(app, kNumDrumTracks, lk::kLfoXSlot0 + 3).name) == "GLIDE" && std::string(lk::ReadKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 2).name) == "DECAY" &&
+                          !lk::ReadKnob(app, 0, lk::kLfoXSlot0).active, "launchkey LFO: GLIDE on a synth, DECAY on the sampler, nothing on a drum");
+                }
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.75);
+                check(dk.SongPage() && !dk.LfoPage(), "launchkey: FUNC from the LFO on BASS = SONG (no ARP)");
+                {   // the SONG page: BPM one per detent, KEY one per 3 detents
+                    Pattern& sp = app.CurrentPattern();
+                    const float bpm0 = sp.bpm; const int key0 = app.project.randomizerKeyRoot;
+                    dk.Handle(cc(0x55, 64 + 2), app, 36.76);
+                    check(std::fabs(sp.bpm - std::min(300.0f, std::round(bpm0) + 2.0f)) < 0.01f, "launchkey SONG: knob 1 = BPM, one per detent");
+                    dk.Handle(cc(0x55 + 2, 64 + 3), app, 36.77);
+                    check(app.project.randomizerKeyRoot == (key0 + 1) % kNumKeys, "launchkey SONG: knob 3 = the next KEY");
+                    dk.Handle(cc(0x55 + 6, 64 + 1), app, 36.78);   // knobs 5-8 are free
+                    app.project.randomizerKeyRoot = key0; sp.bpm = bpm0;
+                }
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.79);
+                check(!dk.SongPage() && dk.KnobPage() == 0, "launchkey: FUNC from SONG on BASS = knobs 1");
+                app.seqCursorTrack = 0;
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.8); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.81); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.82);
+                check(dk.SongPage() && !dk.LfoPage(), "launchkey: on a drum the EQ goes straight to SONG (no LFO)");
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 36.83);
+                check(!dk.SongPage() && !dk.ArpOn() && !dk.EqMode() && dk.KnobPage() == 0, "launchkey: and FUNC = knobs 1 again");
                 cp = ChordPlay{};
                 app.seqCursorTrack = selWas;
             }
@@ -10073,7 +10109,9 @@ int main(int argc, char** argv) {
             dk.Handle(cc(lk::kFunctionCc, 127), app, 37.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 37.2);
             check(dk.EqMode(), "launchkey: FUNC twice from knobs 1 = the EQ");
             dk.Handle(cc(lk::kFunctionCc, 127), app, 37.3);
-            check(!dk.EqMode() && dk.KnobPage() == 0, "launchkey: FUNC from the EQ = knobs 1");
+            check(!dk.EqMode() && (dk.LfoPage() || dk.SongPage()), "launchkey: FUNC from the EQ = LFO (SONG on a drum)");
+            for (int i = 0; i < 3 && (dk.LfoPage() || dk.SongPage() || dk.ArpOn()); ++i) dk.Handle(cc(lk::kFunctionCc, 127), app, 37.31 + i * 0.01);
+            check(!dk.EqMode() && !dk.LfoPage() && !dk.SongPage() && dk.KnobPage() == 0, "launchkey: FUNC goes round to knobs 1");
             // the pad arrows = what the pads do (the person, 2026-12-07): instruments -> LIVE mutes (top 7 / 8 = choose fill / FILL,
             // bottom 7 / 8 = choose riser / RISER) -> scenes and chords
             dk.Handle(cc(lk::kPageDownCc, 127), app, 38.1);
@@ -10390,13 +10428,25 @@ int main(int argc, char** argv) {
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 455.0);   // EQ: its 8 knobs, not the held curve
                 sent.clear(); for (int i = 1; i <= 10; ++i) dk.Update(app, 455.0 + i * 0.05);
                 check(!dk.PictureHeld() && dk.OverviewsSent() >= ov0 + 4, "launchkey overview: the EQ page shows its 8 knobs too");
-                dk.Handle(cc(lk::kFunctionCc, 127), app, 456.0);   // back to knobs 1
-                dk.Handle(cc(lk::kFunctionCc, 127), app, 457.0);   // knobs 2 again, for the steps below
-                dk.Handle(cc(lk::kFunctionCc, 127), app, 457.0); dk.Handle(cc(lk::kFunctionCc, 127), app, 457.1);   // EQ, then knobs 1
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 456.0);   // the LFO page: its 8 knobs
+                { const int before = dk.OverviewsSent();
+                  sent.clear(); for (int i = 1; i <= 10; ++i) dk.Update(app, 456.0 + i * 0.05);
+                  check(dk.LfoPage() && dk.OverviewsSent() > before, "launchkey overview: the LFO page shows its 8 knobs (approved mockup launchkey_lfo_live)"); }
+                dk.Handle(cc(lk::kFunctionCc, 127), app, 457.0); dk.Handle(cc(lk::kFunctionCc, 127), app, 457.1);   // SONG, then knobs 1
                 dk.Handle(cc(lk::kPageDownCc, 127), app, 458.0);
                 sent.clear(); for (int i = 1; i <= 40; ++i) dk.Update(app, 458.0 + i * 0.05);
-                bool live = false; for (const Bytes& b : sent) if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) live = true;
-                check(live, "launchkey overview: the LIVE pad page keeps its text screen");
+                { lk::Bitmap lv; dk.DrawLiveFor(app, lv);
+                  bool live = false, text = false;
+                  for (const Bytes& b : sent) { if (b == lk::BitmapMessage(0x20, lv)) live = true; if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) text = true; }
+                  check(live && !text, "launchkey LIVE screen: the LIVE pad page shows the instruments, no text screen (2026-12-09)"); }
+                {   // the LIVE screen: a muted cell struck through with a dotted bar, a solo cell inverted
+                    std::array<lk::LiveCell, kNumTracks> lc; for (auto& c : lc) { c.name = "KIK"; c.notes = true; c.pos = 7; }
+                    lk::Bitmap plain, marked; lk::DrawLive(plain, "LIVE", "120 BPM", lc);
+                    lc[1].muted = true; lc[6].solo = true; lk::DrawLive(marked, "LIVE", "120 BPM", lc);
+                    check(marked.Get(21 + 18, 12 + 3) && !plain.Get(21 + 18, 12 + 3) && !marked.Get(21 + 4, 12 + 18) && plain.Get(21 + 4, 12 + 18),
+                          "launchkey LIVE screen: muted = struck through, its bar dotted, no playhead");
+                    check(marked.Get(19, 38 + 12) != plain.Get(19, 38 + 12) && plain.Get(2, 12 + 18), "launchkey LIVE screen: solo = the cell inverted; the bar runs with the playhead");
+                }
                 dk.Handle(cc(lk::kPageUpCc, 127), app, 461.0); dk.Update(app, 462.0);
                 dk.SetOverview(false);
             }
