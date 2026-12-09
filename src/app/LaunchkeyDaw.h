@@ -960,7 +960,10 @@ public:
                 static const char* kScreen[3] = {"PADS = INSTRUMENTS", "PADS = LIVE MUTES", "PADS = SCN + CHORD"};
                 if (mode == 1 && app.activeTab != 2) app.uiTabRequest = 2;   // the LIVE mutes: the LIVE tab comes up in the DAW
                 app.SetStatus(kStatus[mode]);
-                TempScreen(kScreen[mode], mode == 1 ? "7 CHOOSE  8 PLAY" : mode == 2 ? "TOP SCENES LOW CHORDS" : "SELECT INSTRUMENT", now);
+                // The instruments and LIVE pages have their own pictures at rest: straight to them, no text screen (the person,
+                // 2026-12-09). The scenes page keeps its text.
+                if (!(overviewOn_ && mode <= 1))
+                    TempScreen(kScreen[mode], mode == 1 ? "7 CHOOSE  8 PLAY" : mode == 2 ? "TOP SCENES LOW CHORDS" : "SELECT INSTRUMENT", now);
             }
             return;
         }
@@ -1109,6 +1112,9 @@ public:
                     const bool heard = app.TrackHasNotes(scene, t) && !app.SwMuted(-1, t) && !(anySolo && !app.SwSolo(-1, t));
                     const bool queued = app.SwQueued(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t));
                     if (heard || queued) Light(pad, note, lk::TrackPadColour(t, true), queued, queued ? std::array<int, 3>{-1, -1, -1} : lk::TrackPadRgb(t, true));
+                    // muted (or not soloed) but has notes: its colour's dark shade, so a muted part is seen on the pads (the person,
+                    // 2026-12-09: only the screen showed it); no notes = off
+                    else if (app.TrackHasNotes(scene, t)) Light(pad, note, lk::TrackPadColour(t, false), false, lk::TrackPadRgb(t, false));
                     else Light(pad, note, lk::kOff, false);
                 } else if (pad == 6 || pad == 14) Light(pad, note, lk::kDimWhite, false);   // choose
                 else if (pad == 7) Light(pad, note, app.LiveFillPending() || app.LiveFillActive() ? lk::kWhite : lk::kDimWhite, app.LiveFillPending());

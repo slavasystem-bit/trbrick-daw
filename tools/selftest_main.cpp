@@ -10135,6 +10135,17 @@ int main(int argc, char** argv) {
                 for (const Bytes& b : sent) if (b == lk::PadLight(lk::kPadTop0 + 7, lk::kDimWhite, false)) fillLit = true;
                 check(fillLit, "launchkey: the FILL pad is lit in the LIVE mutes");
             }
+            {   // a muted part with notes keeps a dark light (the person, 2026-12-09: only the screen showed what is muted)
+                const int sn = static_cast<int>(DrumSlot::Snare);
+                Track& st = app.CurrentPattern().tracks[static_cast<size_t>(sn)];
+                const Step keep = st.steps[0]; st.steps[0].active = true;
+                const bool mute0 = st.mute; st.mute = true;
+                sent.clear(); dk.Update(app, 1100.5);
+                bool dark = false; for (const Bytes& b : sent) if (b.size() >= 3 && b[1] == lk::kPadTop0 + sn && b[2] == lk::TrackPadColour(sn, false)) dark = true;
+                check(dark, "launchkey: in the LIVE mutes a muted part with notes is lit dark, not off");
+                st.mute = mute0; st.steps[0] = keep;
+                dk.Update(app, 1101.0);
+            }
             dk.Handle(cc(lk::kPageDownCc, 127), app, 38.9);
             check(dk.ScenesPage() && !dk.MuteMode(), "launchkey: the pad arrow down again = scenes and chords");
             dk.Handle(cc(lk::kPageDownCc, 127), app, 38.95);
@@ -10433,7 +10444,9 @@ int main(int argc, char** argv) {
                   sent.clear(); for (int i = 1; i <= 10; ++i) dk.Update(app, 456.0 + i * 0.05);
                   check(dk.LfoPage() && dk.OverviewsSent() > before, "launchkey overview: the LFO page shows its 8 knobs (approved mockup launchkey_lfo_live)"); }
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 457.0); dk.Handle(cc(lk::kFunctionCc, 127), app, 457.1);   // SONG, then knobs 1
-                dk.Handle(cc(lk::kPageDownCc, 127), app, 458.0);
+                sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 458.0);
+                { bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
+                  check(!temp, "launchkey LIVE screen: the pad arrow goes straight to the LIVE picture, no text screen (the person, 2026-12-09)"); }
                 sent.clear(); for (int i = 1; i <= 40; ++i) dk.Update(app, 458.0 + i * 0.05);
                 { lk::Bitmap lv; dk.DrawLiveFor(app, lv);
                   bool live = false, text = false;
@@ -10447,7 +10460,10 @@ int main(int argc, char** argv) {
                           "launchkey LIVE screen: muted = struck through, its bar dotted, no playhead");
                     check(marked.Get(19, 38 + 12) != plain.Get(19, 38 + 12) && plain.Get(2, 12 + 18), "launchkey LIVE screen: solo = the cell inverted; the bar runs with the playhead");
                 }
-                dk.Handle(cc(lk::kPageUpCc, 127), app, 461.0); dk.Update(app, 462.0);
+                sent.clear(); dk.Handle(cc(lk::kPageUpCc, 127), app, 461.0);
+                { bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
+                  check(!temp, "launchkey overview: the pad arrow back to the instruments, no text screen"); }
+                dk.Update(app, 462.0);
                 dk.SetOverview(false);
             }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
