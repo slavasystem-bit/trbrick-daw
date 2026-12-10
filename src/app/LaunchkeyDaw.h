@@ -1634,9 +1634,9 @@ public:
             if (heldTrack_ < 0 && picKnob_ < 0 && now - picAt_ >= kPicGap) {
                 lk::Bitmap bm;
                 // FUNC on the LIVE / scenes pages: the new knob page's 8 knobs for a moment, then the page's own screen (the person, 2026-12-09)
-                if (now < peekUntil_) DrawOverviewFor(app, knobTitle, bm);
-                else if (LiveScreenOn()) DrawLiveFor(app, bm); else if (ScenesScreenOn()) DrawScenesFor(app, bm, now);
-                else if (SeqScreenOn()) DrawSeqFor(app, bm); else if (PadsScreenOn()) DrawPadsFor(app, bm, now); else DrawOverviewFor(app, knobTitle, bm);
+                // The LIVE, scenes and own pad pages show the knobs' pictures at rest, not a pad picture (the person, 2026-12-10);
+                // only the SEQ page keeps its steps picture.
+                if (now >= peekUntil_ && SeqScreenOn()) DrawSeqFor(app, bm); else DrawOverviewFor(app, knobTitle, bm);
                 const lk::Bytes msg = lk::BitmapMessage(0x20, bm);
                 std::string key(msg.begin(), msg.end());
                 if (key != overviewSent_) {

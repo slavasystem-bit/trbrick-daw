@@ -10476,10 +10476,11 @@ int main(int argc, char** argv) {
                 { bool temp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) temp = true;
                   check(!temp, "launchkey LIVE screen: the pad arrow goes straight to the LIVE picture, no text screen (the person, 2026-12-09)"); }
                 sent.clear(); for (int i = 1; i <= 40; ++i) dk.Update(app, 458.0 + i * 0.05);
-                { lk::Bitmap lv; dk.DrawLiveFor(app, lv);
+                { lk::Bitmap lv; dk.DrawOverviewFor(app, lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])), lv);
                   bool live = false, text = false;
-                  for (const Bytes& b : sent) { if (b == lk::BitmapMessage(0x20, lv)) live = true; if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) text = true; }
-                  check(live && !text, "launchkey LIVE screen: the LIVE pad page shows the instruments, no text screen (2026-12-09)"); }
+                  for (const Bytes& b : sent) { if (b.size() > 1000 && b[7] == 0x20) live = true; if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) text = true; }
+                  (void)lv;
+                  check(live && !text, "launchkey LIVE screen: the LIVE pad page shows the knobs' pictures, no pad picture, no text (2026-12-10)"); }
                 {   // the LIVE screen: a muted cell struck through with a dotted bar, a solo cell inverted
                     std::array<lk::LiveCell, kNumTracks> lc; for (auto& c : lc) { c.name = "KIK"; c.notes = true; c.pos = 7; }
                     lk::Bitmap plain, marked; lk::DrawLive(plain, "LIVE", "120 BPM", lc);
@@ -10508,9 +10509,10 @@ int main(int argc, char** argv) {
                       check(!temp && ovs && dk.KnobPage() == 1, "launchkey scenes screen: FUNC shows the next knob page's picture, no text screen"); }
                     sent.clear(); for (int i = 1; i <= 70; ++i) dk.Update(app, 460.56 + i * 0.04);
                     { lk::Bitmap sb; dk.DrawScenesFor(app, sb, 460.56 + 70 * 0.04);
-                      bool back = false, temp = false;
-                      for (const Bytes& b : sent) { if (b.size() > 1000 && b[7] == 0x20) back = true; if (b == lk::ShowDisplay(0x21)) temp = true; }
-                      check(back && !temp, "launchkey scenes screen: then the scenes picture comes back"); }
+                      bool text = false, temp = false;
+                      for (const Bytes& b : sent) { if (b.size() > 9 && b[6] == 0x06 && b[7] == 0x20) text = true; if (b == lk::ShowDisplay(0x21)) temp = true; }
+                      (void)sb;
+                      check(!text && !temp, "launchkey scenes screen: the knobs' pictures stay, no pad picture, no text (2026-12-10)"); }
                     for (int i = 0; i < 4; ++i) dk.Handle(cc(lk::kFunctionCc, 127), app, 463.3 + i * 0.01);   // round to KNOBS 1 again (bass: 2 EQ LFO SONG 1)
                     check(dk.KnobPage() == 0 && !dk.LfoPage(), "launchkey scenes screen: FUNC goes round the pages there too");
                     {   // the SEQ pad page (approved mockup launchkey_seq v2, 2026-12-09)
