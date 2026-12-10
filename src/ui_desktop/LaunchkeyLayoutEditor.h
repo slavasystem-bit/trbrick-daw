@@ -49,6 +49,7 @@ inline const std::vector<Kind>& Kinds() {
         {"MASTER DELAY", {lk::kMoreSlot0 + lk::kMoreDlyTime, lk::kMoreSlot0 + lk::kMoreDlyFdbk, lk::kMoreSlot0 + lk::kMoreDlyTone, lk::kMoreSlot0 + lk::kMoreDlyLevel}},
         {"MASTER REVERB", {lk::kMoreSlot0 + lk::kMoreRevSize, lk::kMoreSlot0 + lk::kMoreRevDamp, lk::kMoreSlot0 + lk::kMoreRevPre, lk::kMoreSlot0 + lk::kMoreRevLevel}},
         {"MORE SOUND", {lk::kMoreSlot0 + lk::kMoreFltDecay, lk::kMoreSlot0 + lk::kMoreNoise, lk::kMoreSlot0 + lk::kMoreUnison, lk::kMoreSlot0 + lk::kMoreWtPos, lk::kMoreSlot0 + lk::kMoreFmRange}},
+        {"OSCILLATOR", {lk::kMoreSlot0 + lk::kMoreEngine, lk::kMoreSlot0 + lk::kMoreOscWave, lk::kMoreSlot0 + lk::kMoreOsc2Wave, lk::kMoreSlot0 + lk::kMoreOsc2Level}},
         {"EUCLID (THE TRACK'S STEPS)", {lk::kMoreSlot0 + lk::kMoreEucHits, lk::kMoreSlot0 + lk::kMoreEucSteps, lk::kMoreSlot0 + lk::kMoreEucRotate}},
     };
     return k;

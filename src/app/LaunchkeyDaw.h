@@ -26,6 +26,8 @@
 #include "app/LaunchkeyScreens.h"
 #include "app/MidiKeys.h"
 #include "app/MidiMap.h"
+#include "app/SynthParams.h"
+#include "core/Wavetables.h"
 #include "ui_desktop/MixerSync.h"
 #include "ui_desktop/TrackStyle.h"
 #include <algorithm>
@@ -204,12 +206,12 @@ static_assert(lklayout::kBaseSlots == lkscreens::kSeqSlot0 && lklayout::kMoreSlo
 constexpr int kMoreSlot0 = lkscreens::kMoreSlot0, kMoreKnobs = lkscreens::kMoreSlots;
 enum MoreKnob { kMoreVolume, kMoreDrive, kMoreFilter, kMoreDlyTime, kMoreDlyFdbk, kMoreDlyTone, kMoreDlyLevel,
                 kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange,
-                kMoreEucHits, kMoreEucSteps, kMoreEucRotate };
+                kMoreEucHits, kMoreEucSteps, kMoreEucRotate, kMoreEngine, kMoreOscWave, kMoreOsc2Wave, kMoreOsc2Level };
 inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs; }
 // A MORE job of the whole project (master / MASTER FX): its own sound undo step, no instrument tab.
 inline bool IsProjectSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 <= kMoreRevLevel; }
 // EUCLID of the selected track (sem, 2026-12-10): HITS (0 = off, more = EUCLID ON), STEPS, ROTATE. Their own undo steps (AppState).
-inline bool IsEuclidSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreEucHits; }
+inline bool IsEuclidSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreEucHits && k - kMoreSlot0 <= kMoreEucRotate; }
 // STEPS while EUCLID is off: the figure the next HITS turn starts with (16 = one bar, sem 2026-12-10).
 inline int& EuclidStepsWant() { static int s = 16; return s; }
 inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
@@ -218,7 +220,7 @@ inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
 // A list knob (one entry per few detents, like the ARP lists): SHAPE, TARGET, KEY, SCALE.
 inline bool IsListSlot(int k) {
     return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3 || k == kMoreSlot0 + kMoreDlyTime || k == kMoreSlot0 + kMoreUnison ||
-           IsEuclidSlot(k);
+           IsEuclidSlot(k) || k == kMoreSlot0 + kMoreEngine || k == kMoreSlot0 + kMoreOscWave || k == kMoreSlot0 + kMoreOsc2Wave;
 }
 constexpr int kArpCc = 0x49;   // the Arp button: the reference's feature control (needs FeatureControls() on); unchecked on a Mini
 inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
@@ -406,7 +408,8 @@ inline bool TurnExtra(AppState& app, int track, int k, int delta) {
 inline Knob ReadMore(AppState& app, int track, int k) {
     static const char* kNames[kMoreKnobs] = {"MASTER VOL", "MASTER DRV", "LIVE FILTER", "DELAY TIME", "DELAY FDBK", "DELAY TONE",
                                              "DELAY LEVEL", "REVERB SIZE", "REVERB DAMP", "REVERB PRE", "REVERB LVL", "FLT DECAY",
-                                             "NOISE", "UNISON", "WT POS", "FM RANGE", "EUC HITS", "EUC STEPS", "EUC ROTATE"};
+                                             "NOISE", "UNISON", "WT POS", "FM RANGE", "EUC HITS", "EUC STEPS", "EUC ROTATE",
+                                             "ENGINE", "OSC WAVE", "OSC2 WAVE", "OSC2 LEVEL"};
     const int i = std::clamp(k - kMoreSlot0, 0, kMoreKnobs - 1);
     Knob r;
     r.name = kNames[i];
@@ -460,6 +463,15 @@ inline Knob ReadMore(AppState& app, int track, int k) {
     const SynthPatch& p = app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
     switch (i) {
         case kMoreFltDecay: r.active = p.engineType != SynthEngineType::FM; r.norm = SqrtNorm(p.filterDecay, 2.0f); r.text = Ms(p.filterDecay); break;
+        case kMoreEngine: r.norm = static_cast<int>(p.engineType) / static_cast<float>(kNumSynthEngineTypes - 1); r.text = EngineShort(p.engineType); break;
+        case kMoreOscWave:   // the oscillator: SUBSTR its wave, WT the wavetable bank (FM / SAMPLE have none here)
+            if (p.engineType == SynthEngineType::Wavetable) {
+                const int bk = std::clamp(p.wavetableBank, 0, kNumWavetableBanks - 1);
+                r.norm = bk / static_cast<float>(kNumWavetableBanks - 1); r.text = Upper(kWavetableBankNames[bk]);
+            } else { r.active = p.engineType == SynthEngineType::Subtractive; r.norm = static_cast<int>(p.waveform) / 3.0f; r.text = Upper(WaveformName(p.waveform)); }
+            break;
+        case kMoreOsc2Wave: r.active = p.engineType == SynthEngineType::Subtractive; r.norm = static_cast<int>(p.osc2Wave) / 3.0f; r.text = Upper(WaveformName(p.osc2Wave)); break;
+        case kMoreOsc2Level: r.active = p.engineType == SynthEngineType::Subtractive; r.norm = p.osc2Level; r.text = p.osc2Level <= 0.0f ? std::string("OFF") : Pct(p.osc2Level); break;
         case kMoreNoise: r.norm = p.noiseLevel; r.text = Pct(p.noiseLevel); break;
         case kMoreUnison: r.norm = (p.unisonVoices - 1) / static_cast<float>(kMaxUnisonVoices - 1); std::snprintf(b, sizeof b, "%dx", p.unisonVoices); r.text = b; break;
         case kMoreWtPos: r.active = p.engineType == SynthEngineType::Wavetable; r.norm = p.wtPosition; r.text = Pct(p.wtPosition); break;
@@ -525,6 +537,13 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
     SynthPatch& p = app.EditedPatch(chord, track - kNumDrumTracks);
     switch (i) {
         case kMoreFltDecay: p.filterDecay = std::clamp(SqrtFrom(n, 2.0f), 0.01f, 2.0f); break;
+        case kMoreEngine: AdjustPatchParam(p, 0, dir); break;   // the sound panel's ENGINE row (to SAMPLE: an open filter, like the panel)
+        case kMoreOscWave:
+            if (p.engineType == SynthEngineType::Wavetable) p.wavetableBank = std::clamp(p.wavetableBank + dir, 0, kNumWavetableBanks - 1);
+            else p.waveform = static_cast<Waveform>(std::clamp(static_cast<int>(p.waveform) + dir, 0, 3));
+            break;
+        case kMoreOsc2Wave: p.osc2Wave = static_cast<Waveform>(std::clamp(static_cast<int>(p.osc2Wave) + dir, 0, 3)); break;
+        case kMoreOsc2Level: p.osc2Level = n; break;
         case kMoreNoise: p.noiseLevel = n; break;
         case kMoreUnison: p.unisonVoices = std::clamp(p.unisonVoices + dir, 1, kMaxUnisonVoices); break;
         case kMoreWtPos: p.wtPosition = n; break;
@@ -685,14 +704,39 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
             else DrawEuclidPic(bm, 0, EuclidStepsWant(), 0);
             return true;
         }
-        if (IsListSlot(k)) return false;
         bm.Clear();
-        DrawHeader(bm, mnm, kn.text);
+        DrawHeader(bm, mnm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
         switch (i) {
             case kMoreVolume: DrawLevelPic(bm, kn.norm); break;
             case kMoreDrive: DrawDrivePic(bm, kn.norm); break;
+            case kMoreFilter: {   // the master's live filter: low-pass closing to the left, high-pass opening to the right
+                const Mixer& mx = app.engine.GetMixer();
+                if (mx.masterLpfAmount > 0.0f) DrawFilter(bm, LogFrom(1.0f - mx.masterLpfAmount, 150.0f, 18000.0f), 0.2f, FilterShape::Low12);
+                else if (mx.masterHpfAmount > 0.0f) DrawFilter(bm, LogFrom(mx.masterHpfAmount, 20.0f, 6000.0f), 0.2f, FilterShape::High12);
+                else DrawFilter(bm, 18000.0f, 0.0f, FilterShape::Open);
+                break;
+            }
+            case kMoreDlyTime: DrawDelayTimePic(bm, kn.norm); break;
+            case kMoreDlyTone: case kMoreRevDamp: DrawFilter(bm, LogFrom(i == kMoreRevDamp ? 1.0f - kn.norm : kn.norm, 300.0f, 18000.0f), 0.0f, FilterShape::Low12); break;
+            case kMoreRevPre: DrawPreDelayPic(bm, kn.norm); break;
             case kMoreRevSize: case kMoreRevLevel: DrawReverbPic(bm, kn.norm); break;
             case kMoreDlyFdbk: case kMoreDlyLevel: DrawDelayPic(bm, kn.norm); break;
+            case kMoreFltDecay: DrawDecayPic(bm, kn.norm); break;
+            case kMoreNoise: DrawNoisePic(bm, kn.norm); break;
+            case kMoreUnison: DrawUnisonPic(bm, 1 + static_cast<int>(std::lround(kn.norm * (kMaxUnisonVoices - 1)))); break;
+            case kMoreWtPos: DrawMorphPic(bm, kn.norm); break;
+            case kMoreFmRange: DrawFmPic(bm, kn.norm); break;
+            case kMoreEngine: case kMoreOscWave: case kMoreOsc2Wave: case kMoreOsc2Level: {
+                const KnobOwner eo = OwnerOf(track);
+                const SynthPatch& p = app.EditedPatch(eo == KnobOwner::Chord, track - kNumDrumTracks);
+                if (i == kMoreOsc2Wave) DrawLfoPic(bm, 1.0f / 7.0f, 1.0f, static_cast<int>(p.osc2Wave));   // two cycles of its wave
+                else if (i == kMoreOsc2Level) DrawSubPic(bm, p.osc2Level);
+                else if (p.engineType == SynthEngineType::FM) DrawFmPic(bm, 0.5f);
+                else if (p.engineType == SynthEngineType::Wavetable) DrawMorphPic(bm, p.wtPosition);
+                else if (p.engineType == SynthEngineType::Sample) DrawSamplePic(bm, 0.0f, 1.0f, 0.0f, -1);
+                else DrawLfoPic(bm, 1.0f / 7.0f, 1.0f, static_cast<int>(p.waveform));
+                break;
+            }
             default: DrawBar(bm, kn.norm); break;
         }
         return true;
@@ -702,11 +746,32 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         if (!kn.active) return false;
         const std::string xnm = KnobName(k, drumLk, kn.name);
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"), kn.norm, bm); mine >= 0) return mine == 1;
-        if (IsSongSlot(k)) return false;
         bm.Clear();
         DrawHeader(bm, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
-        if (k <= kLfoXSlot0 + 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track));
-        else DrawBar(bm, kn.norm);
+        if (IsSongSlot(k)) {   // BPM: the beats; SWING: the late off-beats; KEY / SCALE: the keyboard (sem 2026-12-10)
+            const int si = k - kSongSlot0;
+            if (si == 0) DrawBpmPic(bm, app.CurrentPattern().bpm);
+            else if (si == 1) DrawSwingPic(bm, app.CurrentPattern().swing);
+            else {
+                const int root = std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1);
+                unsigned mask = 0;
+                if (si == 3) for (int n : BuildScaleNotesMask(root, app.project.randomizerScale, 0xFFFFu)) mask |= 1u << (((n % 12) + 12) % 12);
+                DrawKeysPic(bm, mask, root);
+            }
+            return true;
+        }
+        const int xi = k - kLfoXSlot0;
+        const KnobOwner xo = OwnerOf(track);
+        if (xi <= 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track));
+        else if (xo == KnobOwner::Sampler) {   // DECAY / SUSTAIN / RELEASE: the sample's envelope; FLT ENV the filter's
+            if (xi == 5) DrawEnvAmtPic(bm, kn.norm);
+            else DrawAdsr(bm, ReadKnob(app, track, 6).norm, ReadExtra(app, track, kLfoXSlot0 + 2).norm, ReadExtra(app, track, kLfoXSlot0 + 3).norm,
+                          ReadExtra(app, track, kLfoXSlot0 + 4).norm, xi - 1);
+        }
+        else if (xi == 2) DrawEnvAmtPic(bm, kn.norm);
+        else if (xi == 3) DrawGlidePic(bm, kn.norm);
+        else if (xi == 4) DrawChorusPic(bm, kn.norm);   // DETUNE: the copies drift apart
+        else DrawSubPic(bm, kn.norm);
         return true;
     }
     k = std::clamp(k, 0, kKnobSlots - 1);
@@ -718,8 +783,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     const std::string nm = KnobName(k, drumLike, kn.name);
     if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLike, nm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
     const bool sampleKnob = (o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7;
-    if (sampleKnob && k == 7) return false;   // KEY: the text alone
-    if (o == KnobOwner::Drum && !IsMixSlot(k) && !sampleKnob) return false;
+    if (o == KnobOwner::Drum && !IsMixSlot(k) && !sampleKnob && k > 1) return false;
     bm.Clear();
     DrawHeader(bm, nm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
     if (IsEqSlot(k)) {   // the EQ's curve, the turned band's frequency marked
@@ -730,6 +794,13 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     }
     // Live pictures (approved mockup launchkey_live_pictures, 2026-12-08, LaunchkeyPictures.h): drawn again from the value on each
     // turn. The screen editor's BAR choice still gives the plain bar (lkscreens::Picture above).
+    if (sampleKnob && k == 7) {   // KEY: the keyboard, the note the sample now plays from C marked
+        const int key = static_cast<int>(std::lround(kn.norm * 24.0f)) - 12;
+        DrawKeysPic(bm, 1u, ((key % 12) + 12) % 12);
+        return true;
+    }
+    if (o == KnobOwner::Drum && k == 0) { DrawPitchPic(bm, kn.norm); return true; }   // TUNE
+    if (o == KnobOwner::Drum && k == 1) { DrawDecayPic(bm, kn.norm); return true; }   // DECAY
     if (sampleKnob) { DrawSamplePic(bm, ReadKnob(app, track, 4).norm, ReadKnob(app, track, 5).norm, ReadKnob(app, track, 6).norm, k - 4); return true; }
     if (IsLfoSlot(k)) { DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track)); return true; }
     switch (k) {

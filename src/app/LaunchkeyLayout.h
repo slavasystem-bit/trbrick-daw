@@ -28,7 +28,7 @@ constexpr int kMaxPages = 8;
 constexpr int kMaxLayouts = 8;
 constexpr int kKnobs = 8;
 constexpr int kBaseSlots = 42;    // = lkscreens::kSeqSlot0: the knob slots of the program's own pages
-constexpr int kMoreSlot0 = 53, kMoreSlots = 19;   // = lkscreens::kMoreSlot0 / kMoreSlots
+constexpr int kMoreSlot0 = 53, kMoreSlots = 23;   // = lkscreens::kMoreSlot0 / kMoreSlots
 constexpr int kSlotCount = kMoreSlot0 + kMoreSlots;   // slot numbers below this; ValidSlot says which a page can hold
 inline bool ValidSlot(int s) { return (s >= 0 && s < kBaseSlots) || (s >= kMoreSlot0 && s < kSlotCount); }
 constexpr int kNameMax = 12;      // letters of a knob or page name

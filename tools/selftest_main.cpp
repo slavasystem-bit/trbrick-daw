@@ -10195,8 +10195,8 @@ int main(int argc, char** argv) {
             dk.Handle(cc(0x55 + 7, 64 + 1), app, 40.4); dk.Handle(cc(0x55 + 7, 64 + 1), app, 40.45);
             check(sn.edit.start > 0.15f && sn.edit.length < 0.75f && sn.edit.attackMs > 1.0f && sn.edit.attackMs <= 200.0f && sn.edit.keySemi == 2,
                   "launchkey: drum knobs 5-8 = START, LENGTH, ATTACK, KEY (one semitone per detent)");
-            check(lk::ReadKnob(app, app.seqCursorTrack, 7).text == "+2 st" && !lk::HasPicture(app, app.seqCursorTrack, 7) && lk::HasPicture(app, app.seqCursorTrack, 4),
-                  "launchkey: KEY reads +2 st (text alone), START has a bar");
+            check(lk::ReadKnob(app, app.seqCursorTrack, 7).text == "+2 st" && lk::HasPicture(app, app.seqCursorTrack, 7) && lk::HasPicture(app, app.seqCursorTrack, 4),
+                  "launchkey: KEY reads +2 st (a keyboard picture, sem 2026-12-10), START has a bar");
             sn.edit = SampleEdit{};
         }
         app.seqCursorTrack = kSamplerTrackIndex;
@@ -10605,7 +10605,7 @@ int main(int argc, char** argv) {
             }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
             sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 510.0); dk.Update(app, 510.0);
-            check(pictures() == 0 && textShown(), "launchkey picture: a drum's TUNE stays text");
+            check(pictures() == 1, "launchkey picture: a drum's TUNE has its picture (sem 2026-12-10)");
             sent.clear(); dk.Handle(cc(0x55 + 3, 64 + 1), app, 511.0); dk.Update(app, 511.0);
             check(pictures() == 1, "launchkey picture: a drum's DELAY send has its bar");
             for (int t2 = 0; t2 < kNumTracks; ++t2) for (int k = 0; k < lk::kKnobSlots; ++k) {   // every knob of every instrument draws without trouble
@@ -10710,8 +10710,33 @@ int main(int argc, char** argv) {
                 check(!lk::ReadKnob(app, 0, m0 + lk::kMoreNoise).active && lk::ReadKnob(app, 0, m0 + lk::kMoreRevSize).active,
                       "knob pages: a drum has no synth MORE jobs, the master ones still work");
                 lk::Bitmap pic;
-                check(lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreRevSize, pic) && !lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreDlyTime, pic),
-                      "knob pages: REVERB SIZE has a picture, DELAY TIME the text alone");
+                check(lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreRevSize, pic) && lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreDlyTime, pic),
+                      "knob pages: REVERB SIZE and DELAY TIME have pictures");
+                {   // sem 2026-12-10: every knob job has a picture (not a bar alone): synth, chord, sampler, drum
+                    const int tracks[4] = {0, kNumDrumTracks, kChordTrackIndex, kSamplerTrackIndex};
+                    int missing = 0; std::string which;
+                    for (int t2 : tracks) for (int s2 = 0; s2 < lklayout::kSlotCount; ++s2) {
+                        if (!lklayout::ValidSlot(s2) || !lk::ReadKnob(app, t2, s2).active) continue;
+                        lk::Bitmap a; if (!lk::KnobPicture(app, t2, s2, a)) { ++missing; which += " " + std::to_string(t2) + ":" + std::to_string(s2); }
+                    }
+                    check(missing == 0, "knob pictures: every active knob job draws a picture" + which);
+                }
+                {   // sem 2026-12-10: oscillator knobs: ENGINE, OSC WAVE, OSC2 WAVE, OSC2 LEVEL
+                    const int en = m0 + lk::kMoreEngine, ow = m0 + lk::kMoreOscWave, o2 = m0 + lk::kMoreOsc2Wave, ol = m0 + lk::kMoreOsc2Level;
+                    SynthPatch& sp0 = app.EditedPatch(false, 0);
+                    sp0.engineType = SynthEngineType::Subtractive; sp0.waveform = Waveform::Sine; sp0.osc2Wave = Waveform::Sine; sp0.osc2Level = 0.0f;
+                    check(lk::ReadKnob(app, kNumDrumTracks, en).text == "SUBSTR" && lk::ReadKnob(app, kNumDrumTracks, ol).text == "OFF", "osc knobs: ENGINE SUBSTR, OSC2 LEVEL OFF");
+                    lk::TurnKnob(app, kNumDrumTracks, ow, 1); lk::TurnKnob(app, kNumDrumTracks, o2, 1); lk::TurnKnob(app, kNumDrumTracks, ol, 30);
+                    check(app.EditedPatch(false, 0).waveform == Waveform::Triangle && app.EditedPatch(false, 0).osc2Wave == Waveform::Triangle &&
+                          app.EditedPatch(false, 0).osc2Level > 0.2f, "osc knobs: OSC WAVE / OSC2 WAVE next wave, OSC2 LEVEL turns up");
+                    lk::TurnKnob(app, kNumDrumTracks, en, 1);
+                    check(app.EditedPatch(false, 0).engineType == SynthEngineType::FM && !lk::ReadKnob(app, kNumDrumTracks, o2).active, "osc knobs: ENGINE -> FM, no OSC2 there");
+                    lk::TurnKnob(app, kNumDrumTracks, en, 1);
+                    check(app.EditedPatch(false, 0).engineType == SynthEngineType::Wavetable && lk::ReadKnob(app, kNumDrumTracks, ow).active, "osc knobs: WT: OSC WAVE = the wavetable bank");
+                    lk::Bitmap op; check(lk::KnobPicture(app, kNumDrumTracks, en, op) && lk::KnobPicture(app, kNumDrumTracks, ow, op), "osc knobs: pictures");
+                    lk::TurnKnob(app, kNumDrumTracks, en, -1); lk::TurnKnob(app, kNumDrumTracks, en, -1);
+                    check(!lk::ReadKnob(app, 0, en).active, "osc knobs: a drum has none");
+                }
                 {   // EUCLID knobs (sem 2026-12-10): HITS 0 = off, more = EUCLID ON over STEPS (16 at first), ROTATE
                     const int eh = m0 + lk::kMoreEucHits, es = m0 + lk::kMoreEucSteps, er = m0 + lk::kMoreEucRotate;
                     lk::EuclidStepsWant() = 16;
