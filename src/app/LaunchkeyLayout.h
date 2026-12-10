@@ -46,9 +46,82 @@ struct Page {
     std::array<Cell, kKnobs> cells{};
     bool operator==(const Page& o) const { return name == o.name && hidden == o.hidden && cells == o.cells; }
 };
+// ---- the person's own pad pages (approved mockup mockups/launchkey_pad_layout/, sem 2026-12-09): the pages ▲ / ▼ go round, top
+// to bottom; 16 pads each (0-7 the top row, 8-15 the bottom one), each pad a job. A SEQ page is the step sequencer, whole. The same
+// pads for every instrument. A layout with no pad pages uses the program's own (INSTRUMENTS, LIVE, SCENES, SEQ).
+constexpr int kPads = 16;
+constexpr int kMaxPadPages = 8;
+constexpr int kPadColours = 8;    // a pad's own colour 1..8 (0 = AUTO): red, orange, yellow, green, blue, purple, pink, white
+enum class PadKind : uint8_t {
+    None, Select, Mute, Solo,     // arg = the instrument (0..10)
+    Scene, Chords,                // arg = the scene 0..15 / the chord scene 0..7
+    RecMidi, Lfo, PresetList, NextSound, Fill, NextFill, Riser, NextRiser, Stutter, Drop, PlayStop, Undo, Redo, Apply,
+    KnobPage,                     // arg = the knob page in the FUNC ring (0..7)
+    LayoutPick,                   // arg = the layout (0..7)
+    Count
+};
+inline bool PadHasArg(PadKind k) { return k == PadKind::Select || k == PadKind::Mute || k == PadKind::Solo || k == PadKind::Scene || k == PadKind::Chords || k == PadKind::KnobPage || k == PadKind::LayoutPick; }
+inline int PadArgCount(PadKind k) {
+    switch (k) {
+        case PadKind::Select: case PadKind::Mute: case PadKind::Solo: return 11;
+        case PadKind::Scene: return 16;
+        case PadKind::Chords: case PadKind::KnobPage: case PadKind::LayoutPick: return 8;
+        default: return 1;
+    }
+}
+// HOLD makes sense for these (on while the pad is held); the rest act on the press.
+inline bool PadCanHold(PadKind k) { return k == PadKind::Stutter || k == PadKind::Drop || k == PadKind::Mute || k == PadKind::Solo || k == PadKind::Lfo; }
+struct Pad {
+    PadKind kind = PadKind::None;
+    int arg = 0;
+    std::string name;     // empty = the program's name
+    bool hold = false;    // HOLD: on while held (PadCanHold), else TOGGLE / a press
+    int colour = 0;       // 0 = AUTO, 1..kPadColours
+    bool operator==(const Pad& o) const { return kind == o.kind && arg == o.arg && name == o.name && hold == o.hold && colour == o.colour; }
+};
+struct PadPage {
+    std::string name;
+    bool hidden = false;  // ▲ / ▼ skip it
+    bool seq = false;     // the SEQ page: 16 steps of the selected instrument (its pads are not jobs)
+    std::array<Pad, kPads> pads{};
+    bool operator==(const PadPage& o) const { return name == o.name && hidden == o.hidden && seq == o.seq && pads == o.pads; }
+};
+inline Pad MakePad(PadKind k, int arg = 0) { Pad p; p.kind = k; p.arg = PadHasArg(k) ? std::clamp(arg, 0, PadArgCount(k) - 1) : 0; return p; }
+// The program's own pad pages as jobs (what the first change starts from): the instruments (6 drums on top, 5 more below; top 7 / 8
+// REC MIDI, LFO; bottom 7 / 8 the preset list, the next sound), LIVE (mutes; choose fill, FILL; choose riser, RISER), SCENES (1-8
+// on top, chords 1-8 below), SEQ.
+inline std::vector<PadPage> StandardPadPages() {
+    std::vector<PadPage> v(4);
+    v[0].name = "INSTRUMENTS"; v[1].name = "LIVE"; v[2].name = "SCENES"; v[3].name = "SEQ"; v[3].seq = true;
+    for (int i = 0; i < 6; ++i) { v[0].pads[static_cast<size_t>(i)] = MakePad(PadKind::Select, i); v[1].pads[static_cast<size_t>(i)] = MakePad(PadKind::Mute, i); }
+    for (int i = 0; i < 5; ++i) { v[0].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Select, 6 + i); v[1].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Mute, 6 + i); }
+    v[0].pads[6] = MakePad(PadKind::RecMidi); v[0].pads[7] = MakePad(PadKind::Lfo); v[0].pads[14] = MakePad(PadKind::PresetList); v[0].pads[15] = MakePad(PadKind::NextSound);
+    v[1].pads[6] = MakePad(PadKind::NextFill); v[1].pads[7] = MakePad(PadKind::Fill); v[1].pads[14] = MakePad(PadKind::NextRiser); v[1].pads[15] = MakePad(PadKind::Riser);
+    for (int i = 0; i < 8; ++i) { v[2].pads[static_cast<size_t>(i)] = MakePad(PadKind::Scene, i); v[2].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Chords, i); }
+    return v;
+}
+inline std::vector<int> PadRing(const std::vector<PadPage>& pages) {
+    std::vector<int> r;
+    for (size_t i = 0; i < pages.size(); ++i) if (!pages[i].hidden) r.push_back(static_cast<int>(i));
+    return r;
+}
+inline void AssignPad(PadPage& p, int pad, PadKind kind, int arg) {
+    if (pad < 0 || pad >= kPads || static_cast<int>(kind) >= static_cast<int>(PadKind::Count)) return;
+    const int colour = p.pads[static_cast<size_t>(pad)].colour;
+    p.pads[static_cast<size_t>(pad)] = MakePad(kind, arg);
+    p.pads[static_cast<size_t>(pad)].colour = colour;   // a new job keeps the pad's colour
+}
+inline void SwapPads(std::vector<PadPage>& pages, int pageA, int padA, int pageB, int padB) {
+    const int n = static_cast<int>(pages.size());
+    if (pageA < 0 || pageA >= n || pageB < 0 || pageB >= n || padA < 0 || padA >= kPads || padB < 0 || padB >= kPads) return;
+    if (pages[static_cast<size_t>(pageA)].seq || pages[static_cast<size_t>(pageB)].seq) return;
+    std::swap(pages[static_cast<size_t>(pageA)].pads[static_cast<size_t>(padA)], pages[static_cast<size_t>(pageB)].pads[static_cast<size_t>(padB)]);
+}
+
 struct Layout {
     std::string name;
     std::array<std::vector<Page>, kGroups> groups;
+    std::vector<PadPage> padPages;   // empty = the program's own pad pages
 };
 
 // Upper case ASCII, no tabs, at most `max` letters (the screen has no Cyrillic: such a letter becomes ?).
@@ -105,10 +178,10 @@ inline void Swap(std::vector<Page>& pages, int pageA, int knobA, int pageB, int 
     if (pageA < 0 || pageA >= n || pageB < 0 || pageB >= n || knobA < 0 || knobA >= kKnobs || knobB < 0 || knobB >= kKnobs) return;
     std::swap(pages[static_cast<size_t>(pageA)].cells[static_cast<size_t>(knobA)], pages[static_cast<size_t>(pageB)].cells[static_cast<size_t>(knobB)]);
 }
-inline bool MovePage(std::vector<Page>& pages, int from, int to) {
+template <class P> inline bool MovePage(std::vector<P>& pages, int from, int to) {
     const int n = static_cast<int>(pages.size());
     if (from < 0 || from >= n || to < 0 || to >= n || from == to) return false;
-    Page p = pages[static_cast<size_t>(from)];
+    P p = pages[static_cast<size_t>(from)];
     pages.erase(pages.begin() + from);
     pages.insert(pages.begin() + to, p);
     return true;
@@ -125,6 +198,8 @@ struct Layouts {
     //   current <n>
     //   layout <name>
     //   page <group> <hidden> <name> <slot,slot,...x8> <name|name|...x8>     (tab separated)
+    //   padpage <hidden> <seq> <name>
+    //   pad <0..15> <kind> <arg> <hold> <colour> <name>                         (only pads with a job or a colour)
     std::string Serialize() const {
         std::ostringstream o;
         o << "# TR-Brick Launchkey knob pages (Settings > MIDI Map... > KNOB PAGES)\n";
@@ -139,6 +214,15 @@ struct Layouts {
                     for (int i = 0; i < kKnobs; ++i) o << (i ? "|" : "") << p.cells[static_cast<size_t>(i)].name;
                     o << "\n";
                 }
+            for (const PadPage& pp : l.padPages) {
+                o << "padpage\t" << (pp.hidden ? 1 : 0) << "\t" << (pp.seq ? 1 : 0) << "\t" << pp.name << "\n";
+                if (pp.seq) continue;
+                for (int i = 0; i < kPads; ++i) {
+                    const Pad& pd = pp.pads[static_cast<size_t>(i)];
+                    if (pd.kind == PadKind::None && pd.colour == 0) continue;
+                    o << "pad\t" << i << "\t" << static_cast<int>(pd.kind) << "\t" << pd.arg << "\t" << (pd.hold ? 1 : 0) << "\t" << pd.colour << "\t" << pd.name << "\n";
+                }
+            }
         }
         return o.str();
     }
@@ -169,6 +253,20 @@ struct Layouts {
                 if (f.size() >= 6) { std::string x; std::istringstream ss(f[5]); int i = 0;
                   while (std::getline(ss, x, '|') && i < kKnobs) p.cells[static_cast<size_t>(i++)].name = Clean(x); }
                 pages.push_back(p);
+            }
+            else if (f[0] == "padpage" && f.size() >= 3 && !list.empty() && static_cast<int>(list.back().padPages.size()) < kMaxPadPages) {
+                PadPage pp; pp.hidden = f[1] == "1"; pp.seq = f[2] == "1"; pp.name = f.size() >= 4 ? Clean(f[3]) : std::string();
+                list.back().padPages.push_back(pp);
+            }
+            else if (f[0] == "pad" && f.size() >= 6 && !list.empty() && !list.back().padPages.empty()) {
+                PadPage& pp = list.back().padPages.back();
+                const int i = std::atoi(f[1].c_str()), kind = std::atoi(f[2].c_str());
+                if (pp.seq || i < 0 || i >= kPads || kind < 0 || kind >= static_cast<int>(PadKind::Count)) continue;
+                Pad pd = MakePad(static_cast<PadKind>(kind), std::atoi(f[3].c_str()));
+                pd.hold = f[4] == "1" && PadCanHold(pd.kind);
+                pd.colour = std::clamp(std::atoi(f[5].c_str()), 0, kPadColours);
+                if (f.size() >= 7) pd.name = Clean(f[6]);
+                pp.pads[static_cast<size_t>(i)] = pd;
             }
         }
         for (Layout& l : list)   // a group with no pages (an old or broken file) gets the program's own

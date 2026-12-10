@@ -220,7 +220,8 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     constexpr int kLayoutPage = midimap::kLayers + midimap::kPadLayers + 1;   // KNOB PAGES: the widest page
-    ImGui::SetNextWindowSize(ImVec2(midiMapLayer_ == kLayoutPage ? std::min(1260.0f, vp->WorkSize.x - 20.0f) : 1000.0f, 0), ImGuiCond_Always);
+    constexpr int kPadPage = kLayoutPage + 1;                                  // PAD PAGES
+    ImGui::SetNextWindowSize(ImVec2(midiMapLayer_ >= kLayoutPage ? std::min(1260.0f, vp->WorkSize.x - 20.0f) : 1080.0f, 0), ImGuiCond_Always);
     lkscreens::G().preview.on = false;   // the screen editor sets it again while its page is shown
     if (ImGui::BeginPopupModal("MidiMapDialog", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
         midimap::State& mg = midimap::G();
@@ -232,10 +233,21 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
         // the table's pages: the two knob pages, then the three pad pages (the pad arrows)
         // ... and SCREEN: the Launchkey screen editor (approved mockup launchkey_screen_editor)
         constexpr int kScreenPage = midimap::kLayers + midimap::kPadLayers;
-        static const char* kPages[kLayoutPage + 1] = {"KNOBS 1", "KNOBS 2", "PADS: INSTRUMENTS", "PADS: LIVE", "PADS: SCENES", "SCREEN", "KNOB PAGES"};
-        if (Segmented("##mmpage", &midiMapLayer_, kPages, kLayoutPage + 1, 136.0f)) { midiResetArmed_ = false; screenUi_.resetArmed = false; }
-        if (ImGui::IsItemHovered()) Hint("KNOBS 1 / 2: the Launchkey's two knob pages (its FUNC button switches them). PADS: its three pad pages (the pad arrows). SCREEN: what its screen shows. KNOB PAGES: your own FUNC pages.");
-        if (midiMapLayer_ == kLayoutPage) {
+        static const char* kPages[kPadPage + 1] = {"KNOBS 1", "KNOBS 2", "PADS: INSTRUMENTS", "PADS: LIVE", "PADS: SCENES", "SCREEN", "KNOB PAGES", "PAD PAGES"};
+        if (Segmented("##mmpage", &midiMapLayer_, kPages, kPadPage + 1, 128.0f)) { midiResetArmed_ = false; screenUi_.resetArmed = false; }
+        if (ImGui::IsItemHovered()) Hint("KNOBS 1 / 2: the Launchkey's two knob pages (its FUNC button switches them). PADS: its three pad pages (the pad arrows). SCREEN: what its screen shows. KNOB PAGES / PAD PAGES: your own FUNC pages and pad pages.");
+        if (midiMapLayer_ == kPadPage) {
+            DrawPadEditor(app, padUi_);
+            ImGui::Spacing();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(vis::kLiveOn), "LIVE ON THE LAUNCHKEY");
+            if (ImGui::IsItemHovered()) Hint("Every change works on the Launchkey at once. Saved on this Mac for every project (Library/launchkey_layouts.txt).");
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - 110.0f);
+            if (ImGui::Button("CLOSE", ImVec2(110.0f, 0)) || t8::desktop::interaction::KeyCancel()) {
+                if (padUi_.savePending) { lklayout::G().dirty = true; padUi_.savePending = false; }
+                ImGui::CloseCurrentPopup();
+            }
+        } else if (midiMapLayer_ == kLayoutPage) {
             DrawLayoutEditor(app, layoutUi_);
             ImGui::Spacing();
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(vis::kLiveOn), "LIVE ON THE LAUNCHKEY");

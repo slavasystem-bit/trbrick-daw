@@ -6,6 +6,7 @@
 #include "app/AppState.h"
 #include "LaunchkeyScreenEditor.h"
 #include "LaunchkeyLayoutEditor.h"
+#include "LaunchkeyPadEditor.h"
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@ private:
     bool midiResetArmed_ = false;            // RESET ALL asks for a second click
     ScreenEditorUi screenUi_;                // the SCREEN page (the Launchkey screen editor)
     LayoutEditorUi layoutUi_;                // the KNOB PAGES page (the person's own FUNC pages)
+    PadEditorUi padUi_;                      // the PAD PAGES page (the person's own pad pages)
     char midiScreenBuf_[16][16] = {};        // the SCREEN NAME boxes of the shown page (16 pad rows)
     std::vector<std::string> backups_;
     std::string restoreArmed_;
