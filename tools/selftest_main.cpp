@@ -9903,7 +9903,7 @@ int main(int argc, char** argv) {
             dk.Handle(cc(0x55 + 3, 64 - 10), app, 31.1);
             check(bt.pan == 0.0f && lk::ReadKnob(app, kNumDrumTracks, 3).text == "C", "launchkey: PAN back lands exactly in the middle (C)");
             dk.Handle(cc(lk::kKnobPageDownCc, 127), app, 32.0);
-            check(dk.KnobPage() == 1, "launchkey: the arrow below beside the knobs = knob page 2");
+            check(dk.KnobPage() == 1, "launchkey: the arrow ▼ beside the knobs = the next knob page (2)");
             const float rv0 = bt.reverbSend, wd0 = bt.width, ch0 = bt.insertChorus, pr0 = bt.autopanRate, pd0 = bt.autopanDepth;
             dk.Handle(cc(0x55 + 0, 64 + 10), app, 33.0); dk.Handle(cc(0x55 + 2, 64 + 10), app, 33.1);
             dk.Handle(cc(0x55 + 5, 64 + 10), app, 33.2); dk.Handle(cc(0x55 + 6, 64 + 10), app, 33.3); dk.Handle(cc(0x55 + 7, 64 + 10), app, 33.4);
@@ -9912,7 +9912,7 @@ int main(int argc, char** argv) {
             check(lk::ReadKnob(app, kNumDrumTracks, 9).name == std::string("DELAY") && lk::ReadKnob(app, kNumDrumTracks, 11).name == std::string("SPREAD") &&
                   lk::ReadKnob(app, kNumDrumTracks, 12).name == std::string("DRIVE") && lk::ReadKnob(app, 0, 12).active, "launchkey: page 2 names, also on a drum");
             dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 34.0);
-            check(dk.KnobPage() == 0, "launchkey: the arrow above = knob page 1 again");
+            check(dk.KnobPage() == 0, "launchkey: the arrow ▲ = one page back (1)");
             // Mac test of 2026-12-07: the arrows did nothing. If they switch the device's own knob mode, it reports it on CC 1Eh:
             // the knobs go back to Plugin mode and the app's knob page changes
             sent.clear();
@@ -10114,8 +10114,8 @@ int main(int argc, char** argv) {
                 check(lk::KnobPicture(app, kNumDrumTracks, lk::kEqSlot0 + 3, eqPic) && lk::ReadKnob(app, 0, lk::kEqSlot0 + 1).active,
                       "launchkey: the EQ knobs draw the EQ's curve, also on a drum");
             }
-            dk.Handle(cc(lk::kKnobPageDownCc, 127), app, 36.5);
-            check(!dk.EqMode() && dk.KnobPage() == 1, "launchkey: a knob page arrow leaves the EQ for that page");
+            dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 36.5);
+            check(!dk.EqMode() && dk.KnobPage() == 1, "launchkey: the arrow ▲ goes from the EQ one page back (knobs 2)");
             dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 37.0);
             dk.Handle(cc(lk::kFunctionCc, 127), app, 37.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 37.2);
             check(dk.EqMode(), "launchkey: FUNC twice from knobs 1 = the EQ");
@@ -10515,6 +10515,10 @@ int main(int argc, char** argv) {
                       check(!text && !temp, "launchkey scenes screen: the knobs' pictures stay, no pad picture, no text (2026-12-10)"); }
                     for (int i = 0; i < 4; ++i) dk.Handle(cc(lk::kFunctionCc, 127), app, 463.3 + i * 0.01);   // round to KNOBS 1 again (bass: 2 EQ LFO SONG 1)
                     check(dk.KnobPage() == 0 && !dk.LfoPage(), "launchkey scenes screen: FUNC goes round the pages there too");
+                    dk.Handle(cc(lk::kFuncBackCc, 127), app, 463.4);
+                    check(dk.SongPage(), "launchkey: the arrow above FUNC goes one knob page back (knobs 1 -> SONG, sem 2026-12-10)");
+                    dk.Handle(cc(lk::kFunctionCc, 127), app, 463.45);
+                    check(dk.KnobPage() == 0 && !dk.SongPage() && !dk.LfoPage(), "launchkey: FUNC forward again = knobs 1");
                     {   // the SEQ pad page (approved mockup launchkey_seq v2, 2026-12-09)
                         sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 463.91);
                         bool tmp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) tmp = true;

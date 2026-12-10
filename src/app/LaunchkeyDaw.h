@@ -76,9 +76,10 @@ constexpr int kPadLow0 = 0x70;        // bottom pads: notes 70h-77h
 constexpr int kTrackLeftCc = 0x67, kTrackRightCc = 0x66;
 constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;               // the pad bank buttons (Ardour's Up / Down)
 constexpr int kPlayCc = 0x73, kRecCc = 0x75;                       // Ardour's Play / RecEnable (Mac test of 2026-12-07: they did nothing)
-constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x44;        // the arrows beside the knobs (Ardour's EncUp / EncDown)
+constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x34;        // the arrows ▲ / ▼ beside the knobs (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 51 / 52)
 constexpr int kShiftCc = 0x3F;                                     // Shift (the reference: CC 3Fh, always on in DAW mode)
 constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
+constexpr int kFuncBackCc = 0x68;                                  // the arrow above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): back
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
 constexpr int kRecMidiPad = 6;   // top pad 7 (instruments): REC MIDI on / off (approved mockup launchkey_note_rec, the person's choice 2026-12-08)
@@ -1367,6 +1368,15 @@ public:
         // Mac test of 2026-12-08: Shift + knob 3 / 4 (LFO RATE / DEPTH) did nothing on a Mini (the firmware keeps Shift), so Shift no
         // longer changes the knobs; the LFO slots stay for the screen editor and MIDI LEARN.
         if (type == 0xB0 && m.d1 == lk::kShiftCc) return;
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFuncBackCc) {   // the arrow above FUNC: the knob pages the other way round (sem 2026-12-10)
+            MidiMsg f = m; f.d1 = static_cast<uint8_t>(lk::kFunctionCc);
+            if (SeqPage()) { Handle(f, app, now); return; }   // SEQ: the same two knob sets
+            const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            int n = 4 + (lk::OwnerOf(cur) != lk::KnobOwner::Drum ? 1 : 0) + (cur == kChordTrackIndex ? 1 : 0);   // 1, 2, EQ, (LFO), (ARP), SONG
+            if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !KnobRing(*l, cur).empty()) n = static_cast<int>(KnobRing(*l, cur).size());
+            for (int i = 0; i < n - 1; ++i) Handle(f, app, now);   // one page back = the ring less one forward
+            return;
+        }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc && SeqPage()) {   // SEQ: the step's knobs <-> the instrument's
             seqFunc_ = !seqFunc_;
             seqAcc_.fill(0);
@@ -1421,8 +1431,14 @@ public:
         // CC 1Eh. We keep the knobs in Plugin mode (which sends CC 55h-5Ch) and take any other mode as "the other knob page".
         const bool modeReport = type == 0xB0 && m.d1 == lk::kKnobModeCc && m.d2 != lk::kKnobModePluginValue;
         if (modeReport) Out(lk::KnobModePlugin());
-        if (modeReport || (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc))) {   // the knob pages
-            const int page = modeReport ? 1 - knobPage_ : m.d1 == lk::kKnobPageDownCc ? 1 : 0;
+        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc)) {
+            // the arrows beside the knobs (sem 2026-12-10): ▼ = the next knob page (like FUNC and the pad arrows), ▲ = the one before
+            MidiMsg f = m; f.d1 = static_cast<uint8_t>(m.d1 == lk::kKnobPageDownCc ? lk::kFunctionCc : lk::kFuncBackCc);
+            Handle(f, app, now);
+            return;
+        }
+        if (modeReport) {   // the device's own knob mode changed: the other of knobs 1 / 2
+            const int page = 1 - knobPage_;
             if (eqOn_ || lfoOn_ || songOn_) { eqOn_ = lfoOn_ = songOn_ = false; DropPicture(); knobPage_ = 1 - page; }   // out of the EQ / LFO / SONG onto the page asked for
             SetKnobPage(app, page, now);
             return;
@@ -1690,6 +1706,10 @@ public:
             static const int kPageColour[lklayout::kMaxPages] = {lk::kOff, lk::kGreen, lk::kWhite, lk::kAmber, lk::kPurple, lk::kGreenDim, lk::kPurpleDim, lk::kDimWhite};
             Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : (buttons & 512) ? kPageColour[std::clamp(custom_, 0, lklayout::kMaxPages - 1)] : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
             Out(lk::ButtonLight(lk::kArpCc, arpOn_ ? lk::kPurple : lk::kOff));   // Arp: purple while its knobs are on (unchecked)
+            // the arrows ▲ / ▼ beside the knobs page the knobs now: lit so they are seen (sem 2026-12-10: dark by default). White
+            // single-colour LEDs: the value = the brightness (unchecked on a Mini)
+            Out(lk::ButtonLight(lk::kKnobPageUpCc, 0x7F));
+            Out(lk::ButtonLight(lk::kKnobPageDownCc, 0x7F));
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const Pattern& pat = app.CurrentPattern();
