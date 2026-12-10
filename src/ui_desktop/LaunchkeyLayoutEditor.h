@@ -158,9 +158,15 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
         for (size_t i = 0; i < r.size(); ++i) ring += (i ? "  >  " : "") + pages[static_cast<size_t>(r[i])].name;
         if (!r.empty()) ring += "  >  back to " + pages[static_cast<size_t>(r[0])].name;
         else ring = "every page hidden: the Launchkey uses STANDARD";
-        ImGui::TextDisabled("FUNC goes round the pages from top to bottom:");
+        const std::vector<int> fr = lklayout::FuncRing(lay, ui.group);
+        ImGui::TextDisabled(fr.empty() ? "The arrows and FUNC go round the pages from top to bottom:" : "The arrows go round:");
         ImGui::SameLine();
         ImGui::TextColored(vis::kOnV, "%s", ring.c_str());
+        if (!fr.empty()) {
+            std::string f;
+            for (size_t i = 0; i < fr.size(); ++i) f += (i ? "  >  " : "") + pages[static_cast<size_t>(fr[i])].name;
+            ImGui::SameLine(0, 16); ImGui::TextDisabled("FUNC:"); ImGui::SameLine(); ImGui::TextColored(vis::kOnV, "%s  >  back", f.c_str());
+        }
     }
 
     // names of the knob slots for this group
@@ -173,7 +179,7 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
     auto slotName = [&](int s) { return lklayout::ValidSlot(s) ? names[static_cast<size_t>(s)] : std::string("-"); };
 
     // ---- left: the pages ----
-    const float pagesW = 790.0f, listH = 430.0f;
+    const float pagesW = 820.0f, listH = 430.0f;
     ImGui::BeginChild("##lkpages", ImVec2(pagesW, listH), ImGuiChildFlags_Borders);
     const ImVec2 cellSz(74.0f, 44.0f);
     int movePage = -1, moveTo = -1, deletePage = -1;
@@ -199,8 +205,11 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
         if (ImGui::ArrowButton("##dn", ImGuiDir_Down)) { movePage = p; moveTo = p + 1; }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 2);
-        if (ImGui::Button(pg.hidden ? "SHOW" : "HIDE", ImVec2(42, 20))) { pg.hidden = !pg.hidden; edited = true; }
-        if (ImGui::IsItemHovered()) Hint("HIDE = FUNC skips this page (it stays here).");
+        if (ImGui::Button(pg.hidden ? "SHOW" : "HIDE", ImVec2(38, 20))) { pg.hidden = !pg.hidden; edited = true; }
+        if (ImGui::IsItemHovered()) Hint("HIDE = the arrows skip this page (it stays here).");
+        ImGui::SameLine(0, 2);
+        if (ToggleButton("FUNC##fn", pg.func, ImVec2(38, 20))) { pg.func = !pg.func; edited = true; }   // FUNC's own ring (sem 2026-12-10)
+        if (ImGui::IsItemHovered()) Hint("FUNC = this page goes in the FUNC button's own ring, not the arrows' one.\nFUNC: the arrows' page > FUNC pages top to bottom > back. No FUNC pages = FUNC goes round like the arrow down.");
         ImGui::EndGroup();
         if (ImGui::BeginDragDropTarget()) {
             if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("LKPAGE")) { movePage = *static_cast<const int*>(pl->Data); moveTo = p; }

@@ -10515,8 +10515,10 @@ int main(int argc, char** argv) {
                       check(!text && !temp, "launchkey scenes screen: the knobs' pictures stay, no pad picture, no text (2026-12-10)"); }
                     for (int i = 0; i < 4; ++i) dk.Handle(cc(lk::kFunctionCc, 127), app, 463.3 + i * 0.01);   // round to KNOBS 1 again (bass: 2 EQ LFO SONG 1)
                     check(dk.KnobPage() == 0 && !dk.LfoPage(), "launchkey scenes screen: FUNC goes round the pages there too");
-                    dk.Handle(cc(lk::kFuncBackCc, 127), app, 463.4);
-                    check(dk.SongPage(), "launchkey: the arrow above FUNC goes one knob page back (knobs 1 -> SONG, sem 2026-12-10)");
+                    dk.Handle(cc(lk::kBrowseCc, 127), app, 463.38);
+                    check(dk.KnobPage() == 0 && !dk.SongPage(), "launchkey: the arrow above FUNC does not page the knobs (it is for the SAMPLES browser)");
+                    dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 463.4);
+                    check(dk.SongPage(), "launchkey: the arrow up beside the knobs goes one knob page back (knobs 1 -> SONG, sem 2026-12-10)");
                     dk.Handle(cc(lk::kFunctionCc, 127), app, 463.45);
                     check(dk.KnobPage() == 0 && !dk.SongPage() && !dk.LfoPage(), "launchkey: FUNC forward again = knobs 1");
                     {   // the SEQ pad page (approved mockup launchkey_seq v2, 2026-12-09)
@@ -10832,6 +10834,30 @@ int main(int argc, char** argv) {
                 dl.Update(app, 2011.1);
                 check(!dl.CustomPads(), "pad pages: STANDARD = the program's own pads again");
                 app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2011.2);
+            }
+            {   // FUNC's own pages (sem 2026-12-10): FUNC goes round them and back, the arrows go round the others
+                ll::Layouts fl; fl.list.push_back(ll::NewLayout("FUNCS")); fl.current = 0;
+                auto& pg0 = fl.list[0].groups[0];
+                pg0[2].func = true; pg0[2].name = "MASTER"; pg0[3].func = true; pg0[3].name = "FX";
+                ll::Layouts fb; fb.Parse(fl.Serialize());
+                check(fb.list[0].groups[0][2].func && fb.list[0].groups[0][3].func && !fb.list[0].groups[0][1].func && ll::FuncRing(fb.list[0], 0).size() == 2,
+                      "func pages: saved and read back");
+                check(static_cast<int>(ll::Ring(fl.list[0], 0).size()) == static_cast<int>(pg0.size()) - 2, "func pages: not in the arrows' ring");
+                ll::G().layouts = fl; ++ll::G().version;
+                app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2012.0);
+                const std::string first = dl.CustomPage() != nullptr ? dl.CustomPage()->name : std::string();
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.1);
+                check(dl.FuncOn() && dl.CustomPage() != nullptr && dl.CustomPage()->name == "MASTER", "func pages: FUNC = the first FUNC page");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.15);
+                check(dl.FuncOn() && dl.CustomPage()->name == "FX", "func pages: FUNC again = the next FUNC page");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.2);
+                check(!dl.FuncOn() && dl.CustomPage() != nullptr && dl.CustomPage()->name == first, "func pages: after the last one FUNC goes back to the arrows' page");
+                const int i0 = dl.CustomIndex(), ringN = static_cast<int>(LaunchkeyDaw::KnobRing(fl.list[0], kNumDrumTracks).size());
+                dl.Handle(cc(lk::kKnobPageDownCc, 127), app, 2012.3);
+                check(!dl.FuncOn() && dl.CustomIndex() == (i0 + 1) % ringN, "func pages: the arrow down goes round the other pages");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.4); dl.Handle(cc(lk::kKnobPageDownCc, 127), app, 2012.5);
+                check(!dl.FuncOn() && dl.CustomIndex() == (i0 + 1) % ringN, "func pages: an arrow on a FUNC page goes back to the arrows' page");
+                ll::G().layouts = ll::Layouts{}; ++ll::G().version; dl.Update(app, 2012.6);
             }
             ll::G().layouts.current = -1; dl.Update(app, 2003.0);
             check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");

@@ -79,7 +79,7 @@ constexpr int kPlayCc = 0x73, kRecCc = 0x75;                       // Ardour's P
 constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x34;        // the arrows ▲ / ▼ beside the knobs (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 51 / 52)
 constexpr int kShiftCc = 0x3F;                                     // Shift (the reference: CC 3Fh, always on in DAW mode)
 constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
-constexpr int kFuncBackCc = 0x68;                                  // the arrow above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): back
+constexpr int kBrowseCc = 0x68;                                    // the arrow ▶ above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): the SAMPLES browser (next PR)
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
 constexpr int kRecMidiPad = 6;   // top pad 7 (instruments): REC MIDI on / off (approved mockup launchkey_note_rec, the person's choice 2026-12-08)
@@ -1183,7 +1183,28 @@ public:
         }), ring.end());
         return ring;
     }
+    // FUNC's own ring of the chosen layout (sem 2026-12-10): the group's FUNC pages; empty = FUNC goes round like ▼.
+    std::vector<int> FuncRingNow() const {
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        return l == nullptr ? std::vector<int>{} : lklayout::FuncRing(*l, LayoutGroup(track_));
+    }
+    const lklayout::Page* FuncPageNow() const {
+        if (funcIdx_ < 0) return nullptr;
+        const std::vector<int> r = FuncRingNow();
+        if (r.empty()) return nullptr;
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        return &l->groups[static_cast<size_t>(LayoutGroup(track_))][static_cast<size_t>(r[static_cast<size_t>(std::min(funcIdx_, static_cast<int>(r.size()) - 1))])];
+    }
+    bool FuncOn() const { return FuncPageNow() != nullptr; }
+    // The page now on the knobs, in the status line (and on the screen when the overview is off).
+    void TellPage(AppState& app, double now) {
+        const lklayout::Page* p = CustomPage();
+        if (p == nullptr) return;
+        app.SetStatus("LAUNCHKEY KNOBS " + p->name + (funcIdx_ >= 0 ? std::string(" (FUNC PAGE). FUNC = NEXT, ARROWS = BACK") : std::string(". ARROWS = OTHER PAGES")));
+        if (!overviewOn_) TempScreen(p->name, funcIdx_ >= 0 ? std::string("FUNC") : std::string(), now);
+    }
     const lklayout::Page* CustomPage() const {
+        if (const lklayout::Page* fp = FuncPageNow()) return fp;
         const lklayout::Layout* l = lklayout::G().layouts.Cur();
         if (l == nullptr) return nullptr;
         const int g = LayoutGroup(track_);
@@ -1196,7 +1217,7 @@ public:
     void FollowTrack(const AppState& app) {
         track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const int g = LayoutGroup(track_);
-        if (g != layoutGroup_) { layoutGroup_ = g; custom_ = 0; }
+        if (g != layoutGroup_) { layoutGroup_ = g; custom_ = 0; funcIdx_ = -1; }
         SyncPads();
     }
     // The person's pad pages (approved mockup launchkey_pad_layout, sem 2026-12-09): a layout with pad pages = ▲ / ▼ go round
@@ -1368,9 +1389,12 @@ public:
         // Mac test of 2026-12-08: Shift + knob 3 / 4 (LFO RATE / DEPTH) did nothing on a Mini (the firmware keeps Shift), so Shift no
         // longer changes the knobs; the LFO slots stay for the screen editor and MIDI LEARN.
         if (type == 0xB0 && m.d1 == lk::kShiftCc) return;
-        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFuncBackCc) {   // the arrow above FUNC: the knob pages the other way round (sem 2026-12-10)
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kBrowseCc && backStep_) {   // ▲ beside the knobs (only from there): the knob pages the other way round
             MidiMsg f = m; f.d1 = static_cast<uint8_t>(lk::kFunctionCc);
             if (SeqPage()) { Handle(f, app, now); return; }   // SEQ: the same two knob sets
+            if (funcIdx_ >= 0) { funcIdx_ = -1; DropPicture(); TellPage(app, now); return; }   // off FUNC's pages: back on the page it left
+            const bool was = arrowStep_; arrowStep_ = true;
+            struct Back { bool& r; bool w; ~Back() { r = w; } } back{arrowStep_, was};
             const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             int n = 4 + (lk::OwnerOf(cur) != lk::KnobOwner::Drum ? 1 : 0) + (cur == kChordTrackIndex ? 1 : 0);   // 1, 2, EQ, (LFO), (ARP), SONG
             if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !KnobRing(*l, cur).empty()) n = static_cast<int>(KnobRing(*l, cur).size());
@@ -1382,6 +1406,14 @@ public:
             seqAcc_.fill(0);
             app.SetStatus(seqFunc_ ? "LAUNCHKEY SEQ KNOBS: 1 HUMANIZE %, 2 SWING, 3 LENGTH OF THE INSTRUMENT. FUNC = THE STEP'S KNOBS"
                                    : "LAUNCHKEY SEQ KNOBS: 1 INSTRUMENT, 2 PAGE, 3 VEL, 4 GHOST / ACCENT, 5 RATCHET, 6 PROB, 7 COND, 8 TIE / SLIDE");
+            return;
+        }
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc && !arrowStep_ && !FuncRingNow().empty()) {
+            // FUNC's own pages (sem 2026-12-10): the page of the arrows -> FUNC page 1 -> 2 -> .. -> the last -> back to the arrows' page
+            if (arpOn_) SetArp(app, false, now);
+            funcIdx_ = funcIdx_ + 1 >= static_cast<int>(FuncRingNow().size()) ? -1 : funcIdx_ + 1;
+            DropPicture();
+            TellPage(app, now);
             return;
         }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc) {
@@ -1433,8 +1465,12 @@ public:
         if (modeReport) Out(lk::KnobModePlugin());
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc)) {
             // the arrows beside the knobs (sem 2026-12-10): ▼ = the next knob page (like FUNC and the pad arrows), ▲ = the one before
-            MidiMsg f = m; f.d1 = static_cast<uint8_t>(m.d1 == lk::kKnobPageDownCc ? lk::kFunctionCc : lk::kFuncBackCc);
+            const bool up = m.d1 == lk::kKnobPageUpCc;
+            MidiMsg f = m; f.d1 = static_cast<uint8_t>(up ? lk::kBrowseCc : lk::kFunctionCc);
+            if (funcIdx_ >= 0) { funcIdx_ = -1; DropPicture(); if (!up) { TellPage(app, now); return; } }   // off FUNC's pages: ▼ = back on the page it left
+            const bool was = arrowStep_, wasBack = backStep_; arrowStep_ = true; backStep_ = up;
             Handle(f, app, now);
+            arrowStep_ = was; backStep_ = wasBack;
             return;
         }
         if (modeReport) {   // the device's own knob mode changed: the other of knobs 1 / 2
@@ -1698,13 +1734,13 @@ public:
         }
         // PLAY green while playing, Rec red while REC MIDI is on, FUNC: the knob page
         const int buttons = (playing ? 1 : 0) | (app.NoteRecArmed() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0) | (SeqPage() && seqFunc_ ? 128 : 0) | (SeqPage() ? 256 : 0) |
-                            (CustomPage() != nullptr && !arpOn_ ? 512 | (custom_ << 10) : 0);
+                            (CustomPage() != nullptr && !arpOn_ ? 512 | (custom_ << 10) : 0) | (FuncOn() ? (1 << 20) | (funcIdx_ << 21) : 0);
         if (buttons != buttonsSent_) {
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
             Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
             static const int kPageColour[lklayout::kMaxPages] = {lk::kOff, lk::kGreen, lk::kWhite, lk::kAmber, lk::kPurple, lk::kGreenDim, lk::kPurpleDim, lk::kDimWhite};
-            Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : (buttons & 512) ? kPageColour[std::clamp(custom_, 0, lklayout::kMaxPages - 1)] : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
+            Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : (buttons & (1 << 20)) ? lk::kWhite : (buttons & 512) ? kPageColour[std::clamp(custom_, 0, lklayout::kMaxPages - 1)] : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
             Out(lk::ButtonLight(lk::kArpCc, arpOn_ ? lk::kPurple : lk::kOff));   // Arp: purple while its knobs are on (unchecked)
             // the arrows ▲ / ▼ beside the knobs page the knobs now: lit so they are seen (sem 2026-12-10: dark by default). White
             // single-colour LEDs: the value = the brightness (unchecked on a Mini)
@@ -2583,7 +2619,10 @@ private:
     int resendKnob_ = -1, resendTrack_ = 0;   // the last picture sent, to send once more; -1 = none
     double picAt_ = -100.0;
     bool restPending_ = false;   // the screen at rest was written but not yet brought up
-    int buttonsSent_ = -1;       // the PLAY / REC lights last sent
+    int buttonsSent_ = -1;
+    int funcIdx_ = -1;           // which of FUNC's own pages is on the knobs, -1 = none (the arrows' page)
+    bool arrowStep_ = false;
+    bool backStep_ = false;      // ▲ is stepping back (the ▶ button's CC used inside only, never from the device)     // an arrow is stepping the ring through FUNC's code: no FUNC page toggle       // the PLAY / REC lights last sent
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     double holdUntil_ = -1.0;            // the screen editor's SHOW IT: when a held picture goes, -1 = until something else
     bool previewWas_ = false;            // the screen editor's preview was on the device

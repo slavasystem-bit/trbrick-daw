@@ -42,9 +42,10 @@ struct Cell {
 };
 struct Page {
     std::string name;
-    bool hidden = false;  // FUNC skips it
+    bool hidden = false;  // the arrows / FUNC skip it
+    bool func = false;    // a FUNC page (sem 2026-12-10): in FUNC's own ring, not in the arrows' one
     std::array<Cell, kKnobs> cells{};
-    bool operator==(const Page& o) const { return name == o.name && hidden == o.hidden && cells == o.cells; }
+    bool operator==(const Page& o) const { return name == o.name && hidden == o.hidden && func == o.func && cells == o.cells; }
 };
 // ---- the person's own pad pages (approved mockup mockups/launchkey_pad_layout/, sem 2026-12-09): the pages ▲ / ▼ go round, top
 // to bottom; 16 pads each (0-7 the top row, 8-15 the bottom one), each pad a job. A SEQ page is the step sequencer, whole. The same
@@ -162,7 +163,14 @@ inline Layout NewLayout(const std::string& name) {
 inline std::vector<int> Ring(const Layout& l, int group) {
     std::vector<int> r;
     const auto& pages = l.groups[static_cast<size_t>(std::clamp(group, 0, kGroups - 1))];
-    for (size_t i = 0; i < pages.size(); ++i) if (!pages[i].hidden) r.push_back(static_cast<int>(i));
+    for (size_t i = 0; i < pages.size(); ++i) if (!pages[i].hidden && !pages[i].func) r.push_back(static_cast<int>(i));
+    return r;
+}
+// The pages FUNC goes round (sem 2026-12-10: other knobs than the arrows'), top to bottom, hidden ones left out.
+inline std::vector<int> FuncRing(const Layout& l, int group) {
+    std::vector<int> r;
+    const auto& pages = l.groups[static_cast<size_t>(std::clamp(group, 0, kGroups - 1))];
+    for (size_t i = 0; i < pages.size(); ++i) if (!pages[i].hidden && pages[i].func) r.push_back(static_cast<int>(i));
     return r;
 }
 
@@ -197,7 +205,7 @@ struct Layouts {
 
     //   current <n>
     //   layout <name>
-    //   page <group> <hidden> <name> <slot,slot,...x8> <name|name|...x8>     (tab separated)
+    //   page <group> <hidden: 1 hidden, 2 a FUNC page> <name> <slot,slot,...x8> <name|name|...x8>     (tab separated)
     //   padpage <hidden> <seq> <name>
     //   pad <0..15> <kind> <arg> <hold> <colour> <name>                         (only pads with a job or a colour)
     std::string Serialize() const {
@@ -208,7 +216,7 @@ struct Layouts {
             o << "layout\t" << (l.name.empty() ? std::string("LAYOUT") : l.name) << "\n";   // never an empty field (review of #126)
             for (int g = 0; g < kGroups; ++g)
                 for (const Page& p : l.groups[static_cast<size_t>(g)]) {
-                    o << "page\t" << g << "\t" << (p.hidden ? 1 : 0) << "\t" << p.name << "\t";
+                    o << "page\t" << g << "\t" << (p.func ? 2 : p.hidden ? 1 : 0) << "\t" << p.name << "\t";
                     for (int i = 0; i < kKnobs; ++i) o << (i ? "," : "") << p.cells[static_cast<size_t>(i)].slot;
                     o << "\t";
                     for (int i = 0; i < kKnobs; ++i) o << (i ? "|" : "") << p.cells[static_cast<size_t>(i)].name;
@@ -247,7 +255,7 @@ struct Layouts {
                 if (g < 0 || g >= kGroups) continue;
                 auto& pages = list.back().groups[static_cast<size_t>(g)];
                 if (static_cast<int>(pages.size()) >= kMaxPages) continue;
-                Page p; p.hidden = f[2] == "1"; p.name = Clean(f[3]);
+                Page p; p.hidden = f[2] == "1"; p.func = f[2] == "2"; p.name = Clean(f[3]);   // 2 = a FUNC page
                 { std::string x; std::istringstream ss(f[4]); int i = 0;
                   while (std::getline(ss, x, ',') && i < kKnobs) { const int s = std::atoi(x.c_str()); p.cells[static_cast<size_t>(i++)].slot = ValidSlot(s) ? s : -1; } }
                 if (f.size() >= 6) { std::string x; std::istringstream ss(f[5]); int i = 0;
