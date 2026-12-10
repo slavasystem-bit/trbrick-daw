@@ -200,6 +200,7 @@ private:
     // waveform of the selected item, reduced once per sample
     const void* wavePtr_ = nullptr;
     std::vector<float> peaks_;
+    bool lkClose_ = false;   // the Launchkey asked to close
 };
 
 } // namespace t8::desktop

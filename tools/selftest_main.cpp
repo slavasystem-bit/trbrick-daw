@@ -10859,6 +10859,32 @@ int main(int argc, char** argv) {
                 check(!dl.FuncOn() && dl.CustomIndex() == (i0 + 1) % ringN, "func pages: an arrow on a FUNC page goes back to the arrows' page");
                 ll::G().layouts = ll::Layouts{}; ++ll::G().version; dl.Update(app, 2012.6);
             }
+            {   // the SAMPLES browser from the Launchkey (approved mockup launchkey_samples, sem 2026-12-10)
+                lkbrowse::Bridge& lb = lkbrowse::G();
+                lb = lkbrowse::Bridge{};
+                app.seqCursorTrack = 0; app.libraryBrowserRequest = AppState::LibTarget::None; dl.Update(app, 2013.0);
+                dl.Handle(cc(lk::kBrowseCc, 127), app, 2013.1);
+                check(app.libraryBrowserRequest == AppState::LibTarget::Drum && dl.BrowseOn(), "browser: the arrow above FUNC opens SAMPLES for the selected drum");
+                lb.open = true; lb.who = "KICK"; lb.where = "THIS KIT"; lb.rows = {"KICK A", "KICK B"}; lb.favRows = {false, true}; lb.selRow = 1; ++lb.version;
+                const int tr0 = app.seqCursorTrack;
+                dl.Handle(cc(lk::kKnobCc0, 64 + 2), app, 2013.2); dl.Handle(cc(lk::kKnobCc0 + 1, 64 + 3), app, 2013.25); dl.Handle(cc(lk::kKnobCc0 + 2, 64 - 3), app, 2013.3);
+                check(lb.move == 2 && lb.type == 1 && lb.source == -1 && app.seqCursorTrack == tr0, "browser: knob 1 files, 2 TYPE, 3 source (the sound is not touched)");
+                dl.Handle(note(lk::kPadLow0 + 0, 100), app, 2013.4); dl.Handle(note(lk::kPadLow0 + 1, 100), app, 2013.41);
+                dl.Handle(note(lk::kPadLow0 + 3, 100), app, 2013.42);
+                check(lb.hear && lb.autoHear && lb.fav && app.seqCursorTrack == tr0, "browser: bottom pads HEAR, AUTO, FAVOURITE (no instrument picked)");
+                ls2.clear(); dl.Update(app, 2014.0);
+                bool pic = false; for (const auto& b : ls2) if (b.size() > 1000 && b[7] == 0x20) pic = true;
+                check(pic, "browser: its list goes on the Launchkey screen");
+                lb.ClearAsks();
+                dl.Handle(note(lk::kPadTop0 + 7, 100), app, 2014.1);
+                check(lb.close, "browser: top pad 8 closes it");
+                lb.open = false; ++lb.version; lb.ClearAsks();
+                dl.Update(app, 2015.5);
+                check(!dl.BrowseOn(), "browser: closed = the usual knobs and pads again");
+                lk::Bitmap bp; lk::DrawBrowserPic(bp, "SAMPLES KICK", "LIBRARY", {"A", "B", "C"}, {false, true, false}, 1, {});
+                check(bp.Get(1, 20) && !bp.Get(1, 11), "browser: the selected row inverted");
+                app.libraryBrowserRequest = AppState::LibTarget::None;
+            }
             ll::G().layouts.current = -1; dl.Update(app, 2003.0);
             check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");
             ll::G().layouts = ll::Layouts{};

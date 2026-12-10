@@ -1,4 +1,5 @@
 #include "SampleBrowser.h"
+#include "app/LaunchkeyBrowse.h"
 #include "ValueField.h"
 #include "BrowserCore.h"
 #include "InfoLine.h"
@@ -449,6 +450,7 @@ void SampleBrowser::Draw(AppState& app) {
     if (!ImGui::BeginPopupModal("##sampleBrowser", &keepOpen, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar)) {
         ImGui::PopStyleVar();
         open_ = false;
+        if (lkbrowse::G().open) { lkbrowse::G().open = false; ++lkbrowse::G().version; }
         return;
     }
     ImGui::PopStyleVar();
@@ -712,6 +714,27 @@ void SampleBrowser::Draw(AppState& app) {
         if (d != 0) { const int ns = std::clamp((sel_ < 0 ? 0 : sel_) + d, 0, n - 1); if (ns != sel_) { sel_ = ns; moved = true; scrollToSel_ = true; } }
         if (interaction::KeyConfirm()) pick = true;
     }
+    bool lkHear = false, lkFav = false;
+    {   // the Launchkey (app/LaunchkeyBrowse.h, sem 2026-12-10): knob 1 files, 2 TYPE, 3 source; pads HEAR AUTO TAKE FAV, close
+        lkbrowse::Bridge& lb = lkbrowse::G();
+        if (lb.move != 0 && n > 0) { const int ns = std::clamp((sel_ < 0 ? 0 : sel_) + lb.move, 0, n - 1); if (ns != sel_) { sel_ = ns; moved = true; scrollToSel_ = true; } }
+        if (lb.type != 0) { const int k = kNumLibCategories + 1; type_ = ((type_ + 1 + lb.type) % k + k) % k - 1; dirty_ = true; sel_ = 0; scrollToSel_ = true; }
+        if (lb.source != 0) {
+            std::vector<Source> list = {Source::Project, Source::Library};
+            if (target_ == AppState::LibTarget::Drum) list.push_back(Source::Kits);
+            if (TransLike(target_)) list.push_back(Source::BuiltIn);
+            list.push_back(Source::Favorites); list.push_back(Source::Recent);
+            int at = 0; for (size_t i = 0; i < list.size(); ++i) if (list[i] == src_) at = static_cast<int>(i);
+            const int k = static_cast<int>(list.size());
+            setSrc(list[static_cast<size_t>(((at + lb.source) % k + k) % k)]);
+        }
+        if (lb.autoHear) autoHear_ = !autoHear_;
+        if (lb.hear) lkHear = true;
+        if (lb.take) pick = true;
+        if (lb.fav) lkFav = true;
+        if (lb.close) lkClose_ = true;
+        lb.ClearAsks();
+    }
     {   // Left / Right in LIST: close / open the folder of the library (Left also goes up to the parent folder)
         const bool lr = list_ && src_ == Source::Library && !fieldTyping && (!searchActive || search_[0] == '\0') && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         if (lr && ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
@@ -724,6 +747,7 @@ void SampleBrowser::Draw(AppState& app) {
         }
     }
     if (moved && autoHear_) wantHear = true;
+    if (lkHear) wantHear = true;
 
     auto drawStar = [&](const Item& it, ImVec2 c, bool rowHov) -> bool {   // returns true when the star was clicked
         const bool fav = favs_.count(it.favKey) > 0;
@@ -895,6 +919,7 @@ void SampleBrowser::Draw(AppState& app) {
                                                                                          : "Take it (Return / double-click): the file is copied into this project, the original is not changed.");
     } else ImGui::TextDisabled("Nothing selected.");
     ImGui::EndChild();
+    if (lkFav && cur) { if (!favs_.erase(cur->favKey)) favs_.insert(cur->favKey); favToggled = true; }
     if (favToggled) { SaveFavorites(); if (src_ == Source::Favorites) dirty_ = true; }
 
     // ---- MOVE UNUSED TO TRASH: the question (Esc = cancel; Return does nothing, a move to the Trash is never one key away) ----
@@ -1021,6 +1046,28 @@ void SampleBrowser::Draw(AppState& app) {
         if (hadSearch && search_[0] == '\0') dirty_ = true;
     }
     if (pick && cur) { Take(app, *cur); keepOpen = false; }
+    if (lkClose_) { lkClose_ = false; keepOpen = false; }
+    {   // what the Launchkey's screen shows
+        lkbrowse::Bridge& lb = lkbrowse::G();
+        lkbrowse::Bridge nb;
+        nb.open = keepOpen;
+        nb.who = Upper(who);
+        nb.where = std::string(src_ == Source::Set ? "SET" : SourceName(src_, target_)) + (type_ >= 0 ? std::string(" ") + kLibCategories[type_] : std::string());
+        const int first = std::clamp(sel_ - 1, 0, std::max(0, n - 4));
+        for (int i = first; i < std::min(n, first + 4); ++i) {
+            const Item& it = items_[static_cast<size_t>(vis_[static_cast<size_t>(i)])];
+            nb.rows.push_back(Upper(it.name));
+            nb.favRows.push_back(favs_.count(it.favKey) != 0);
+            if (i == sel_) nb.selRow = i - first;
+        }
+        if (cur && wavePtr_ != nullptr) nb.peaks = peaks_;
+        nb.autoOn = autoHear_;
+        if (nb.open != lb.open || nb.who != lb.who || nb.where != lb.where || nb.rows != lb.rows || nb.favRows != lb.favRows || nb.selRow != lb.selRow ||
+            nb.peaks != lb.peaks || nb.autoOn != lb.autoOn) {
+            nb.version = lb.version + 1;
+            lb = nb;
+        }
+    }
     if (!keepOpen) { kitWanted_.clear(); app.CancelLibraryAudition(); ImGui::CloseCurrentPopup(); open_ = false; }
     ImGui::EndPopup();
 }
