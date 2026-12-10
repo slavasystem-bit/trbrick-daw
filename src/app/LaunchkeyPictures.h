@@ -3,6 +3,7 @@
 // the knob's value every time it turns, like the filter curve. Area below the top line: rows kPicTop..kPicBottom. Sketches of what
 // the sound does, not measurements. No AppState here (the values come in), so t8_selftest and the mockup tool can draw them.
 #include "app/LaunchkeyBitmap.h"
+#include "core/Euclid.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -193,6 +194,191 @@ inline void DrawSamplePic(Bitmap& bm, float start, float length, float attackN, 
     if (which == 0) bm.VLine(s + 1, kPicTop, kPicBottom);
     if (which == 1) bm.VLine(e - 1, kPicTop, kPicBottom);
     if (a > s) { bm.Line(s, mid + h, a, mid - h); if (which == 2) bm.Line(s + 1, mid + h, a + 1, mid - h); }
+}
+
+// EUCLID: the figure as a ring of `steps` dots, a hit filled, step 1 at the top (marked by a tick), going clockwise.
+inline void DrawEuclidPic(Bitmap& bm, int hits, int steps, int rotate) {
+    using namespace pic_detail;
+    steps = std::clamp(steps, 1, 32);
+    const std::vector<bool> fig = RotatePattern(EuclidPattern(std::clamp(hits, 0, steps), steps), rotate);
+    const int cx = kScreenW / 2, cy = Mid() + 1, r = (kPicBottom - kPicTop) / 2 - 4;
+    bm.VLine(cx, cy - r - 4, cy - r - 2);
+    for (int s = 0; s < steps; ++s) {
+        const float a = 2.0f * kPi * static_cast<float>(s) / static_cast<float>(steps) - kPi / 2.0f;
+        const int x = static_cast<int>(std::lround(cx + r * std::cos(a))), y = static_cast<int>(std::lround(cy + r * std::sin(a)));
+        if (fig[static_cast<size_t>(s)]) Circle(bm, x, y, 2, true); else bm.Set(x, y);
+    }
+}
+
+// ---- More live pictures (sem 2026-12-10: every knob gets a picture) ----
+
+// TUNE: the wave gets more cycles the higher the pitch (-24..+24 st = 1..7 cycles); the middle (0 st) dotted for reference.
+inline void DrawPitchPic(Bitmap& bm, float norm) {
+    using namespace pic_detail;
+    const int mid = Mid(), h = (kPicBottom - kPicTop) / 2 - 3;
+    const float c = 1.0f + std::clamp(norm, 0.0f, 1.0f) * 6.0f;
+    Wave(bm, 0, kScreenW - 1, [&](int x) { return mid - h * std::sin(static_cast<float>(x) / (kScreenW - 1) * 4.0f * 2.0f * kPi / 2.0f); }, true);
+    Wave(bm, 0, kScreenW - 1, [&](int x) { return mid - h * std::sin(static_cast<float>(x) / (kScreenW - 1) * c * 2.0f * kPi); });
+}
+// DECAY (a drum's, FLT DECAY, the sampler's): a hit that dies away, longer the higher the knob; the end marked.
+inline void DrawDecayPic(Bitmap& bm, float norm) {
+    using namespace pic_detail;
+    const int top = kPicTop + 2, bot = kPicBottom - 1, W = kScreenW - 1;
+    bm.HLine(0, W, bot);
+    const float len = 0.06f + std::clamp(norm, 0.0f, 1.0f) * 0.94f;   // of the screen width
+    int px = 0, py = top;
+    for (int x = 0; x <= W; ++x) {
+        const float t = static_cast<float>(x) / W / len;
+        const int y = static_cast<int>(std::lround(bot - (bot - top) * std::exp(-4.0f * t)));
+        bm.Line(px, py, x, y); px = x; py = y;
+    }
+    const int ex = std::min(W, static_cast<int>(std::lround(len * W)));
+    bm.VLine(ex, top, bot, 2);
+}
+// KEY / SCALE / a sample's KEY: one octave of a keyboard; `mask` bit n = note n (C = 0) gets a dot, `mark` (or -1) is filled.
+inline void DrawKeysPic(Bitmap& bm, unsigned mask, int mark) {
+    static const int kWhite[7] = {0, 2, 4, 5, 7, 9, 11};
+    static const int kBlackAfter[5] = {0, 1, 3, 4, 5};   // a black key sits after these white keys
+    static const int kBlackNote[5] = {1, 3, 6, 8, 10};
+    const int x0 = 8, kw = 16, top = kPicTop + 2, bot = kPicBottom - 1, bh = (bot - top) * 6 / 10;
+    for (int w = 0; w < 7; ++w) {
+        const int x = x0 + w * kw, n = kWhite[w];
+        bm.Rect(x, top, x + kw, bot);
+        if (n == mark) bm.Fill(x + 3, bot - 12, x + kw - 3, bot - 3);
+        else if (mask & (1u << n)) { bm.Fill(x + 6, bot - 8, x + kw - 6, bot - 5); }
+    }
+    for (int b = 0; b < 5; ++b) {   // a black key: an outline over the white keys (lit pixels are white on the screen)
+        const int cx = x0 + (kBlackAfter[b] + 1) * kw, n = kBlackNote[b];
+        for (int y = top + 1; y < top + bh; ++y) for (int x = cx - 4; x <= cx + 4; ++x) bm.Unset(x, y);
+        bm.Rect(cx - 4, top, cx + 4, top + bh);
+        if (n == mark) bm.Fill(cx - 2, top + bh - 9, cx + 2, top + bh - 3);
+        else if (mask & (1u << n)) bm.Fill(cx - 1, top + bh - 6, cx + 1, top + bh - 4);
+    }
+}
+// BPM: the beats as hits over the screen width (3 s), closer together the faster.
+inline void DrawBpmPic(Bitmap& bm, float bpm) {
+    const int top = kPicTop + 3, bot = kPicBottom - 1, W = kScreenW - 1;
+    bm.HLine(0, W, bot);
+    const float gap = std::max(4.0f, W * 60.0f / (std::max(20.0f, bpm) * 3.0f));
+    int beat = 0;
+    for (float x = 2.0f; x <= W; x += gap, ++beat) {
+        const int xi = static_cast<int>(std::lround(x));
+        const int h = beat % 4 == 0 ? bot - top : (bot - top) * 6 / 10;
+        bm.VLine(xi, bot - h, bot); bm.VLine(xi + 1, bot - h, bot);
+    }
+}
+// SWING: 16 steps; every second one moves later as SWING grows (0..75 %); the straight places dotted.
+inline void DrawSwingPic(Bitmap& bm, float swing) {
+    const int top = kPicTop + 6, bot = kPicBottom - 4, step = 8, x0 = 2;
+    const float sw = std::clamp(swing, 0.0f, 0.75f);
+    for (int i = 0; i < 16; ++i) {
+        const int straight = x0 + i * step;
+        const bool off = i % 2 == 1;
+        const int x = off ? straight + static_cast<int>(std::lround(sw * step)) : straight;
+        if (off) bm.VLine(straight, top, bot, 1);
+        bm.Fill(x, off ? top + 10 : top, x + 2, bot);
+    }
+}
+// NOISE: noise dots over the screen, as dense as the knob (a fixed pattern, the same each time).
+inline void DrawNoisePic(Bitmap& bm, float norm) {
+    const float d = std::clamp(norm, 0.0f, 1.0f);
+    unsigned r = 12345u;
+    for (int y = kPicTop + 1; y <= kPicBottom; ++y)
+        for (int x = 0; x < kScreenW; ++x) { r = r * 1103515245u + 12345u; if (((r >> 16) & 0x3FF) < static_cast<unsigned>(d * 420.0f)) bm.Set(x, y); }
+}
+// UNISON: as many waves stacked as voices (1..`max`), each a little out of tune.
+inline void DrawUnisonPic(Bitmap& bm, int voices) {
+    using namespace pic_detail;
+    voices = std::clamp(voices, 1, 8);
+    const int mid = Mid(), h = (kPicBottom - kPicTop) / 2 - 3;
+    for (int v = 0; v < voices; ++v) {
+        const float det = (v - (voices - 1) * 0.5f) * 0.35f;
+        Wave(bm, 0, kScreenW - 1, [&](int x) { return mid - h * std::sin(static_cast<float>(x) / (kScreenW - 1) * (3.0f + det * 0.3f) * 2.0f * kPi + det); }, v != 0);
+    }
+}
+// WT POS: one cycle that morphs sine -> triangle -> saw -> square as the knob goes up (a sketch of a wavetable).
+inline void DrawMorphPic(Bitmap& bm, float norm) {
+    using namespace pic_detail;
+    const int mid = Mid(), h = (kPicBottom - kPicTop) / 2 - 3;
+    const float m = std::clamp(norm, 0.0f, 1.0f) * 3.0f;
+    auto shape = [](int s, float f) {
+        switch (s) {
+            case 0: return std::sin(f * 2.0f * kPi);
+            case 1: return f < 0.25f ? 4.0f * f : f < 0.75f ? 2.0f - 4.0f * f : 4.0f * f - 4.0f;
+            case 2: return 1.0f - 2.0f * f;
+            default: return f < 0.5f ? 1.0f : -1.0f;
+        }
+    };
+    const int a = std::min(2, static_cast<int>(m));
+    const float t = m - a;
+    DottedH(bm, mid, 4);
+    Wave(bm, 0, kScreenW - 1, [&](int x) {
+        const float ph = static_cast<float>(x) / (kScreenW - 1) * 2.0f, f = ph - std::floor(ph);
+        return mid - h * ((1.0f - t) * shape(a, f) + t * shape(a + 1, f));
+    });
+}
+// FM RANGE: a sine bent by another one; more range = a wilder wave.
+inline void DrawFmPic(Bitmap& bm, float norm) {
+    using namespace pic_detail;
+    const int mid = Mid(), h = (kPicBottom - kPicTop) / 2 - 3;
+    const float idx = std::clamp(norm, 0.0f, 1.0f) * 6.0f;
+    Wave(bm, 0, kScreenW - 1, [&](int x) {
+        const float p = static_cast<float>(x) / (kScreenW - 1) * 2.0f * kPi * 2.0f;
+        return mid - h * std::sin(p + idx * std::sin(p * 2.0f));
+    });
+}
+// GLIDE: a note sliding up to the next one; the slide takes longer the higher the knob.
+inline void DrawGlidePic(Bitmap& bm, float norm) {
+    const int lo = kPicBottom - 8, hi = kPicTop + 8, x0 = 20, W = kScreenW - 1;
+    const int x1 = x0 + 2 + static_cast<int>(std::lround(std::clamp(norm, 0.0f, 1.0f) * 80.0f));
+    bm.HLine(0, x0, lo); bm.HLine(0, x0, lo - 1);
+    bm.Line(x0, lo, x1, hi); bm.Line(x0, lo - 1, x1, hi - 1);
+    bm.HLine(x1, W, hi); bm.HLine(x1, W, hi - 1);
+    bm.VLine(x0, kPicTop, kPicBottom, 2); bm.VLine(x1, kPicTop, kPicBottom, 2);
+}
+// SUB: the wave and one an octave below it, as loud as the knob.
+inline void DrawSubPic(Bitmap& bm, float norm) {
+    using namespace pic_detail;
+    const int mid = Mid(), h = (kPicBottom - kPicTop) / 2 - 3;
+    const float a = std::clamp(norm, 0.0f, 1.0f);
+    Wave(bm, 0, kScreenW - 1, [&](int x) { return mid - h * 0.6f * std::sin(static_cast<float>(x) / (kScreenW - 1) * 4.0f * 2.0f * kPi); }, true);
+    Wave(bm, 0, kScreenW - 1, [&](int x) { return mid - h * a * std::sin(static_cast<float>(x) / (kScreenW - 1) * 2.0f * 2.0f * kPi); });
+}
+// FLT ENV: the filter opening with each note and closing again: the curve as tall as the amount, over a dotted floor.
+inline void DrawEnvAmtPic(Bitmap& bm, float norm) {
+    const int bot = kPicBottom - 2, W = kScreenW - 1, span = kPicBottom - kPicTop - 6;
+    pic_detail::DottedH(bm, bot, 4);
+    const float a = std::clamp(norm, 0.0f, 1.0f);
+    for (int n = 0; n < 2; ++n) {   // two notes
+        const int x0 = 4 + n * 62;
+        int px = x0, py = bot;
+        for (int x = x0; x < x0 + 58 && x <= W; ++x) {
+            const float t = static_cast<float>(x - x0);
+            const float env = t < 4.0f ? t / 4.0f : std::exp(-(t - 4.0f) / 14.0f);
+            const int y = static_cast<int>(std::lround(bot - span * a * env));
+            bm.Line(px, py, x, y); px = x; py = y;
+        }
+    }
+}
+// PRE-DELAY: the dry hit, a gap as long as the pre-delay, then the reverb's tail.
+inline void DrawPreDelayPic(Bitmap& bm, float norm) {
+    const int top = kPicTop + 2, bot = kPicBottom - 1, W = kScreenW - 1;
+    bm.HLine(0, W, bot);
+    bm.Fill(2, top, 4, bot);   // the dry hit
+    const int gx = 8 + static_cast<int>(std::lround(std::clamp(norm, 0.0f, 1.0f) * 50.0f));
+    for (int x = 6; x < gx; x += 3) bm.Set(x, top + 4);
+    for (int x = gx; x <= W; x += 2) {
+        const int h = static_cast<int>(std::lround((bot - top - 8) * std::exp(-static_cast<float>(x - gx) / 30.0f)));
+        bm.VLine(x, bot - h, bot);
+    }
+}
+// DELAY TIME: the hit and its echoes, as far apart as the division (`norm` 0 = shortest .. 1 = longest).
+inline void DrawDelayTimePic(Bitmap& bm, float norm) {
+    const int top = kPicTop + 2, bot = kPicBottom - 1, W = kScreenW - 1;
+    bm.HLine(0, W, bot);
+    const int gap = 8 + static_cast<int>(std::lround(std::clamp(norm, 0.0f, 1.0f) * 50.0f));
+    int h = bot - top;
+    for (int x = 2; x <= W && h > 2; x += gap, h = h * 2 / 3) bm.Fill(x, bot - h, x + 2, bot);
 }
 
 } // namespace t8::lk

@@ -26,6 +26,8 @@
 #include "app/LaunchkeyScreens.h"
 #include "app/MidiKeys.h"
 #include "app/MidiMap.h"
+#include "app/SynthParams.h"
+#include "core/Wavetables.h"
 #include "ui_desktop/MixerSync.h"
 #include "ui_desktop/TrackStyle.h"
 #include <algorithm>
@@ -74,9 +76,10 @@ constexpr int kPadLow0 = 0x70;        // bottom pads: notes 70h-77h
 constexpr int kTrackLeftCc = 0x67, kTrackRightCc = 0x66;
 constexpr int kPageUpCc = 0x6A, kPageDownCc = 0x6B;               // the pad bank buttons (Ardour's Up / Down)
 constexpr int kPlayCc = 0x73, kRecCc = 0x75;                       // Ardour's Play / RecEnable (Mac test of 2026-12-07: they did nothing)
-constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x44;        // the arrows beside the knobs (Ardour's EncUp / EncDown)
+constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x34;        // the arrows ▲ / ▼ beside the knobs (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 51 / 52)
 constexpr int kShiftCc = 0x3F;                                     // Shift (the reference: CC 3Fh, always on in DAW mode)
 constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
+constexpr int kBrowseCc = 0x68;                                    // the arrow ▶ above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): the SAMPLES browser (next PR)
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
 constexpr int kRecMidiPad = 6;   // top pad 7 (instruments): REC MIDI on / off (approved mockup launchkey_note_rec, the person's choice 2026-12-08)
@@ -203,16 +206,22 @@ static_assert(lklayout::kBaseSlots == lkscreens::kSeqSlot0 && lklayout::kMoreSlo
 // LEVEL); the instrument's FILTER DECAY, NOISE, UNISON, WT POSITION (wavetable), FM RANGE (FM). Ranges of the FX tab / sound panel.
 constexpr int kMoreSlot0 = lkscreens::kMoreSlot0, kMoreKnobs = lkscreens::kMoreSlots;
 enum MoreKnob { kMoreVolume, kMoreDrive, kMoreFilter, kMoreDlyTime, kMoreDlyFdbk, kMoreDlyTone, kMoreDlyLevel,
-                kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange };
+                kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange,
+                kMoreEucHits, kMoreEucSteps, kMoreEucRotate, kMoreEngine, kMoreOscWave, kMoreOsc2Wave, kMoreOsc2Level };
 inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs; }
 // A MORE job of the whole project (master / MASTER FX): its own sound undo step, no instrument tab.
 inline bool IsProjectSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 <= kMoreRevLevel; }
+// EUCLID of the selected track (sem, 2026-12-10): HITS (0 = off, more = EUCLID ON), STEPS, ROTATE. Their own undo steps (AppState).
+inline bool IsEuclidSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreEucHits && k - kMoreSlot0 <= kMoreEucRotate; }
+// STEPS while EUCLID is off: the figure the next HITS turn starts with (16 = one bar, sem 2026-12-10).
+inline int& EuclidStepsWant() { static int s = 16; return s; }
 inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
 inline bool IsSongSlot(int k) { return k >= kSongSlot0 && k < kSongSlot0 + kSongKnobs; }
 inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
 // A list knob (one entry per few detents, like the ARP lists): SHAPE, TARGET, KEY, SCALE.
 inline bool IsListSlot(int k) {
-    return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3 || k == kMoreSlot0 + kMoreDlyTime || k == kMoreSlot0 + kMoreUnison;
+    return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3 || k == kMoreSlot0 + kMoreDlyTime || k == kMoreSlot0 + kMoreUnison ||
+           IsEuclidSlot(k) || k == kMoreSlot0 + kMoreEngine || k == kMoreSlot0 + kMoreOscWave || k == kMoreSlot0 + kMoreOsc2Wave;
 }
 constexpr int kArpCc = 0x49;   // the Arp button: the reference's feature control (needs FeatureControls() on); unchecked on a Mini
 inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
@@ -226,7 +235,7 @@ inline KnobOwner OwnerOf(int track) {
 // The instrument block's tab that shows knob slot `k` (ContextPanel's tab names): the DAW follows the Launchkey (the person's map,
 // 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
 inline const char* PanelTabFor(KnobOwner o, int k) {
-    if (IsSongSlot(k) || IsProjectSlot(k)) return "";   // the header's BPM / SWING / KEY, the master: no instrument tab
+    if (IsSongSlot(k) || IsProjectSlot(k) || IsEuclidSlot(k)) return "";   // the header's BPM / SWING / KEY, the master, EUCLID: no instrument tab
     if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
     if ((k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) || (k == kLfoXSlot0 + 5 && o == KnobOwner::Sampler)) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
@@ -400,7 +409,8 @@ inline bool TurnExtra(AppState& app, int track, int k, int delta) {
 inline Knob ReadMore(AppState& app, int track, int k) {
     static const char* kNames[kMoreKnobs] = {"MASTER VOL", "MASTER DRV", "LIVE FILTER", "DELAY TIME", "DELAY FDBK", "DELAY TONE",
                                              "DELAY LEVEL", "REVERB SIZE", "REVERB DAMP", "REVERB PRE", "REVERB LVL", "FLT DECAY",
-                                             "NOISE", "UNISON", "WT POS", "FM RANGE"};
+                                             "NOISE", "UNISON", "WT POS", "FM RANGE", "EUC HITS", "EUC STEPS", "EUC ROTATE",
+                                             "ENGINE", "OSC WAVE", "OSC2 WAVE", "OSC2 LEVEL"};
     const int i = std::clamp(k - kMoreSlot0, 0, kMoreKnobs - 1);
     Knob r;
     r.name = kNames[i];
@@ -429,6 +439,18 @@ inline Knob ReadMore(AppState& app, int track, int k) {
         case kMoreRevDamp: r.norm = fx.reverbDamp; r.text = Pct(fx.reverbDamp); return r;
         case kMoreRevPre: r.norm = fx.reverbPreMs / 120.0f; std::snprintf(b, sizeof b, "%d ms", static_cast<int>(fx.reverbPreMs + 0.5f)); r.text = b; return r;
         case kMoreRevLevel: r.norm = fx.reverbLevel; r.text = Pct(fx.reverbLevel); return r;
+        case kMoreEucHits: case kMoreEucSteps: case kMoreEucRotate: {   // the selected track's EUCLID (not the chord's: only ROTATE)
+            const Track& t = app.StepTrack(app.CurrentPattern(), std::clamp(track, 0, kNumTracks - 1));
+            const bool chord = t.type == TrackType::Chord;
+            const int steps = t.euclidOn ? std::max<int>(1, t.euclidSteps) : EuclidStepsWant();
+            if (i == kMoreEucHits) { r.active = !chord; r.norm = t.euclidOn ? t.euclidHits / static_cast<float>(steps) : 0.0f;
+                                     r.text = t.euclidOn ? std::to_string(t.euclidHits) + "/" + std::to_string(steps) : std::string("OFF"); }
+            else if (i == kMoreEucSteps) { r.active = !chord; r.norm = (steps - 1) / 31.0f; r.text = std::to_string(steps); }
+            else if (t.euclidOn) { r.norm = steps > 1 ? 0.5f + 0.5f * t.euclidRotate / static_cast<float>(steps - 1) : 0.5f;
+                                   r.text = (t.euclidRotate > 0 ? "+" : "") + std::to_string(t.euclidRotate); }
+            else { r.norm = 0.5f; r.text = "< >"; }   // EUCLID off: each turn slides the whole track one step round
+            return r;
+        }
         default: break;
     }
     // the instrument's: a synth / the chord (the sampler only FLT DECAY; the drums none)
@@ -442,6 +464,15 @@ inline Knob ReadMore(AppState& app, int track, int k) {
     const SynthPatch& p = app.EditedPatch(o == KnobOwner::Chord, track - kNumDrumTracks);
     switch (i) {
         case kMoreFltDecay: r.active = p.engineType != SynthEngineType::FM; r.norm = SqrtNorm(p.filterDecay, 2.0f); r.text = Ms(p.filterDecay); break;
+        case kMoreEngine: r.norm = static_cast<int>(p.engineType) / static_cast<float>(kNumSynthEngineTypes - 1); r.text = EngineShort(p.engineType); break;
+        case kMoreOscWave:   // the oscillator: SUBSTR its wave, WT the wavetable bank (FM / SAMPLE have none here)
+            if (p.engineType == SynthEngineType::Wavetable) {
+                const int bk = std::clamp(p.wavetableBank, 0, kNumWavetableBanks - 1);
+                r.norm = bk / static_cast<float>(kNumWavetableBanks - 1); r.text = Upper(kWavetableBankNames[bk]);
+            } else { r.active = p.engineType == SynthEngineType::Subtractive; r.norm = static_cast<int>(p.waveform) / 3.0f; r.text = Upper(WaveformName(p.waveform)); }
+            break;
+        case kMoreOsc2Wave: r.active = p.engineType == SynthEngineType::Subtractive; r.norm = static_cast<int>(p.osc2Wave) / 3.0f; r.text = Upper(WaveformName(p.osc2Wave)); break;
+        case kMoreOsc2Level: r.active = p.engineType == SynthEngineType::Subtractive; r.norm = p.osc2Level; r.text = p.osc2Level <= 0.0f ? std::string("OFF") : Pct(p.osc2Level); break;
         case kMoreNoise: r.norm = p.noiseLevel; r.text = Pct(p.noiseLevel); break;
         case kMoreUnison: r.norm = (p.unisonVoices - 1) / static_cast<float>(kMaxUnisonVoices - 1); std::snprintf(b, sizeof b, "%dx", p.unisonVoices); r.text = b; break;
         case kMoreWtPos: r.active = p.engineType == SynthEngineType::Wavetable; r.norm = p.wtPosition; r.text = Pct(p.wtPosition); break;
@@ -464,6 +495,21 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
         return true;
     }
     if (i == kMoreVolume) { desktop::SetMasterVolume(app, n * 1.2f); return true; }
+    if (IsEuclidSlot(k)) {   // one step per call (IsListSlot); AppState pushes the undo steps (a run of turns = one)
+        const int ti = std::clamp(track, 0, kNumTracks - 1);
+        const Track& t = app.StepTrack(app.CurrentPattern(), ti);
+        const int steps = t.euclidOn ? std::max<int>(1, t.euclidSteps) : EuclidStepsWant();
+        const int hits = t.euclidOn ? t.euclidHits : 0, rot = t.euclidOn ? t.euclidRotate : 0;
+        if (i == kMoreEucHits) {
+            const int h = std::clamp(hits + dir, 0, steps);
+            if (h == 0) app.EuclidMelodyOff(ti); else if (h != hits) app.EuclidMelodyOn(ti, h, steps, rot);
+        } else if (i == kMoreEucSteps) {
+            const int s = std::clamp(steps + dir, 1, 32);
+            if (t.euclidOn) app.EuclidMelodyOn(ti, std::min(hits, s), s, std::clamp(rot, -(s - 1), s - 1)); else EuclidStepsWant() = s;
+        } else if (t.euclidOn) app.EuclidMelodyOn(ti, hits, steps, std::clamp(rot + dir, -(steps - 1), steps - 1));
+        else app.RotateTrack(ti, dir);
+        return true;
+    }
     if (IsProjectSlot(k)) {
         app.PushSoundUndo();
         FxSettings& fx = app.project.fx;
@@ -492,6 +538,13 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
     SynthPatch& p = app.EditedPatch(chord, track - kNumDrumTracks);
     switch (i) {
         case kMoreFltDecay: p.filterDecay = std::clamp(SqrtFrom(n, 2.0f), 0.01f, 2.0f); break;
+        case kMoreEngine: AdjustPatchParam(p, 0, dir); break;   // the sound panel's ENGINE row (to SAMPLE: an open filter, like the panel)
+        case kMoreOscWave:
+            if (p.engineType == SynthEngineType::Wavetable) p.wavetableBank = std::clamp(p.wavetableBank + dir, 0, kNumWavetableBanks - 1);
+            else p.waveform = static_cast<Waveform>(std::clamp(static_cast<int>(p.waveform) + dir, 0, 3));
+            break;
+        case kMoreOsc2Wave: p.osc2Wave = static_cast<Waveform>(std::clamp(static_cast<int>(p.osc2Wave) + dir, 0, 3)); break;
+        case kMoreOsc2Level: p.osc2Level = n; break;
         case kMoreNoise: p.noiseLevel = n; break;
         case kMoreUnison: p.unisonVoices = std::clamp(p.unisonVoices + dir, 1, kMaxUnisonVoices); break;
         case kMoreWtPos: p.wtPosition = n; break;
@@ -644,14 +697,47 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         const std::string mnm = KnobName(k, drumLk, kn.name);
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, mnm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
         const int i = k - kMoreSlot0;
-        if (IsListSlot(k)) return false;
+        if (IsEuclidSlot(k)) {   // the figure as a ring of steps, the hits filled
+            const Track& t = app.StepTrack(app.CurrentPattern(), track);
+            bm.Clear();
+            DrawHeader(bm, mnm, kn.text);
+            if (t.euclidOn) DrawEuclidPic(bm, t.euclidHits, std::max<int>(1, t.euclidSteps), t.euclidRotate);
+            else DrawEuclidPic(bm, 0, EuclidStepsWant(), 0);
+            return true;
+        }
         bm.Clear();
-        DrawHeader(bm, mnm, kn.text);
+        DrawHeader(bm, mnm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
         switch (i) {
             case kMoreVolume: DrawLevelPic(bm, kn.norm); break;
             case kMoreDrive: DrawDrivePic(bm, kn.norm); break;
+            case kMoreFilter: {   // the master's live filter: low-pass closing to the left, high-pass opening to the right
+                const Mixer& mx = app.engine.GetMixer();
+                if (mx.masterLpfAmount > 0.0f) DrawFilter(bm, LogFrom(1.0f - mx.masterLpfAmount, 150.0f, 18000.0f), 0.2f, FilterShape::Low12);
+                else if (mx.masterHpfAmount > 0.0f) DrawFilter(bm, LogFrom(mx.masterHpfAmount, 20.0f, 6000.0f), 0.2f, FilterShape::High12);
+                else DrawFilter(bm, 18000.0f, 0.0f, FilterShape::Open);
+                break;
+            }
+            case kMoreDlyTime: DrawDelayTimePic(bm, kn.norm); break;
+            case kMoreDlyTone: case kMoreRevDamp: DrawFilter(bm, LogFrom(i == kMoreRevDamp ? 1.0f - kn.norm : kn.norm, 300.0f, 18000.0f), 0.0f, FilterShape::Low12); break;
+            case kMoreRevPre: DrawPreDelayPic(bm, kn.norm); break;
             case kMoreRevSize: case kMoreRevLevel: DrawReverbPic(bm, kn.norm); break;
             case kMoreDlyFdbk: case kMoreDlyLevel: DrawDelayPic(bm, kn.norm); break;
+            case kMoreFltDecay: DrawDecayPic(bm, kn.norm); break;
+            case kMoreNoise: DrawNoisePic(bm, kn.norm); break;
+            case kMoreUnison: DrawUnisonPic(bm, 1 + static_cast<int>(std::lround(kn.norm * (kMaxUnisonVoices - 1)))); break;
+            case kMoreWtPos: DrawMorphPic(bm, kn.norm); break;
+            case kMoreFmRange: DrawFmPic(bm, kn.norm); break;
+            case kMoreEngine: case kMoreOscWave: case kMoreOsc2Wave: case kMoreOsc2Level: {
+                const KnobOwner eo = OwnerOf(track);
+                const SynthPatch& p = app.EditedPatch(eo == KnobOwner::Chord, track - kNumDrumTracks);
+                if (i == kMoreOsc2Wave) DrawLfoPic(bm, 1.0f / 7.0f, 1.0f, static_cast<int>(p.osc2Wave));   // two cycles of its wave
+                else if (i == kMoreOsc2Level) DrawSubPic(bm, p.osc2Level);
+                else if (p.engineType == SynthEngineType::FM) DrawFmPic(bm, 0.5f);
+                else if (p.engineType == SynthEngineType::Wavetable) DrawMorphPic(bm, p.wtPosition);
+                else if (p.engineType == SynthEngineType::Sample) DrawSamplePic(bm, 0.0f, 1.0f, 0.0f, -1);
+                else DrawLfoPic(bm, 1.0f / 7.0f, 1.0f, static_cast<int>(p.waveform));
+                break;
+            }
             default: DrawBar(bm, kn.norm); break;
         }
         return true;
@@ -661,11 +747,32 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         if (!kn.active) return false;
         const std::string xnm = KnobName(k, drumLk, kn.name);
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"), kn.norm, bm); mine >= 0) return mine == 1;
-        if (IsSongSlot(k)) return false;
         bm.Clear();
         DrawHeader(bm, xnm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
-        if (k <= kLfoXSlot0 + 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track));
-        else DrawBar(bm, kn.norm);
+        if (IsSongSlot(k)) {   // BPM: the beats; SWING: the late off-beats; KEY / SCALE: the keyboard (sem 2026-12-10)
+            const int si = k - kSongSlot0;
+            if (si == 0) DrawBpmPic(bm, app.CurrentPattern().bpm);
+            else if (si == 1) DrawSwingPic(bm, app.CurrentPattern().swing);
+            else {
+                const int root = std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1);
+                unsigned mask = 0;
+                if (si == 3) for (int n : BuildScaleNotesMask(root, app.project.randomizerScale, 0xFFFFu)) mask |= 1u << (((n % 12) + 12) % 12);
+                DrawKeysPic(bm, mask, root);
+            }
+            return true;
+        }
+        const int xi = k - kLfoXSlot0;
+        const KnobOwner xo = OwnerOf(track);
+        if (xi <= 1) DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track));
+        else if (xo == KnobOwner::Sampler) {   // DECAY / SUSTAIN / RELEASE: the sample's envelope; FLT ENV the filter's
+            if (xi == 5) DrawEnvAmtPic(bm, kn.norm);
+            else DrawAdsr(bm, ReadKnob(app, track, 6).norm, ReadExtra(app, track, kLfoXSlot0 + 2).norm, ReadExtra(app, track, kLfoXSlot0 + 3).norm,
+                          ReadExtra(app, track, kLfoXSlot0 + 4).norm, xi - 1);
+        }
+        else if (xi == 2) DrawEnvAmtPic(bm, kn.norm);
+        else if (xi == 3) DrawGlidePic(bm, kn.norm);
+        else if (xi == 4) DrawChorusPic(bm, kn.norm);   // DETUNE: the copies drift apart
+        else DrawSubPic(bm, kn.norm);
         return true;
     }
     k = std::clamp(k, 0, kKnobSlots - 1);
@@ -677,8 +784,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     const std::string nm = KnobName(k, drumLike, kn.name);
     if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLike, nm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
     const bool sampleKnob = (o == KnobOwner::Drum || o == KnobOwner::Sampler) && k >= 4 && k <= 7;
-    if (sampleKnob && k == 7) return false;   // KEY: the text alone
-    if (o == KnobOwner::Drum && !IsMixSlot(k) && !sampleKnob) return false;
+    if (o == KnobOwner::Drum && !IsMixSlot(k) && !sampleKnob && k > 1) return false;
     bm.Clear();
     DrawHeader(bm, nm, AsciiOnly(kn.text) ? kn.text : std::string("?"));
     if (IsEqSlot(k)) {   // the EQ's curve, the turned band's frequency marked
@@ -689,6 +795,13 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     }
     // Live pictures (approved mockup launchkey_live_pictures, 2026-12-08, LaunchkeyPictures.h): drawn again from the value on each
     // turn. The screen editor's BAR choice still gives the plain bar (lkscreens::Picture above).
+    if (sampleKnob && k == 7) {   // KEY: the keyboard, the note the sample now plays from C marked
+        const int key = static_cast<int>(std::lround(kn.norm * 24.0f)) - 12;
+        DrawKeysPic(bm, 1u, ((key % 12) + 12) % 12);
+        return true;
+    }
+    if (o == KnobOwner::Drum && k == 0) { DrawPitchPic(bm, kn.norm); return true; }   // TUNE
+    if (o == KnobOwner::Drum && k == 1) { DrawDecayPic(bm, kn.norm); return true; }   // DECAY
     if (sampleKnob) { DrawSamplePic(bm, ReadKnob(app, track, 4).norm, ReadKnob(app, track, 5).norm, ReadKnob(app, track, 6).norm, k - 4); return true; }
     if (IsLfoSlot(k)) { DrawLfoPic(bm, ReadKnob(app, track, kLfoSlot0).norm, ReadKnob(app, track, kLfoSlot0 + 1).norm, LfoShapeOf(app, track)); return true; }
     switch (k) {
@@ -1070,7 +1183,28 @@ public:
         }), ring.end());
         return ring;
     }
+    // FUNC's own ring of the chosen layout (sem 2026-12-10): the group's FUNC pages; empty = FUNC goes round like ▼.
+    std::vector<int> FuncRingNow() const {
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        return l == nullptr ? std::vector<int>{} : lklayout::FuncRing(*l, LayoutGroup(track_));
+    }
+    const lklayout::Page* FuncPageNow() const {
+        if (funcIdx_ < 0) return nullptr;
+        const std::vector<int> r = FuncRingNow();
+        if (r.empty()) return nullptr;
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        return &l->groups[static_cast<size_t>(LayoutGroup(track_))][static_cast<size_t>(r[static_cast<size_t>(std::min(funcIdx_, static_cast<int>(r.size()) - 1))])];
+    }
+    bool FuncOn() const { return FuncPageNow() != nullptr; }
+    // The page now on the knobs, in the status line (and on the screen when the overview is off).
+    void TellPage(AppState& app, double now) {
+        const lklayout::Page* p = CustomPage();
+        if (p == nullptr) return;
+        app.SetStatus("LAUNCHKEY KNOBS " + p->name + (funcIdx_ >= 0 ? std::string(" (FUNC PAGE). FUNC = NEXT, ARROWS = BACK") : std::string(". ARROWS = OTHER PAGES")));
+        if (!overviewOn_) TempScreen(p->name, funcIdx_ >= 0 ? std::string("FUNC") : std::string(), now);
+    }
     const lklayout::Page* CustomPage() const {
+        if (const lklayout::Page* fp = FuncPageNow()) return fp;
         const lklayout::Layout* l = lklayout::G().layouts.Cur();
         if (l == nullptr) return nullptr;
         const int g = LayoutGroup(track_);
@@ -1083,7 +1217,7 @@ public:
     void FollowTrack(const AppState& app) {
         track_ = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const int g = LayoutGroup(track_);
-        if (g != layoutGroup_) { layoutGroup_ = g; custom_ = 0; }
+        if (g != layoutGroup_) { layoutGroup_ = g; custom_ = 0; funcIdx_ = -1; }
         SyncPads();
     }
     // The person's pad pages (approved mockup launchkey_pad_layout, sem 2026-12-09): a layout with pad pages = ▲ / ▼ go round
@@ -1224,7 +1358,7 @@ public:
             peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
-                if (!lk::IsProjectSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
+                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
                 else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE, DELAY TIME, UNISON: one entry per 3 detents, like the ARP lists
@@ -1255,11 +1389,31 @@ public:
         // Mac test of 2026-12-08: Shift + knob 3 / 4 (LFO RATE / DEPTH) did nothing on a Mini (the firmware keeps Shift), so Shift no
         // longer changes the knobs; the LFO slots stay for the screen editor and MIDI LEARN.
         if (type == 0xB0 && m.d1 == lk::kShiftCc) return;
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kBrowseCc && backStep_) {   // ▲ beside the knobs (only from there): the knob pages the other way round
+            MidiMsg f = m; f.d1 = static_cast<uint8_t>(lk::kFunctionCc);
+            if (SeqPage()) { Handle(f, app, now); return; }   // SEQ: the same two knob sets
+            if (funcIdx_ >= 0) { funcIdx_ = -1; DropPicture(); TellPage(app, now); return; }   // off FUNC's pages: back on the page it left
+            const bool was = arrowStep_; arrowStep_ = true;
+            struct Back { bool& r; bool w; ~Back() { r = w; } } back{arrowStep_, was};
+            const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+            int n = 4 + (lk::OwnerOf(cur) != lk::KnobOwner::Drum ? 1 : 0) + (cur == kChordTrackIndex ? 1 : 0);   // 1, 2, EQ, (LFO), (ARP), SONG
+            if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !KnobRing(*l, cur).empty()) n = static_cast<int>(KnobRing(*l, cur).size());
+            for (int i = 0; i < n - 1; ++i) Handle(f, app, now);   // one page back = the ring less one forward
+            return;
+        }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc && SeqPage()) {   // SEQ: the step's knobs <-> the instrument's
             seqFunc_ = !seqFunc_;
             seqAcc_.fill(0);
             app.SetStatus(seqFunc_ ? "LAUNCHKEY SEQ KNOBS: 1 HUMANIZE %, 2 SWING, 3 LENGTH OF THE INSTRUMENT. FUNC = THE STEP'S KNOBS"
                                    : "LAUNCHKEY SEQ KNOBS: 1 INSTRUMENT, 2 PAGE, 3 VEL, 4 GHOST / ACCENT, 5 RATCHET, 6 PROB, 7 COND, 8 TIE / SLIDE");
+            return;
+        }
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc && !arrowStep_ && !FuncRingNow().empty()) {
+            // FUNC's own pages (sem 2026-12-10): the page of the arrows -> FUNC page 1 -> 2 -> .. -> the last -> back to the arrows' page
+            if (arpOn_) SetArp(app, false, now);
+            funcIdx_ = funcIdx_ + 1 >= static_cast<int>(FuncRingNow().size()) ? -1 : funcIdx_ + 1;
+            DropPicture();
+            TellPage(app, now);
             return;
         }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc) {
@@ -1309,8 +1463,18 @@ public:
         // CC 1Eh. We keep the knobs in Plugin mode (which sends CC 55h-5Ch) and take any other mode as "the other knob page".
         const bool modeReport = type == 0xB0 && m.d1 == lk::kKnobModeCc && m.d2 != lk::kKnobModePluginValue;
         if (modeReport) Out(lk::KnobModePlugin());
-        if (modeReport || (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc))) {   // the knob pages
-            const int page = modeReport ? 1 - knobPage_ : m.d1 == lk::kKnobPageDownCc ? 1 : 0;
+        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageUpCc || m.d1 == lk::kKnobPageDownCc)) {
+            // the arrows beside the knobs (sem 2026-12-10): ▼ = the next knob page (like FUNC and the pad arrows), ▲ = the one before
+            const bool up = m.d1 == lk::kKnobPageUpCc;
+            MidiMsg f = m; f.d1 = static_cast<uint8_t>(up ? lk::kBrowseCc : lk::kFunctionCc);
+            if (funcIdx_ >= 0) { funcIdx_ = -1; DropPicture(); if (!up) { TellPage(app, now); return; } }   // off FUNC's pages: ▼ = back on the page it left
+            const bool was = arrowStep_, wasBack = backStep_; arrowStep_ = true; backStep_ = up;
+            Handle(f, app, now);
+            arrowStep_ = was; backStep_ = wasBack;
+            return;
+        }
+        if (modeReport) {   // the device's own knob mode changed: the other of knobs 1 / 2
+            const int page = 1 - knobPage_;
             if (eqOn_ || lfoOn_ || songOn_) { eqOn_ = lfoOn_ = songOn_ = false; DropPicture(); knobPage_ = 1 - page; }   // out of the EQ / LFO / SONG onto the page asked for
             SetKnobPage(app, page, now);
             return;
@@ -1570,14 +1734,18 @@ public:
         }
         // PLAY green while playing, Rec red while REC MIDI is on, FUNC: the knob page
         const int buttons = (playing ? 1 : 0) | (app.NoteRecArmed() ? 2 : 0) | (EqMode() ? 4 : 0) | (knobPage_ ? 8 : 0) | (arpOn_ ? 16 : 0) | (lfoOn_ ? 32 : 0) | (songOn_ ? 64 : 0) | (SeqPage() && seqFunc_ ? 128 : 0) | (SeqPage() ? 256 : 0) |
-                            (CustomPage() != nullptr && !arpOn_ ? 512 | (custom_ << 10) : 0);
+                            (CustomPage() != nullptr && !arpOn_ ? 512 | (custom_ << 10) : 0) | (FuncOn() ? (1 << 20) | (funcIdx_ << 21) : 0);
         if (buttons != buttonsSent_) {
             buttonsSent_ = buttons;
             Out(lk::ButtonLight(lk::kPlayCc, playing ? lk::kGreen : lk::kGreenDim));
             Out(lk::ButtonLight(lk::kRecCc, (buttons & 2) ? 5 : 7));
             static const int kPageColour[lklayout::kMaxPages] = {lk::kOff, lk::kGreen, lk::kWhite, lk::kAmber, lk::kPurple, lk::kGreenDim, lk::kPurpleDim, lk::kDimWhite};
-            Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : (buttons & 512) ? kPageColour[std::clamp(custom_, 0, lklayout::kMaxPages - 1)] : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
+            Out(lk::ButtonLight(lk::kFunctionCc, SeqPage() ? (seqFunc_ ? lk::kAmber : lk::kOff) : (buttons & (1 << 20)) ? lk::kWhite : (buttons & 512) ? kPageColour[std::clamp(custom_, 0, lklayout::kMaxPages - 1)] : arpOn_ ? lk::kPurple : songOn_ ? lk::kGreenDim : lfoOn_ ? lk::kAmber : EqMode() ? lk::kWhite : knobPage_ ? lk::kGreen : lk::kOff));   // FUNC: off = knobs 1, green = knobs 2, white = EQ, amber = LFO, purple = ARP, dim green = SONG
             Out(lk::ButtonLight(lk::kArpCc, arpOn_ ? lk::kPurple : lk::kOff));   // Arp: purple while its knobs are on (unchecked)
+            // the arrows ▲ / ▼ beside the knobs page the knobs now: lit so they are seen (sem 2026-12-10: dark by default). White
+            // single-colour LEDs: the value = the brightness (unchecked on a Mini)
+            Out(lk::ButtonLight(lk::kKnobPageUpCc, 0x7F));
+            Out(lk::ButtonLight(lk::kKnobPageDownCc, 0x7F));
         }
         const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const Pattern& pat = app.CurrentPattern();
@@ -2451,7 +2619,10 @@ private:
     int resendKnob_ = -1, resendTrack_ = 0;   // the last picture sent, to send once more; -1 = none
     double picAt_ = -100.0;
     bool restPending_ = false;   // the screen at rest was written but not yet brought up
-    int buttonsSent_ = -1;       // the PLAY / REC lights last sent
+    int buttonsSent_ = -1;
+    int funcIdx_ = -1;           // which of FUNC's own pages is on the knobs, -1 = none (the arrows' page)
+    bool arrowStep_ = false;
+    bool backStep_ = false;      // ▲ is stepping back (the ▶ button's CC used inside only, never from the device)     // an arrow is stepping the ring through FUNC's code: no FUNC page toggle       // the PLAY / REC lights last sent
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     double holdUntil_ = -1.0;            // the screen editor's SHOW IT: when a held picture goes, -1 = until something else
     bool previewWas_ = false;            // the screen editor's preview was on the device

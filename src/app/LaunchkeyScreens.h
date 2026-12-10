@@ -34,7 +34,7 @@ constexpr int kRestPages = 3;    // the pad pages: instruments, LIVE mutes, scen
 // take only a name (their screen is the SEQ overview). 2026-12-09: every knob page is in the editor (sem).
 // 53-68: the MORE jobs only a person's own knob page holds (master, delay, reverb, more synth knobs; sem 2026-12-09).
 constexpr int kSeqSlot0 = 42, kSeqSlots = 11;
-constexpr int kMoreSlot0 = kSeqSlot0 + kSeqSlots, kMoreSlots = 16;
+constexpr int kMoreSlot0 = kSeqSlot0 + kSeqSlots, kMoreSlots = 23;
 constexpr int kSlots = kMoreSlot0 + kMoreSlots;
 inline bool IsSeqSlot(int s) { return s >= kSeqSlot0 && s < kSeqSlot0 + kSeqSlots; }
 inline bool IsMoreSlot(int s) { return s >= kMoreSlot0 && s < kSlots; }

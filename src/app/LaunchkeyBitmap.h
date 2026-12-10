@@ -26,6 +26,7 @@ class Bitmap {
 public:
     void Clear() { px_.fill(0); }
     void Set(int x, int y) { if (x >= 0 && x < kScreenW && y >= 0 && y < kScreenH) px_[static_cast<size_t>(y * kScreenW + x)] = 1; }
+    void Unset(int x, int y) { if (x >= 0 && x < kScreenW && y >= 0 && y < kScreenH) px_[static_cast<size_t>(y * kScreenW + x)] = 0; }
     bool Get(int x, int y) const { return x >= 0 && x < kScreenW && y >= 0 && y < kScreenH && px_[static_cast<size_t>(y * kScreenW + x)] != 0; }
     void HLine(int x0, int x1, int y) { if (x0 > x1) std::swap(x0, x1); for (int x = x0; x <= x1; ++x) Set(x, y); }
     void VLine(int x, int y0, int y1, int dotted = 0) { if (y0 > y1) std::swap(y0, y1); for (int y = y0; y <= y1; ++y) if (!dotted || ((y - y0) % (dotted * 2)) < dotted) Set(x, y); }

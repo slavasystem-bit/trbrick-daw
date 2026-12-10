@@ -9903,7 +9903,7 @@ int main(int argc, char** argv) {
             dk.Handle(cc(0x55 + 3, 64 - 10), app, 31.1);
             check(bt.pan == 0.0f && lk::ReadKnob(app, kNumDrumTracks, 3).text == "C", "launchkey: PAN back lands exactly in the middle (C)");
             dk.Handle(cc(lk::kKnobPageDownCc, 127), app, 32.0);
-            check(dk.KnobPage() == 1, "launchkey: the arrow below beside the knobs = knob page 2");
+            check(dk.KnobPage() == 1, "launchkey: the arrow ▼ beside the knobs = the next knob page (2)");
             const float rv0 = bt.reverbSend, wd0 = bt.width, ch0 = bt.insertChorus, pr0 = bt.autopanRate, pd0 = bt.autopanDepth;
             dk.Handle(cc(0x55 + 0, 64 + 10), app, 33.0); dk.Handle(cc(0x55 + 2, 64 + 10), app, 33.1);
             dk.Handle(cc(0x55 + 5, 64 + 10), app, 33.2); dk.Handle(cc(0x55 + 6, 64 + 10), app, 33.3); dk.Handle(cc(0x55 + 7, 64 + 10), app, 33.4);
@@ -9912,7 +9912,7 @@ int main(int argc, char** argv) {
             check(lk::ReadKnob(app, kNumDrumTracks, 9).name == std::string("DELAY") && lk::ReadKnob(app, kNumDrumTracks, 11).name == std::string("SPREAD") &&
                   lk::ReadKnob(app, kNumDrumTracks, 12).name == std::string("DRIVE") && lk::ReadKnob(app, 0, 12).active, "launchkey: page 2 names, also on a drum");
             dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 34.0);
-            check(dk.KnobPage() == 0, "launchkey: the arrow above = knob page 1 again");
+            check(dk.KnobPage() == 0, "launchkey: the arrow ▲ = one page back (1)");
             // Mac test of 2026-12-07: the arrows did nothing. If they switch the device's own knob mode, it reports it on CC 1Eh:
             // the knobs go back to Plugin mode and the app's knob page changes
             sent.clear();
@@ -10114,8 +10114,8 @@ int main(int argc, char** argv) {
                 check(lk::KnobPicture(app, kNumDrumTracks, lk::kEqSlot0 + 3, eqPic) && lk::ReadKnob(app, 0, lk::kEqSlot0 + 1).active,
                       "launchkey: the EQ knobs draw the EQ's curve, also on a drum");
             }
-            dk.Handle(cc(lk::kKnobPageDownCc, 127), app, 36.5);
-            check(!dk.EqMode() && dk.KnobPage() == 1, "launchkey: a knob page arrow leaves the EQ for that page");
+            dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 36.5);
+            check(!dk.EqMode() && dk.KnobPage() == 1, "launchkey: the arrow ▲ goes from the EQ one page back (knobs 2)");
             dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 37.0);
             dk.Handle(cc(lk::kFunctionCc, 127), app, 37.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 37.2);
             check(dk.EqMode(), "launchkey: FUNC twice from knobs 1 = the EQ");
@@ -10195,8 +10195,8 @@ int main(int argc, char** argv) {
             dk.Handle(cc(0x55 + 7, 64 + 1), app, 40.4); dk.Handle(cc(0x55 + 7, 64 + 1), app, 40.45);
             check(sn.edit.start > 0.15f && sn.edit.length < 0.75f && sn.edit.attackMs > 1.0f && sn.edit.attackMs <= 200.0f && sn.edit.keySemi == 2,
                   "launchkey: drum knobs 5-8 = START, LENGTH, ATTACK, KEY (one semitone per detent)");
-            check(lk::ReadKnob(app, app.seqCursorTrack, 7).text == "+2 st" && !lk::HasPicture(app, app.seqCursorTrack, 7) && lk::HasPicture(app, app.seqCursorTrack, 4),
-                  "launchkey: KEY reads +2 st (text alone), START has a bar");
+            check(lk::ReadKnob(app, app.seqCursorTrack, 7).text == "+2 st" && lk::HasPicture(app, app.seqCursorTrack, 7) && lk::HasPicture(app, app.seqCursorTrack, 4),
+                  "launchkey: KEY reads +2 st (a keyboard picture, sem 2026-12-10), START has a bar");
             sn.edit = SampleEdit{};
         }
         app.seqCursorTrack = kSamplerTrackIndex;
@@ -10515,6 +10515,12 @@ int main(int argc, char** argv) {
                       check(!text && !temp, "launchkey scenes screen: the knobs' pictures stay, no pad picture, no text (2026-12-10)"); }
                     for (int i = 0; i < 4; ++i) dk.Handle(cc(lk::kFunctionCc, 127), app, 463.3 + i * 0.01);   // round to KNOBS 1 again (bass: 2 EQ LFO SONG 1)
                     check(dk.KnobPage() == 0 && !dk.LfoPage(), "launchkey scenes screen: FUNC goes round the pages there too");
+                    dk.Handle(cc(lk::kBrowseCc, 127), app, 463.38);
+                    check(dk.KnobPage() == 0 && !dk.SongPage(), "launchkey: the arrow above FUNC does not page the knobs (it is for the SAMPLES browser)");
+                    dk.Handle(cc(lk::kKnobPageUpCc, 127), app, 463.4);
+                    check(dk.SongPage(), "launchkey: the arrow up beside the knobs goes one knob page back (knobs 1 -> SONG, sem 2026-12-10)");
+                    dk.Handle(cc(lk::kFunctionCc, 127), app, 463.45);
+                    check(dk.KnobPage() == 0 && !dk.SongPage() && !dk.LfoPage(), "launchkey: FUNC forward again = knobs 1");
                     {   // the SEQ pad page (approved mockup launchkey_seq v2, 2026-12-09)
                         sent.clear(); dk.Handle(cc(lk::kPageDownCc, 127), app, 463.91);
                         bool tmp = false; for (const Bytes& b : sent) if (b == lk::ShowDisplay(0x21)) tmp = true;
@@ -10605,7 +10611,7 @@ int main(int argc, char** argv) {
             }
             app.seqCursorTrack = static_cast<int>(DrumSlot::Kick);
             sent.clear(); dk.Handle(cc(0x55, 64 + 1), app, 510.0); dk.Update(app, 510.0);
-            check(pictures() == 0 && textShown(), "launchkey picture: a drum's TUNE stays text");
+            check(pictures() == 1, "launchkey picture: a drum's TUNE has its picture (sem 2026-12-10)");
             sent.clear(); dk.Handle(cc(0x55 + 3, 64 + 1), app, 511.0); dk.Update(app, 511.0);
             check(pictures() == 1, "launchkey picture: a drum's DELAY send has its bar");
             for (int t2 = 0; t2 < kNumTracks; ++t2) for (int k = 0; k < lk::kKnobSlots; ++k) {   // every knob of every instrument draws without trouble
@@ -10710,8 +10716,53 @@ int main(int argc, char** argv) {
                 check(!lk::ReadKnob(app, 0, m0 + lk::kMoreNoise).active && lk::ReadKnob(app, 0, m0 + lk::kMoreRevSize).active,
                       "knob pages: a drum has no synth MORE jobs, the master ones still work");
                 lk::Bitmap pic;
-                check(lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreRevSize, pic) && !lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreDlyTime, pic),
-                      "knob pages: REVERB SIZE has a picture, DELAY TIME the text alone");
+                check(lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreRevSize, pic) && lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreDlyTime, pic),
+                      "knob pages: REVERB SIZE and DELAY TIME have pictures");
+                {   // sem 2026-12-10: every knob job has a picture (not a bar alone): synth, chord, sampler, drum
+                    const int tracks[4] = {0, kNumDrumTracks, kChordTrackIndex, kSamplerTrackIndex};
+                    int missing = 0; std::string which;
+                    for (int t2 : tracks) for (int s2 = 0; s2 < lklayout::kSlotCount; ++s2) {
+                        if (!lklayout::ValidSlot(s2) || !lk::ReadKnob(app, t2, s2).active) continue;
+                        lk::Bitmap a; if (!lk::KnobPicture(app, t2, s2, a)) { ++missing; which += " " + std::to_string(t2) + ":" + std::to_string(s2); }
+                    }
+                    check(missing == 0, "knob pictures: every active knob job draws a picture" + which);
+                }
+                {   // sem 2026-12-10: oscillator knobs: ENGINE, OSC WAVE, OSC2 WAVE, OSC2 LEVEL
+                    const int en = m0 + lk::kMoreEngine, ow = m0 + lk::kMoreOscWave, o2 = m0 + lk::kMoreOsc2Wave, ol = m0 + lk::kMoreOsc2Level;
+                    SynthPatch& sp0 = app.EditedPatch(false, 0);
+                    sp0.engineType = SynthEngineType::Subtractive; sp0.waveform = Waveform::Sine; sp0.osc2Wave = Waveform::Sine; sp0.osc2Level = 0.0f;
+                    check(lk::ReadKnob(app, kNumDrumTracks, en).text == "SUBSTR" && lk::ReadKnob(app, kNumDrumTracks, ol).text == "OFF", "osc knobs: ENGINE SUBSTR, OSC2 LEVEL OFF");
+                    lk::TurnKnob(app, kNumDrumTracks, ow, 1); lk::TurnKnob(app, kNumDrumTracks, o2, 1); lk::TurnKnob(app, kNumDrumTracks, ol, 30);
+                    check(app.EditedPatch(false, 0).waveform == Waveform::Triangle && app.EditedPatch(false, 0).osc2Wave == Waveform::Triangle &&
+                          app.EditedPatch(false, 0).osc2Level > 0.2f, "osc knobs: OSC WAVE / OSC2 WAVE next wave, OSC2 LEVEL turns up");
+                    lk::TurnKnob(app, kNumDrumTracks, en, 1);
+                    check(app.EditedPatch(false, 0).engineType == SynthEngineType::FM && !lk::ReadKnob(app, kNumDrumTracks, o2).active, "osc knobs: ENGINE -> FM, no OSC2 there");
+                    lk::TurnKnob(app, kNumDrumTracks, en, 1);
+                    check(app.EditedPatch(false, 0).engineType == SynthEngineType::Wavetable && lk::ReadKnob(app, kNumDrumTracks, ow).active, "osc knobs: WT: OSC WAVE = the wavetable bank");
+                    lk::Bitmap op; check(lk::KnobPicture(app, kNumDrumTracks, en, op) && lk::KnobPicture(app, kNumDrumTracks, ow, op), "osc knobs: pictures");
+                    lk::TurnKnob(app, kNumDrumTracks, en, -1); lk::TurnKnob(app, kNumDrumTracks, en, -1);
+                    check(!lk::ReadKnob(app, 0, en).active, "osc knobs: a drum has none");
+                }
+                {   // EUCLID knobs (sem 2026-12-10): HITS 0 = off, more = EUCLID ON over STEPS (16 at first), ROTATE
+                    const int eh = m0 + lk::kMoreEucHits, es = m0 + lk::kMoreEucSteps, er = m0 + lk::kMoreEucRotate;
+                    lk::EuclidStepsWant() = 16;
+                    app.EuclidMelodyOff(0);
+                    check(lk::ReadKnob(app, 0, eh).text == "OFF" && lk::ReadKnob(app, 0, es).text == "16", "euclid knobs: HITS OFF, STEPS 16 at first");
+                    lk::TurnKnob(app, 0, es, -1);
+                    check(lk::EuclidStepsWant() == 15 && !app.CurrentPattern().tracks[0].euclidOn, "euclid knobs: STEPS while off only sets the next figure");
+                    lk::TurnKnob(app, 0, es, 1);
+                    lk::TurnKnob(app, 0, eh, 1); lk::TurnKnob(app, 0, eh, 1); lk::TurnKnob(app, 0, eh, 1);
+                    const Track& t0 = app.StepTrack(app.CurrentPattern(), 0);
+                    check(t0.euclidOn && t0.euclidHits == 3 && t0.euclidSteps == 16 && lk::ReadKnob(app, 0, eh).text == "3/16", "euclid knobs: HITS turns EUCLID ON, 3 of 16");
+                    lk::TurnKnob(app, 0, er, 1);
+                    check(t0.euclidRotate == 1, "euclid knobs: ROTATE moves the figure one step");
+                    lk::TurnKnob(app, 0, es, -1);
+                    check(t0.euclidSteps == 15 && t0.euclidHits == 3, "euclid knobs: STEPS changes the figure live");
+                    check(lk::KnobPicture(app, 0, eh, pic), "euclid knobs: a ring picture");
+                    for (int i = 0; i < 3; ++i) lk::TurnKnob(app, 0, eh, -1);
+                    check(!t0.euclidOn, "euclid knobs: HITS back to 0 = EUCLID off");
+                    check(!lk::ReadKnob(app, kChordTrackIndex, eh).active && lk::ReadKnob(app, kChordTrackIndex, er).active, "euclid knobs: the chord has ROTATE only");
+                }
             }
             {   // sem 2026-12-09: ARP pages only on CHORD; the Arp button's knobs take the names of the person's ARP page
                 ll::Layouts al; al.list.push_back(ll::NewLayout("ARPS")); al.current = 0;
@@ -10783,6 +10834,30 @@ int main(int argc, char** argv) {
                 dl.Update(app, 2011.1);
                 check(!dl.CustomPads(), "pad pages: STANDARD = the program's own pads again");
                 app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2011.2);
+            }
+            {   // FUNC's own pages (sem 2026-12-10): FUNC goes round them and back, the arrows go round the others
+                ll::Layouts fl; fl.list.push_back(ll::NewLayout("FUNCS")); fl.current = 0;
+                auto& pg0 = fl.list[0].groups[0];
+                pg0[2].func = true; pg0[2].name = "MASTER"; pg0[3].func = true; pg0[3].name = "FX";
+                ll::Layouts fb; fb.Parse(fl.Serialize());
+                check(fb.list[0].groups[0][2].func && fb.list[0].groups[0][3].func && !fb.list[0].groups[0][1].func && ll::FuncRing(fb.list[0], 0).size() == 2,
+                      "func pages: saved and read back");
+                check(static_cast<int>(ll::Ring(fl.list[0], 0).size()) == static_cast<int>(pg0.size()) - 2, "func pages: not in the arrows' ring");
+                ll::G().layouts = fl; ++ll::G().version;
+                app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2012.0);
+                const std::string first = dl.CustomPage() != nullptr ? dl.CustomPage()->name : std::string();
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.1);
+                check(dl.FuncOn() && dl.CustomPage() != nullptr && dl.CustomPage()->name == "MASTER", "func pages: FUNC = the first FUNC page");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.15);
+                check(dl.FuncOn() && dl.CustomPage()->name == "FX", "func pages: FUNC again = the next FUNC page");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.2);
+                check(!dl.FuncOn() && dl.CustomPage() != nullptr && dl.CustomPage()->name == first, "func pages: after the last one FUNC goes back to the arrows' page");
+                const int i0 = dl.CustomIndex(), ringN = static_cast<int>(LaunchkeyDaw::KnobRing(fl.list[0], kNumDrumTracks).size());
+                dl.Handle(cc(lk::kKnobPageDownCc, 127), app, 2012.3);
+                check(!dl.FuncOn() && dl.CustomIndex() == (i0 + 1) % ringN, "func pages: the arrow down goes round the other pages");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2012.4); dl.Handle(cc(lk::kKnobPageDownCc, 127), app, 2012.5);
+                check(!dl.FuncOn() && dl.CustomIndex() == (i0 + 1) % ringN, "func pages: an arrow on a FUNC page goes back to the arrows' page");
+                ll::G().layouts = ll::Layouts{}; ++ll::G().version; dl.Update(app, 2012.6);
             }
             ll::G().layouts.current = -1; dl.Update(app, 2003.0);
             check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");
