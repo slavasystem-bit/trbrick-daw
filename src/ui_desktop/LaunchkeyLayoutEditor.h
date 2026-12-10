@@ -49,6 +49,7 @@ inline const std::vector<Kind>& Kinds() {
         {"MASTER DELAY", {lk::kMoreSlot0 + lk::kMoreDlyTime, lk::kMoreSlot0 + lk::kMoreDlyFdbk, lk::kMoreSlot0 + lk::kMoreDlyTone, lk::kMoreSlot0 + lk::kMoreDlyLevel}},
         {"MASTER REVERB", {lk::kMoreSlot0 + lk::kMoreRevSize, lk::kMoreSlot0 + lk::kMoreRevDamp, lk::kMoreSlot0 + lk::kMoreRevPre, lk::kMoreSlot0 + lk::kMoreRevLevel}},
         {"MORE SOUND", {lk::kMoreSlot0 + lk::kMoreFltDecay, lk::kMoreSlot0 + lk::kMoreNoise, lk::kMoreSlot0 + lk::kMoreUnison, lk::kMoreSlot0 + lk::kMoreWtPos, lk::kMoreSlot0 + lk::kMoreFmRange}},
+        {"EUCLID (THE TRACK'S STEPS)", {lk::kMoreSlot0 + lk::kMoreEucHits, lk::kMoreSlot0 + lk::kMoreEucSteps, lk::kMoreSlot0 + lk::kMoreEucRotate}},
     };
     return k;
 }
@@ -60,6 +61,7 @@ inline int TrackOf(int group, int selected) {
 struct CellRef { int page, knob; };
 // A job the group's instruments have (the drums: no LFO, no chord, none of MORE SOUND; the sampler: of MORE SOUND only FLT DECAY).
 inline bool GroupHas(int group, int slot) {
+    if (lk::IsEuclidSlot(slot)) return true;   // EUCLID: every track (the chord only ROTATE)
     if (group == 1 && ((slot >= lk::kLfoSlot0 && slot < lk::kLfoXSlot0 + lk::kLfoXKnobs) || slot >= lk::kMoreSlot0 + lk::kMoreFltDecay)) return false;
     if (group == 2 && slot > lk::kMoreSlot0 + lk::kMoreFltDecay) return false;
     return true;

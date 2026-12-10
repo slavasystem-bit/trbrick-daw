@@ -10712,6 +10712,26 @@ int main(int argc, char** argv) {
                 lk::Bitmap pic;
                 check(lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreRevSize, pic) && !lk::KnobPicture(app, kNumDrumTracks, m0 + lk::kMoreDlyTime, pic),
                       "knob pages: REVERB SIZE has a picture, DELAY TIME the text alone");
+                {   // EUCLID knobs (sem 2026-12-10): HITS 0 = off, more = EUCLID ON over STEPS (16 at first), ROTATE
+                    const int eh = m0 + lk::kMoreEucHits, es = m0 + lk::kMoreEucSteps, er = m0 + lk::kMoreEucRotate;
+                    lk::EuclidStepsWant() = 16;
+                    app.EuclidMelodyOff(0);
+                    check(lk::ReadKnob(app, 0, eh).text == "OFF" && lk::ReadKnob(app, 0, es).text == "16", "euclid knobs: HITS OFF, STEPS 16 at first");
+                    lk::TurnKnob(app, 0, es, -1);
+                    check(lk::EuclidStepsWant() == 15 && !app.CurrentPattern().tracks[0].euclidOn, "euclid knobs: STEPS while off only sets the next figure");
+                    lk::TurnKnob(app, 0, es, 1);
+                    lk::TurnKnob(app, 0, eh, 1); lk::TurnKnob(app, 0, eh, 1); lk::TurnKnob(app, 0, eh, 1);
+                    const Track& t0 = app.StepTrack(app.CurrentPattern(), 0);
+                    check(t0.euclidOn && t0.euclidHits == 3 && t0.euclidSteps == 16 && lk::ReadKnob(app, 0, eh).text == "3/16", "euclid knobs: HITS turns EUCLID ON, 3 of 16");
+                    lk::TurnKnob(app, 0, er, 1);
+                    check(t0.euclidRotate == 1, "euclid knobs: ROTATE moves the figure one step");
+                    lk::TurnKnob(app, 0, es, -1);
+                    check(t0.euclidSteps == 15 && t0.euclidHits == 3, "euclid knobs: STEPS changes the figure live");
+                    check(lk::KnobPicture(app, 0, eh, pic), "euclid knobs: a ring picture");
+                    for (int i = 0; i < 3; ++i) lk::TurnKnob(app, 0, eh, -1);
+                    check(!t0.euclidOn, "euclid knobs: HITS back to 0 = EUCLID off");
+                    check(!lk::ReadKnob(app, kChordTrackIndex, eh).active && lk::ReadKnob(app, kChordTrackIndex, er).active, "euclid knobs: the chord has ROTATE only");
+                }
             }
             {   // sem 2026-12-09: ARP pages only on CHORD; the Arp button's knobs take the names of the person's ARP page
                 ll::Layouts al; al.list.push_back(ll::NewLayout("ARPS")); al.current = 0;

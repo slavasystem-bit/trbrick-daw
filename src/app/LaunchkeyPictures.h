@@ -3,6 +3,7 @@
 // the knob's value every time it turns, like the filter curve. Area below the top line: rows kPicTop..kPicBottom. Sketches of what
 // the sound does, not measurements. No AppState here (the values come in), so t8_selftest and the mockup tool can draw them.
 #include "app/LaunchkeyBitmap.h"
+#include "core/Euclid.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -193,6 +194,20 @@ inline void DrawSamplePic(Bitmap& bm, float start, float length, float attackN, 
     if (which == 0) bm.VLine(s + 1, kPicTop, kPicBottom);
     if (which == 1) bm.VLine(e - 1, kPicTop, kPicBottom);
     if (a > s) { bm.Line(s, mid + h, a, mid - h); if (which == 2) bm.Line(s + 1, mid + h, a + 1, mid - h); }
+}
+
+// EUCLID: the figure as a ring of `steps` dots, a hit filled, step 1 at the top (marked by a tick), going clockwise.
+inline void DrawEuclidPic(Bitmap& bm, int hits, int steps, int rotate) {
+    using namespace pic_detail;
+    steps = std::clamp(steps, 1, 32);
+    const std::vector<bool> fig = RotatePattern(EuclidPattern(std::clamp(hits, 0, steps), steps), rotate);
+    const int cx = kScreenW / 2, cy = Mid() + 1, r = (kPicBottom - kPicTop) / 2 - 4;
+    bm.VLine(cx, cy - r - 4, cy - r - 2);
+    for (int s = 0; s < steps; ++s) {
+        const float a = 2.0f * kPi * static_cast<float>(s) / static_cast<float>(steps) - kPi / 2.0f;
+        const int x = static_cast<int>(std::lround(cx + r * std::cos(a))), y = static_cast<int>(std::lround(cy + r * std::sin(a)));
+        if (fig[static_cast<size_t>(s)]) Circle(bm, x, y, 2, true); else bm.Set(x, y);
+    }
 }
 
 } // namespace t8::lk

@@ -203,16 +203,22 @@ static_assert(lklayout::kBaseSlots == lkscreens::kSeqSlot0 && lklayout::kMoreSlo
 // LEVEL); the instrument's FILTER DECAY, NOISE, UNISON, WT POSITION (wavetable), FM RANGE (FM). Ranges of the FX tab / sound panel.
 constexpr int kMoreSlot0 = lkscreens::kMoreSlot0, kMoreKnobs = lkscreens::kMoreSlots;
 enum MoreKnob { kMoreVolume, kMoreDrive, kMoreFilter, kMoreDlyTime, kMoreDlyFdbk, kMoreDlyTone, kMoreDlyLevel,
-                kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange };
+                kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange,
+                kMoreEucHits, kMoreEucSteps, kMoreEucRotate };
 inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs; }
 // A MORE job of the whole project (master / MASTER FX): its own sound undo step, no instrument tab.
 inline bool IsProjectSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 <= kMoreRevLevel; }
+// EUCLID of the selected track (sem, 2026-12-10): HITS (0 = off, more = EUCLID ON), STEPS, ROTATE. Their own undo steps (AppState).
+inline bool IsEuclidSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreEucHits; }
+// STEPS while EUCLID is off: the figure the next HITS turn starts with (16 = one bar, sem 2026-12-10).
+inline int& EuclidStepsWant() { static int s = 16; return s; }
 inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
 inline bool IsSongSlot(int k) { return k >= kSongSlot0 && k < kSongSlot0 + kSongKnobs; }
 inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
 // A list knob (one entry per few detents, like the ARP lists): SHAPE, TARGET, KEY, SCALE.
 inline bool IsListSlot(int k) {
-    return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3 || k == kMoreSlot0 + kMoreDlyTime || k == kMoreSlot0 + kMoreUnison;
+    return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3 || k == kMoreSlot0 + kMoreDlyTime || k == kMoreSlot0 + kMoreUnison ||
+           IsEuclidSlot(k);
 }
 constexpr int kArpCc = 0x49;   // the Arp button: the reference's feature control (needs FeatureControls() on); unchecked on a Mini
 inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
@@ -226,7 +232,7 @@ inline KnobOwner OwnerOf(int track) {
 // The instrument block's tab that shows knob slot `k` (ContextPanel's tab names): the DAW follows the Launchkey (the person's map,
 // 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
 inline const char* PanelTabFor(KnobOwner o, int k) {
-    if (IsSongSlot(k) || IsProjectSlot(k)) return "";   // the header's BPM / SWING / KEY, the master: no instrument tab
+    if (IsSongSlot(k) || IsProjectSlot(k) || IsEuclidSlot(k)) return "";   // the header's BPM / SWING / KEY, the master, EUCLID: no instrument tab
     if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
     if ((k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) || (k == kLfoXSlot0 + 5 && o == KnobOwner::Sampler)) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
@@ -400,7 +406,7 @@ inline bool TurnExtra(AppState& app, int track, int k, int delta) {
 inline Knob ReadMore(AppState& app, int track, int k) {
     static const char* kNames[kMoreKnobs] = {"MASTER VOL", "MASTER DRV", "LIVE FILTER", "DELAY TIME", "DELAY FDBK", "DELAY TONE",
                                              "DELAY LEVEL", "REVERB SIZE", "REVERB DAMP", "REVERB PRE", "REVERB LVL", "FLT DECAY",
-                                             "NOISE", "UNISON", "WT POS", "FM RANGE"};
+                                             "NOISE", "UNISON", "WT POS", "FM RANGE", "EUC HITS", "EUC STEPS", "EUC ROTATE"};
     const int i = std::clamp(k - kMoreSlot0, 0, kMoreKnobs - 1);
     Knob r;
     r.name = kNames[i];
@@ -429,6 +435,18 @@ inline Knob ReadMore(AppState& app, int track, int k) {
         case kMoreRevDamp: r.norm = fx.reverbDamp; r.text = Pct(fx.reverbDamp); return r;
         case kMoreRevPre: r.norm = fx.reverbPreMs / 120.0f; std::snprintf(b, sizeof b, "%d ms", static_cast<int>(fx.reverbPreMs + 0.5f)); r.text = b; return r;
         case kMoreRevLevel: r.norm = fx.reverbLevel; r.text = Pct(fx.reverbLevel); return r;
+        case kMoreEucHits: case kMoreEucSteps: case kMoreEucRotate: {   // the selected track's EUCLID (not the chord's: only ROTATE)
+            const Track& t = app.StepTrack(app.CurrentPattern(), std::clamp(track, 0, kNumTracks - 1));
+            const bool chord = t.type == TrackType::Chord;
+            const int steps = t.euclidOn ? std::max<int>(1, t.euclidSteps) : EuclidStepsWant();
+            if (i == kMoreEucHits) { r.active = !chord; r.norm = t.euclidOn ? t.euclidHits / static_cast<float>(steps) : 0.0f;
+                                     r.text = t.euclidOn ? std::to_string(t.euclidHits) + "/" + std::to_string(steps) : std::string("OFF"); }
+            else if (i == kMoreEucSteps) { r.active = !chord; r.norm = (steps - 1) / 31.0f; r.text = std::to_string(steps); }
+            else if (t.euclidOn) { r.norm = steps > 1 ? 0.5f + 0.5f * t.euclidRotate / static_cast<float>(steps - 1) : 0.5f;
+                                   r.text = (t.euclidRotate > 0 ? "+" : "") + std::to_string(t.euclidRotate); }
+            else { r.norm = 0.5f; r.text = "< >"; }   // EUCLID off: each turn slides the whole track one step round
+            return r;
+        }
         default: break;
     }
     // the instrument's: a synth / the chord (the sampler only FLT DECAY; the drums none)
@@ -464,6 +482,21 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
         return true;
     }
     if (i == kMoreVolume) { desktop::SetMasterVolume(app, n * 1.2f); return true; }
+    if (IsEuclidSlot(k)) {   // one step per call (IsListSlot); AppState pushes the undo steps (a run of turns = one)
+        const int ti = std::clamp(track, 0, kNumTracks - 1);
+        const Track& t = app.StepTrack(app.CurrentPattern(), ti);
+        const int steps = t.euclidOn ? std::max<int>(1, t.euclidSteps) : EuclidStepsWant();
+        const int hits = t.euclidOn ? t.euclidHits : 0, rot = t.euclidOn ? t.euclidRotate : 0;
+        if (i == kMoreEucHits) {
+            const int h = std::clamp(hits + dir, 0, steps);
+            if (h == 0) app.EuclidMelodyOff(ti); else if (h != hits) app.EuclidMelodyOn(ti, h, steps, rot);
+        } else if (i == kMoreEucSteps) {
+            const int s = std::clamp(steps + dir, 1, 32);
+            if (t.euclidOn) app.EuclidMelodyOn(ti, std::min(hits, s), s, std::clamp(rot, -(s - 1), s - 1)); else EuclidStepsWant() = s;
+        } else if (t.euclidOn) app.EuclidMelodyOn(ti, hits, steps, std::clamp(rot + dir, -(steps - 1), steps - 1));
+        else app.RotateTrack(ti, dir);
+        return true;
+    }
     if (IsProjectSlot(k)) {
         app.PushSoundUndo();
         FxSettings& fx = app.project.fx;
@@ -644,6 +677,14 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
         const std::string mnm = KnobName(k, drumLk, kn.name);
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, mnm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
         const int i = k - kMoreSlot0;
+        if (IsEuclidSlot(k)) {   // the figure as a ring of steps, the hits filled
+            const Track& t = app.StepTrack(app.CurrentPattern(), track);
+            bm.Clear();
+            DrawHeader(bm, mnm, kn.text);
+            if (t.euclidOn) DrawEuclidPic(bm, t.euclidHits, std::max<int>(1, t.euclidSteps), t.euclidRotate);
+            else DrawEuclidPic(bm, 0, EuclidStepsWant(), 0);
+            return true;
+        }
         if (IsListSlot(k)) return false;
         bm.Clear();
         DrawHeader(bm, mnm, kn.text);
@@ -1224,7 +1265,7 @@ public:
             peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
-                if (!lk::IsProjectSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
+                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
                 else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE, DELAY TIME, UNISON: one entry per 3 detents, like the ARP lists
