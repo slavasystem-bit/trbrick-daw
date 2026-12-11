@@ -275,7 +275,7 @@ void HeaderPanel::Draw(AppState& app) {
         ValueSpec sp; sp.lo = 1.0f; sp.hi = static_cast<float>(kMaxSteps); sp.step = 0.2f; sp.wheel = 1.0f; sp.def = 16.0f; sp.integer = true;
         const ValueResult r = ValueField("##len", &lenF, sp, 54);
         if (r.changed) { lenEditing = true; lenEditVal = std::clamp(static_cast<int>(lenF + 0.5f), 1, kMaxSteps); }
-        if (r.finished && lenEditing) { lenEditing = false; app.SetPatternLength(lenEditVal); }   // SetPatternLength takes the undo step
+        if (r.finished && lenEditing) { lenEditing = false; app.SetPatternLength(lenEditVal, r.started); }   // a wheel notch / arrow key (starts and ends at once): one run, like the Launchkey's LEN   // SetPatternLength takes the undo step
     }
     if (ImGui::IsItemHovered()) {
         Pattern lp = pat; lp.masterLength = lenEditing ? lenEditVal : pat.masterLength;

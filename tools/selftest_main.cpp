@@ -10795,6 +10795,21 @@ int main(int argc, char** argv) {
                     check(app.CurrentPattern().masterLength == 32 && !lk::SceneLenWant().pending, "length knobs: LEN applied once the knob rests");
                     app.Undo();
                     check(app.CurrentPattern().masterLength == 16, "length knobs: LEN is one undo step");
+                    {   // sem 2026-12-11: LEN 16 -> 17 -> ... -> 32 in small steps = the same two copies as one jump (the knob, the field's wheel)
+                        Pattern& rp = app.CurrentPattern();
+                        Track& rt = rp.tracks[0];
+                        const bool was = rt.useOwnLength; rt.useOwnLength = false;
+                        for (int i = 0; i < kMaxSteps; ++i) rt.steps[static_cast<size_t>(i)].active = i < 16 && (i % 5 == 0);
+                        const size_t u0 = app.undoStack.size();
+                        for (int L = 17; L <= 32; ++L) app.SetPatternLength(L, true);
+                        bool tiled = rp.masterLength == 32;
+                        for (int i = 16; i < 32; ++i) tiled = tiled && rt.steps[static_cast<size_t>(i)].active == rt.steps[static_cast<size_t>(i - 16)].active;
+                        check(tiled, "LEN run: 16 -> 32 one step at a time repeats the first bar once (no copies of in-between lengths)");
+                        check(app.undoStack.size() == u0 + 1, "LEN run: the whole run is one undo step");
+                        app.Undo();
+                        check(rp.masterLength == 16 && !rt.steps[20].active, "LEN run: undo brings back 16 steps and the empty second bar");
+                        rt.useOwnLength = was;
+                    }
                 }
             }
             {   // sem 2026-12-09: ARP pages only on CHORD; the Arp button's knobs take the names of the person's ARP page
