@@ -210,13 +210,21 @@ static_assert(lklayout::kBaseSlots == lkscreens::kSeqSlot0 && lklayout::kMoreSlo
 constexpr int kMoreSlot0 = lkscreens::kMoreSlot0, kMoreKnobs = lkscreens::kMoreSlots;
 enum MoreKnob { kMoreVolume, kMoreDrive, kMoreFilter, kMoreDlyTime, kMoreDlyFdbk, kMoreDlyTone, kMoreDlyLevel,
                 kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange,
-                kMoreEucHits, kMoreEucSteps, kMoreEucRotate, kMoreEngine, kMoreOscWave, kMoreOsc2Wave, kMoreOsc2Level };
+                kMoreEucHits, kMoreEucSteps, kMoreEucRotate, kMoreEngine, kMoreOscWave, kMoreOsc2Wave, kMoreOsc2Level, kMoreTrackLen, kMoreSceneLen };
 inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs; }
 // A MORE job of the whole project (master / MASTER FX): its own sound undo step, no instrument tab.
 inline bool IsProjectSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 <= kMoreRevLevel; }
 // EUCLID of the selected track (sem, 2026-12-10): HITS (0 = off, more = EUCLID ON), STEPS, ROTATE. Their own undo steps (AppState).
 inline bool IsEuclidSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreEucHits && k - kMoreSlot0 <= kMoreEucRotate; }
 // STEPS while EUCLID is off: the figure the next HITS turn starts with (16 = one bar, sem 2026-12-10).
+// LENGTH of the selected track in steps (sem 2026-12-11, «саме довжину доріжки»): the TRACK panel's STEPS / the SEQ page's FUNC
+// LENGTH. 1 step per detent; the first turn gives the track its own length (from the scene's). The caller's pattern undo covers it.
+inline bool IsTrackLenSlot(int k) { return k == kMoreSlot0 + kMoreTrackLen; }
+// LEN of the whole scene (sem 2026-12-11, «довжина загальна»): the header's LEN. Like the header field it is applied once the knob
+// rests (LaunchkeyDaw::ApplySceneLen -> SetPatternLength: growing repeats the steps, one undo step), so the turn only moves a wish.
+inline bool IsSceneLenSlot(int k) { return k == kMoreSlot0 + kMoreSceneLen; }
+struct SceneLenWish { int scene = -1, len = 16; bool pending = false; };
+inline SceneLenWish& SceneLenWant() { static SceneLenWish w; return w; }
 inline int& EuclidStepsWant() { static int s = 16; return s; }
 inline bool IsLfoXSlot(int k) { return k >= kLfoXSlot0 && k < kLfoXSlot0 + kLfoXKnobs; }
 inline bool IsSongSlot(int k) { return k >= kSongSlot0 && k < kSongSlot0 + kSongKnobs; }
@@ -238,7 +246,7 @@ inline KnobOwner OwnerOf(int track) {
 // The instrument block's tab that shows knob slot `k` (ContextPanel's tab names): the DAW follows the Launchkey (the person's map,
 // 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
 inline const char* PanelTabFor(KnobOwner o, int k) {
-    if (IsSongSlot(k) || IsProjectSlot(k) || IsEuclidSlot(k)) return "";   // the header's BPM / SWING / KEY, the master, EUCLID: no instrument tab
+    if (IsSongSlot(k) || IsProjectSlot(k) || IsEuclidSlot(k) || IsTrackLenSlot(k) || IsSceneLenSlot(k)) return "";   // the header's BPM / SWING / KEY, the master, EUCLID: no instrument tab
     if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
     if ((k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) || (k == kLfoXSlot0 + 5 && o == KnobOwner::Sampler)) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
@@ -413,7 +421,7 @@ inline Knob ReadMore(AppState& app, int track, int k) {
     static const char* kNames[kMoreKnobs] = {"MASTER VOL", "MASTER DRV", "LIVE FILTER", "DELAY TIME", "DELAY FDBK", "DELAY TONE",
                                              "DELAY LEVEL", "REVERB SIZE", "REVERB DAMP", "REVERB PRE", "REVERB LVL", "FLT DECAY",
                                              "NOISE", "UNISON", "WT POS", "FM RANGE", "EUC HITS", "EUC STEPS", "EUC ROTATE",
-                                             "ENGINE", "OSC WAVE", "OSC2 WAVE", "OSC2 LEVEL"};
+                                             "ENGINE", "OSC WAVE", "OSC2 WAVE", "OSC2 LEVEL", "STEPS", "LEN"};
     const int i = std::clamp(k - kMoreSlot0, 0, kMoreKnobs - 1);
     Knob r;
     r.name = kNames[i];
@@ -452,6 +460,21 @@ inline Knob ReadMore(AppState& app, int track, int k) {
             else if (t.euclidOn) { r.norm = steps > 1 ? 0.5f + 0.5f * t.euclidRotate / static_cast<float>(steps - 1) : 0.5f;
                                    r.text = (t.euclidRotate > 0 ? "+" : "") + std::to_string(t.euclidRotate); }
             else { r.norm = 0.5f; r.text = "< >"; }   // EUCLID off: each turn slides the whole track one step round
+            return r;
+        }
+        case kMoreTrackLen: {   // the selected track's loop in steps (own or the scene's)
+            const Pattern& pat = app.CurrentPattern();
+            const Track& t = app.StepTrack(pat, std::clamp(track, 0, kNumTracks - 1));
+            const int len = std::clamp(TrackLoopSteps(t, pat), 1, kMaxSteps);
+            r.norm = (len - 1) / static_cast<float>(kMaxSteps - 1);
+            r.text = (t.useOwnLength ? std::string() : std::string("SCENE ")) + std::to_string(len);
+            return r;
+        }
+        case kMoreSceneLen: {   // the scene's LEN (the wish while the knob turns)
+            const SceneLenWish& w = SceneLenWant();
+            const int len = std::clamp(w.pending && w.scene == app.project.currentPattern ? w.len : app.CurrentPattern().masterLength, 1, kMaxSteps);
+            r.norm = (len - 1) / static_cast<float>(kMaxSteps - 1);
+            r.text = std::to_string(len);
             return r;
         }
         default: break;
@@ -498,6 +521,19 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
         return true;
     }
     if (i == kMoreVolume) { desktop::SetMasterVolume(app, n * 1.2f); return true; }
+    if (IsSceneLenSlot(k)) {   // 1 step per detent; applied once the knob rests (LaunchkeyDaw::ApplySceneLen)
+        SceneLenWish& w = SceneLenWant();
+        const int cur = w.pending && w.scene == app.project.currentPattern ? w.len : app.CurrentPattern().masterLength;
+        w.scene = app.project.currentPattern; w.len = std::clamp(cur + delta, 1, kMaxSteps); w.pending = true;
+        return true;
+    }
+    if (IsTrackLenSlot(k)) {   // 1 step per detent, like the SEQ page's FUNC LENGTH
+        Pattern& pat = app.CurrentPattern();
+        Track& t = app.StepTrack(pat, std::clamp(track, 0, kNumTracks - 1));
+        if (!t.useOwnLength) { t.length = std::clamp(TrackLoopSteps(t, pat), 1, kMaxSteps); t.useOwnLength = true; }
+        t.length = std::clamp(t.length + delta, 1, kMaxSteps);
+        return true;
+    }
     if (IsEuclidSlot(k)) {   // one step per call (IsListSlot); AppState pushes the undo steps (a run of turns = one)
         const int ti = std::clamp(track, 0, kNumTracks - 1);
         const Track& t = app.StepTrack(app.CurrentPattern(), ti);
@@ -706,6 +742,19 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
             DrawHeader(bm, mnm, kn.text);
             if (t.euclidOn) DrawEuclidPic(bm, t.euclidHits, std::max<int>(1, t.euclidSteps), t.euclidRotate);
             else DrawEuclidPic(bm, 0, EuclidStepsWant(), 0);
+            return true;
+        }
+        if (IsTrackLenSlot(k)) {   // the steps of the loop, 4 rows of 16
+            const Pattern& pat = app.CurrentPattern();
+            bm.Clear();
+            DrawHeader(bm, mnm, kn.text);
+            DrawLengthPic(bm, TrackLoopSteps(app.StepTrack(pat, track), pat));
+            return true;
+        }
+        if (IsSceneLenSlot(k)) {   // the same steps picture, the scene's LEN
+            bm.Clear();
+            DrawHeader(bm, mnm, kn.text);
+            DrawLengthPic(bm, 1 + static_cast<int>(std::lround(kn.norm * (kMaxSteps - 1))));
             return true;
         }
         bm.Clear();
@@ -1431,7 +1480,7 @@ public:
             peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
-                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
+                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && !lk::IsSceneLenSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
                 else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE, DELAY TIME, UNISON: one entry per 3 detents, like the ARP lists
@@ -1686,6 +1735,7 @@ public:
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
         FollowTrack(app);
         ApplyHumanize(app, now);         // the SEQ page's HUMANIZE knob, once it rests
+        ApplySceneLen(app, now);         // the SCENE LEN knob, once it rests
         if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
         if (BrowseOn()) { UpdateBrowse(app, now); return; }   // the SAMPLES browser: its list and its pads
         if (browseShown_) {   // just closed: the usual screen and pads come back
@@ -2185,6 +2235,13 @@ public:
         st.note = static_cast<int8_t>(lastKeyNote_);
         st.vel = static_cast<uint8_t>(std::clamp(vel, 1, 127)); st.accent = false; st.ghost = false;
         app.SetStatus("LAUNCHKEY SEQ: STEP " + std::to_string(seqHeld_ + 1) + " = " + lk::NoteText(lastKeyNote_));
+    }
+    // SCENE LEN once the knob rests, like the header's LEN field (one undo step, growing repeats the steps). Under the scene lock.
+    void ApplySceneLen(AppState& app, double now) {
+        lk::SceneLenWish& w = lk::SceneLenWant();
+        if (!w.pending || now - knobAt_ < 0.5) return;
+        w.pending = false;
+        if (w.scene == app.project.currentPattern) app.SetPatternLength(w.len);
     }
     // HUMANIZE once the knob rests. Under the scene lock.
     void ApplyHumanize(AppState& app, double now) {

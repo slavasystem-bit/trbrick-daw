@@ -212,6 +212,17 @@ inline void DrawEuclidPic(Bitmap& bm, int hits, int steps, int rotate) {
     }
 }
 
+// LENGTH: the track's loop as 4 rows of 16 steps (64 = the most), the steps it plays filled, the rest a dot.
+inline void DrawLengthPic(Bitmap& bm, int len) {
+    len = std::clamp(len, 1, 64);
+    const int top = kPicTop + 2, cellW = kScreenW / 16, cellH = (kPicBottom - top + 1) / 4;
+    for (int s = 0; s < 64; ++s) {
+        const int x = (s % 16) * cellW, y = top + (s / 16) * cellH;
+        if (s < len) bm.Fill(x + 1, y + 1, x + cellW - 2, y + cellH - 3);
+        else bm.Set(x + cellW / 2, y + cellH / 2 - 1);
+    }
+}
+
 // ---- More live pictures (sem 2026-12-10: every knob gets a picture) ----
 
 // TUNE: the wave gets more cycles the higher the pitch (-24..+24 st = 1..7 cycles); the middle (0 st) dotted for reference.

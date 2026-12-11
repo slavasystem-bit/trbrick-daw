@@ -10763,6 +10763,26 @@ int main(int argc, char** argv) {
                     check(!t0.euclidOn, "euclid knobs: HITS back to 0 = EUCLID off");
                     check(!lk::ReadKnob(app, kChordTrackIndex, eh).active && lk::ReadKnob(app, kChordTrackIndex, er).active, "euclid knobs: the chord has ROTATE only");
                 }
+                {   // LENGTH knobs (sem 2026-12-11): STEPS = the selected track's own length, LEN = the scene's (applied once the knob rests)
+                    const int tl = m0 + lk::kMoreTrackLen, sl = m0 + lk::kMoreSceneLen;
+                    Pattern& lp = app.CurrentPattern();
+                    Track& lt = app.StepTrack(lp, 1);
+                    lt.useOwnLength = false; lp.masterLength = 16;
+                    check(lk::ReadKnob(app, 1, tl).text == "SCENE 16" && lk::ReadKnob(app, 1, sl).text == "16", "length knobs: follow the scene at first");
+                    lk::TurnKnob(app, 1, tl, -4);
+                    check(lt.useOwnLength && lt.length == 12 && lk::ReadKnob(app, 1, tl).text == "12", "length knobs: STEPS gives the track its own length");
+                    lk::TurnKnob(app, 1, tl, -40);
+                    check(lt.length == 1, "length knobs: STEPS stops at 1");
+                    lt.useOwnLength = false;
+                    lk::TurnKnob(app, 1, sl, 16);
+                    check(lp.masterLength == 16 && lk::ReadKnob(app, 1, sl).text == "32", "length knobs: LEN turns a wish, the scene waits");
+                    check(lk::KnobPicture(app, 1, tl, pic) && lk::KnobPicture(app, 1, sl, pic), "length knobs: steps pictures");
+                    check(!*lk::PanelTabFor(lk::OwnerOf(1), tl) && !*lk::PanelTabFor(lk::OwnerOf(1), sl), "length knobs: no instrument tab");
+                    dl.Update(app, 2004.95);
+                    check(app.CurrentPattern().masterLength == 32 && !lk::SceneLenWant().pending, "length knobs: LEN applied once the knob rests");
+                    app.Undo();
+                    check(app.CurrentPattern().masterLength == 16, "length knobs: LEN is one undo step");
+                }
             }
             {   // sem 2026-12-09: ARP pages only on CHORD; the Arp button's knobs take the names of the person's ARP page
                 ll::Layouts al; al.list.push_back(ll::NewLayout("ARPS")); al.current = 0;
