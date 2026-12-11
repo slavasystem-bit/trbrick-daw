@@ -2706,15 +2706,34 @@ public:
         pat.masterLength = newLen;
     }
 
-    void SetPatternLength(int newLen) {
+    // A run of LEN changes (sem 2026-12-11: the Launchkey's LEN knob, the field's wheel notches / arrow keys, each applied on
+    // its own): 16 -> 17 -> ... -> 32 must give the same two copies as one jump 16 -> 32, not a copy of every in-between length.
+    // So with `run` (one notch / detent of a gesture that goes on) a change within 3 s of the last one, on the same scene, with no
+    // other undo step since, starts again from the steps and the length the run began with (one undo step for the whole run).
+    struct LenRun { int scene = -1, baseLen = 16, wroteLen = 0; size_t undoCount = 0; uint64_t undoSerial = 0;
+                    std::chrono::steady_clock::time_point at{}; std::array<std::array<Step, kMaxSteps>, kNumTracks> steps{}; };
+    LenRun lenRun_;
+    void SetPatternLength(int newLen, bool run = false) {
         Pattern& pat = CurrentPattern();
         newLen = std::clamp(newLen, 1, kMaxSteps);
         const int oldLen = std::max(1, pat.masterLength);
         if (newLen == oldLen) return;
-        PushUndo();
+        const auto now = std::chrono::steady_clock::now();
+        const bool sameRun = run && lenRun_.scene == project.currentPattern && lenRun_.wroteLen == pat.masterLength && !undoStack.empty() &&
+                             undoStack.size() == lenRun_.undoCount && undoStack.back().serial == lenRun_.undoSerial && now - lenRun_.at < std::chrono::seconds(3);
+        if (sameRun) {   // back to where the run began, then one resize from there
+            for (int ti = 0; ti < kNumTracks; ++ti) pat.tracks[static_cast<size_t>(ti)].steps = lenRun_.steps[static_cast<size_t>(ti)];
+            pat.masterLength = lenRun_.baseLen;
+        } else {
+            PushUndo();
+            lenRun_.scene = project.currentPattern; lenRun_.baseLen = oldLen;
+            for (int ti = 0; ti < kNumTracks; ++ti) lenRun_.steps[static_cast<size_t>(ti)] = pat.tracks[static_cast<size_t>(ti)].steps;
+            lenRun_.undoCount = undoStack.size(); lenRun_.undoSerial = undoStack.empty() ? 0 : undoStack.back().serial;
+        }
         ResizeSceneNoUndo(pat, newLen);
+        lenRun_.wroteLen = pat.masterLength; lenRun_.at = now;
         SyncMixer(pat);
-        SetStatus("LEN " + std::to_string(oldLen) + " -> " + std::to_string(newLen) + (newLen > oldLen ? " (REPEATED)" : ""));
+        SetStatus("LEN " + std::to_string(lenRun_.baseLen) + " -> " + std::to_string(newLen) + (newLen > lenRun_.baseLen ? " (REPEATED)" : ""));
     }
 
     // ---- Drum "swap" (live-performance feature) ----------------------------

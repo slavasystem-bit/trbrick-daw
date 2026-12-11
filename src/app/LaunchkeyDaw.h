@@ -2253,9 +2253,9 @@ public:
     // SCENE LEN once the knob rests, like the header's LEN field (one undo step, growing repeats the steps). Under the scene lock.
     void ApplySceneLen(AppState& app, double now) {
         lk::SceneLenWish& w = lk::SceneLenWant();
-        if (!w.pending || now - knobAt_ < 0.5) return;
+        if (!w.pending || now - knobAt_ < 0.25) return;   // AppState makes a run of LEN changes one resize from where it began
         w.pending = false;
-        if (w.scene == app.project.currentPattern) app.SetPatternLength(w.len);
+        if (w.scene == app.project.currentPattern) app.SetPatternLength(w.len, true);
     }
     // HUMANIZE once the knob rests. Under the scene lock.
     void ApplyHumanize(AppState& app, double now) {
