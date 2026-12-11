@@ -23,17 +23,20 @@
 
 namespace t8::lklayout {
 
-constexpr int kGroups = 3;        // 0 synths + chord, 1 the six drums, 2 the sampler
+constexpr int kGroups = 4;        // 0 synths + chord, 1 the six drums, 2 the sampler, 3 SAMPLES: the browser's knobs (sem 2026-12-11)
 constexpr int kMaxPages = 8;
 constexpr int kMaxLayouts = 8;
 constexpr int kKnobs = 8;
 constexpr int kBaseSlots = 42;    // = lkscreens::kSeqSlot0: the knob slots of the program's own pages
-constexpr int kMoreSlot0 = 53, kMoreSlots = 25;   // = lkscreens::kMoreSlot0 / kMoreSlots
+constexpr int kMoreSlot0 = 53, kMoreSlots = 33;   // = lkscreens::kMoreSlot0 / kMoreSlots
 constexpr int kSlotCount = kMoreSlot0 + kMoreSlots;   // slot numbers below this; ValidSlot says which a page can hold
 inline bool ValidSlot(int s) { return (s >= 0 && s < kBaseSlots) || (s >= kMoreSlot0 && s < kSlotCount); }
 constexpr int kNameMax = 12;      // letters of a knob or page name
 
-inline const char* GroupName(int g) { return g == 1 ? "DRUMS" : g == 2 ? "SAMPLER" : "SYNTHS + CHORD"; }
+inline const char* GroupName(int g) { return g == 1 ? "DRUMS" : g == 2 ? "SAMPLER" : g == 3 ? "SAMPLES" : "SYNTHS + CHORD"; }
+// The SAMPLES browser's knob jobs (MORE slots, = lk::kMoreSlot0 + kMoreBrFiles ...): FILES, TYPE, SOURCE; then the sample's MODE,
+// ROOT, START, LENGTH, DIRECTION (approved mockup launchkey_samples_pages, sem 2026-12-11).
+constexpr int kBrowseSlot0 = kMoreSlot0 + 25, kSampleSlot0 = kMoreSlot0 + 28;
 
 struct Cell {
     int slot = -1;        // -1 = empty
@@ -59,6 +62,8 @@ enum class PadKind : uint8_t {
     RecMidi, Lfo, PresetList, NextSound, Fill, NextFill, Riser, NextRiser, Stutter, Drop, PlayStop, Undo, Redo, Apply,
     KnobPage,                     // arg = the knob page in the FUNC ring (0..7)
     LayoutPick,                   // arg = the layout (0..7)
+    // the SAMPLES page (sem 2026-12-11): the browser's HEAR, AUTO, TAKE, FAVOURITE, CLOSE; the sample's SLICES, FIT TO, LAY OUT
+    BrowseHear, BrowseAuto, BrowseTake, BrowseFav, BrowseClose, Slices, FitTo, LayOut,
     Count
 };
 inline bool PadHasArg(PadKind k) { return k == PadKind::Select || k == PadKind::Mute || k == PadKind::Solo || k == PadKind::Scene || k == PadKind::Chords || k == PadKind::KnobPage || k == PadKind::LayoutPick; }
@@ -84,8 +89,9 @@ struct PadPage {
     std::string name;
     bool hidden = false;  // ▲ / ▼ skip it
     bool seq = false;     // the SEQ page: 16 steps of the selected instrument (its pads are not jobs)
+    bool samples = false; // the SAMPLES page: the pads while the browser is open (▶ above FUNC), not in the ▲ / ▼ ring
     std::array<Pad, kPads> pads{};
-    bool operator==(const PadPage& o) const { return name == o.name && hidden == o.hidden && seq == o.seq && pads == o.pads; }
+    bool operator==(const PadPage& o) const { return name == o.name && hidden == o.hidden && seq == o.seq && samples == o.samples && pads == o.pads; }
 };
 inline Pad MakePad(PadKind k, int arg = 0) { Pad p; p.kind = k; p.arg = PadHasArg(k) ? std::clamp(arg, 0, PadArgCount(k) - 1) : 0; return p; }
 // The program's own pad pages as jobs (what the first change starts from): the instruments (6 drums on top, 5 more below; top 7 / 8
@@ -103,8 +109,20 @@ inline std::vector<PadPage> StandardPadPages() {
 }
 inline std::vector<int> PadRing(const std::vector<PadPage>& pages) {
     std::vector<int> r;
-    for (size_t i = 0; i < pages.size(); ++i) if (!pages[i].hidden) r.push_back(static_cast<int>(i));
+    for (size_t i = 0; i < pages.size(); ++i) if (!pages[i].hidden && !pages[i].samples) r.push_back(static_cast<int>(i));
     return r;
+}
+// The program's own SAMPLES page (approved mockup): top SLICES, FIT TO, LAY OUT ... CLOSE on 8; bottom HEAR, AUTO, TAKE, FAVOURITE.
+inline PadPage StandardSamplesPage() {
+    PadPage p; p.name = "SAMPLES"; p.samples = true;
+    p.pads[0] = MakePad(PadKind::Slices); p.pads[1] = MakePad(PadKind::FitTo); p.pads[2] = MakePad(PadKind::LayOut); p.pads[7] = MakePad(PadKind::BrowseClose);
+    p.pads[8] = MakePad(PadKind::BrowseHear); p.pads[9] = MakePad(PadKind::BrowseAuto); p.pads[10] = MakePad(PadKind::BrowseTake); p.pads[11] = MakePad(PadKind::BrowseFav);
+    return p;
+}
+// The SAMPLES page in use: the person's (the first one), else the program's own.
+inline const PadPage* SamplesPage(const std::vector<PadPage>& pages) {
+    for (const PadPage& p : pages) if (p.samples) return &p;
+    return nullptr;
 }
 inline void AssignPad(PadPage& p, int pad, PadKind kind, int arg) {
     if (pad < 0 || pad >= kPads || static_cast<int>(kind) >= static_cast<int>(PadKind::Count)) return;
@@ -145,6 +163,10 @@ inline std::vector<Page> StandardPages(int group) {
         for (int i = 0; i < kKnobs; ++i) p.cells[static_cast<size_t>(i)].slot = slots[static_cast<size_t>(i)];
         v.push_back(p);
     };
+    if (group == 3) {   // the browser: FILES, TYPE, SOURCE, MODE, ROOT, START, LENGTH, DIRECTION
+        page("SAMPLES", {kBrowseSlot0, kBrowseSlot0 + 1, kBrowseSlot0 + 2, kSampleSlot0, kSampleSlot0 + 1, kSampleSlot0 + 2, kSampleSlot0 + 3, kSampleSlot0 + 4});
+        return v;
+    }
     page("KNOBS 1", {0, 1, 2, 3, 4, 5, 6, 7});
     page("KNOBS 2", {8, 9, 10, 11, 12, 13, 14, 15});
     page("EQ", {16, 17, 18, 19, 20, 21, 22, 23});
@@ -206,7 +228,7 @@ struct Layouts {
     //   current <n>
     //   layout <name>
     //   page <group> <hidden: 1 hidden, 2 a FUNC page> <name> <slot,slot,...x8> <name|name|...x8>     (tab separated)
-    //   padpage <hidden> <seq> <name>
+    //   padpage <hidden> <seq: 1 SEQ, 2 SAMPLES> <name>
     //   pad <0..15> <kind> <arg> <hold> <colour> <name>                         (only pads with a job or a colour)
     std::string Serialize() const {
         std::ostringstream o;
@@ -223,7 +245,7 @@ struct Layouts {
                     o << "\n";
                 }
             for (const PadPage& pp : l.padPages) {
-                o << "padpage\t" << (pp.hidden ? 1 : 0) << "\t" << (pp.seq ? 1 : 0) << "\t" << pp.name << "\n";
+                o << "padpage\t" << (pp.hidden ? 1 : 0) << "\t" << (pp.seq ? 1 : pp.samples ? 2 : 0) << "\t" << pp.name << "\n";   // 2 = the SAMPLES page
                 if (pp.seq) continue;
                 for (int i = 0; i < kPads; ++i) {
                     const Pad& pd = pp.pads[static_cast<size_t>(i)];
@@ -263,7 +285,7 @@ struct Layouts {
                 pages.push_back(p);
             }
             else if (f[0] == "padpage" && f.size() >= 3 && !list.empty() && static_cast<int>(list.back().padPages.size()) < kMaxPadPages) {
-                PadPage pp; pp.hidden = f[1] == "1"; pp.seq = f[2] == "1"; pp.name = f.size() >= 4 ? Clean(f[3]) : std::string();
+                PadPage pp; pp.hidden = f[1] == "1"; pp.seq = f[2] == "1"; pp.samples = f[2] == "2"; pp.name = f.size() >= 4 ? Clean(f[3]) : std::string();
                 list.back().padPages.push_back(pp);
             }
             else if (f[0] == "pad" && f.size() >= 6 && !list.empty() && !list.back().padPages.empty()) {

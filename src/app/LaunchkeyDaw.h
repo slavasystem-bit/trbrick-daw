@@ -210,7 +210,8 @@ static_assert(lklayout::kBaseSlots == lkscreens::kSeqSlot0 && lklayout::kMoreSlo
 constexpr int kMoreSlot0 = lkscreens::kMoreSlot0, kMoreKnobs = lkscreens::kMoreSlots;
 enum MoreKnob { kMoreVolume, kMoreDrive, kMoreFilter, kMoreDlyTime, kMoreDlyFdbk, kMoreDlyTone, kMoreDlyLevel,
                 kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange,
-                kMoreEucHits, kMoreEucSteps, kMoreEucRotate, kMoreEngine, kMoreOscWave, kMoreOsc2Wave, kMoreOsc2Level, kMoreTrackLen, kMoreSceneLen };
+                kMoreEucHits, kMoreEucSteps, kMoreEucRotate, kMoreEngine, kMoreOscWave, kMoreOsc2Wave, kMoreOsc2Level, kMoreTrackLen, kMoreSceneLen,
+                kMoreBrFiles, kMoreBrType, kMoreBrSource, kMoreSmpMode, kMoreSmpRoot, kMoreSmpStart, kMoreSmpLength, kMoreSmpDir };
 inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs; }
 // A MORE job of the whole project (master / MASTER FX): its own sound undo step, no instrument tab.
 inline bool IsProjectSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 <= kMoreRevLevel; }
@@ -223,6 +224,21 @@ inline bool IsTrackLenSlot(int k) { return k == kMoreSlot0 + kMoreTrackLen; }
 // LEN of the whole scene (sem 2026-12-11, «довжина загальна»): the header's LEN. Like the header field it is applied once the knob
 // rests (LaunchkeyDaw::ApplySceneLen -> SetPatternLength: growing repeats the steps, one undo step), so the turn only moves a wish.
 inline bool IsSceneLenSlot(int k) { return k == kMoreSlot0 + kMoreSceneLen; }
+// The SAMPLES page (approved mockup launchkey_samples_pages, sem 2026-12-11): the browser's FILES, TYPE, SOURCE (asks to the open
+// SAMPLES window, LaunchkeyBrowse.h) and the sample's MODE, ROOT, START, LENGTH, DIRECTION (like the VOICE tab's cells).
+inline bool IsBrowseSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreBrFiles && k - kMoreSlot0 <= kMoreBrSource; }
+inline bool IsSampleSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreSmpMode && k - kMoreSlot0 <= kMoreSmpDir; }
+static_assert(lklayout::kBrowseSlot0 == kMoreSlot0 + kMoreBrFiles && lklayout::kSampleSlot0 == kMoreSlot0 + kMoreSmpMode && kMoreSmpDir + 1 == lkscreens::kMoreSlots,
+              "the SAMPLES knobs are where the layout file puts them");
+// The sample a track plays: -3 a drum (its SAMPLE card, Track::edit), -2 none (a synth that is not on the SAMPLE engine), else the
+// sample target (AppState::GetSampleTarget).
+inline int SampleTgtOf(AppState& app, int track) {
+    track = std::clamp(track, 0, kNumTracks - 1);
+    if (track < kNumDrumTracks) return -3;
+    if (track == kSamplerTrackIndex) return AppState::kTargetSampler;
+    if (app.EditedPatch(track == kChordTrackIndex, track - kNumDrumTracks).engineType != SynthEngineType::Sample) return -2;
+    return AppState::SampleTargetOfTrack(track);
+}
 struct SceneLenWish { int scene = -1, len = 16; bool pending = false; };
 inline SceneLenWish& SceneLenWant() { static SceneLenWish w; return w; }
 inline int& EuclidStepsWant() { static int s = 16; return s; }
@@ -232,7 +248,8 @@ inline bool IsExtraSlot(int k) { return IsLfoXSlot(k) || IsSongSlot(k); }
 // A list knob (one entry per few detents, like the ARP lists): SHAPE, TARGET, KEY, SCALE.
 inline bool IsListSlot(int k) {
     return k == kLfoXSlot0 || k == kLfoXSlot0 + 1 || k == kSongSlot0 + 2 || k == kSongSlot0 + 3 || k == kMoreSlot0 + kMoreDlyTime || k == kMoreSlot0 + kMoreUnison ||
-           IsEuclidSlot(k) || k == kMoreSlot0 + kMoreEngine || k == kMoreSlot0 + kMoreOscWave || k == kMoreSlot0 + kMoreOsc2Wave;
+           IsEuclidSlot(k) || k == kMoreSlot0 + kMoreEngine || k == kMoreSlot0 + kMoreOscWave || k == kMoreSlot0 + kMoreOsc2Wave ||
+           k == kMoreSlot0 + kMoreBrType || k == kMoreSlot0 + kMoreBrSource || k == kMoreSlot0 + kMoreSmpMode || k == kMoreSlot0 + kMoreSmpDir;
 }
 constexpr int kArpCc = 0x49;   // the Arp button: the reference's feature control (needs FeatureControls() on); unchecked on a Mini
 inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f dB", db); return b; }
@@ -247,6 +264,8 @@ inline KnobOwner OwnerOf(int track) {
 // 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
 inline const char* PanelTabFor(KnobOwner o, int k) {
     if (IsSongSlot(k) || IsProjectSlot(k) || IsEuclidSlot(k) || IsTrackLenSlot(k) || IsSceneLenSlot(k)) return "";   // the header's BPM / SWING / KEY, the master, EUCLID: no instrument tab
+    if (IsBrowseSlot(k)) return "";   // the SAMPLES window is open
+    if (IsSampleSlot(k)) return o == KnobOwner::Drum || o == KnobOwner::Sampler ? "VOICE" : "OSC";   // the drum's / sampler's VOICE, a synth's SAMPLE tab
     if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
     if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
     if ((k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) || (k == kLfoXSlot0 + 5 && o == KnobOwner::Sampler)) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
@@ -421,7 +440,8 @@ inline Knob ReadMore(AppState& app, int track, int k) {
     static const char* kNames[kMoreKnobs] = {"MASTER VOL", "MASTER DRV", "LIVE FILTER", "DELAY TIME", "DELAY FDBK", "DELAY TONE",
                                              "DELAY LEVEL", "REVERB SIZE", "REVERB DAMP", "REVERB PRE", "REVERB LVL", "FLT DECAY",
                                              "NOISE", "UNISON", "WT POS", "FM RANGE", "EUC HITS", "EUC STEPS", "EUC ROTATE",
-                                             "ENGINE", "OSC WAVE", "OSC2 WAVE", "OSC2 LEVEL", "STEPS", "LEN"};
+                                             "ENGINE", "OSC WAVE", "OSC2 WAVE", "OSC2 LEVEL", "STEPS", "LEN",
+                                             "FILES", "TYPE", "SOURCE", "MODE", "ROOT", "START", "LENGTH", "DIRECTION"};
     const int i = std::clamp(k - kMoreSlot0, 0, kMoreKnobs - 1);
     Knob r;
     r.name = kNames[i];
@@ -477,6 +497,36 @@ inline Knob ReadMore(AppState& app, int track, int k) {
             r.text = std::to_string(len);
             return r;
         }
+        case kMoreBrFiles: case kMoreBrType: case kMoreBrSource: {   // the open SAMPLES window
+            const lkbrowse::Bridge& lb = lkbrowse::G();
+            r.active = lb.open; r.norm = 0.5f;
+            if (i == kMoreBrFiles) r.text = lb.selRow >= 0 && lb.selRow < static_cast<int>(lb.rows.size()) ? lb.rows[static_cast<size_t>(lb.selRow)] : std::string("-");
+            else r.text = lb.where.empty() ? std::string("-") : lb.where;
+            r.text = Upper(r.text);
+            return r;
+        }
+        case kMoreSmpMode: case kMoreSmpRoot: case kMoreSmpStart: case kMoreSmpLength: case kMoreSmpDir: {   // the track's sample
+            const int tgt = SampleTgtOf(app, track);
+            if (tgt == -2) { r.active = false; return r; }
+            if (tgt == -3) {   // a drum: its SAMPLE card (no MODE / ROOT)
+                const SampleEdit& e = app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(track, 0, kNumDrumTracks - 1))].edit;
+                if (i == kMoreSmpMode || i == kMoreSmpRoot) { r.active = false; return r; }
+                if (i == kMoreSmpStart) { r.norm = e.start / 0.95f; r.text = Pct(e.start); }
+                else if (i == kMoreSmpLength) { r.norm = (e.length - 0.02f) / 0.98f; r.text = Pct(e.length); }
+                else { r.norm = e.reverse ? 1.0f : 0.0f; r.text = e.reverse ? "REV" : "FWD"; }
+                return r;
+            }
+            const SamplerPatch sp = app.GetSampleTarget(tgt);
+            static const char* kModes[3] = {"ONE-SHOT", "SLICES", "LOOP"};
+            switch (i) {
+                case kMoreSmpMode: r.norm = std::clamp<int>(sp.mode, 0, 2) / 2.0f; r.text = kModes[std::clamp<int>(sp.mode, 0, 2)]; break;
+                case kMoreSmpRoot: r.active = sp.mode != 2; r.norm = (sp.root - 24) / 72.0f; r.text = std::string(kKeyNames[((sp.root % 12) + 12) % 12]) + std::to_string(sp.root / 12 - 1); break;
+                case kMoreSmpStart: r.norm = sp.start / 0.95f; r.text = Pct(sp.start); break;
+                case kMoreSmpLength: r.norm = (sp.decay - 0.02f) / 0.98f; r.text = Pct(sp.decay); break;
+                default: r.norm = sp.reverse ? 1.0f : 0.0f; r.text = sp.reverse ? "REV" : "FWD"; break;
+            }
+            return r;
+        }
         default: break;
     }
     // the instrument's: a synth / the chord (the sampler only FLT DECAY; the drums none)
@@ -521,6 +571,34 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
         return true;
     }
     if (i == kMoreVolume) { desktop::SetMasterVolume(app, n * 1.2f); return true; }
+    if (IsBrowseSlot(k)) {   // asks to the SAMPLES window: FILES one file per detent, TYPE / SOURCE one entry per call (IsListSlot)
+        lkbrowse::Bridge& lb = lkbrowse::G();
+        if (i == kMoreBrFiles) lb.move += delta; else if (i == kMoreBrType) lb.type += dir; else lb.source += dir;
+        return true;
+    }
+    if (IsSampleSlot(k)) {   // like the VOICE tab's MODE / ROOT and the SAMPLE card's START / LENGTH / REV (the caller pushed the undo step)
+        const int tgt = SampleTgtOf(app, track);
+        if (tgt == -3) {
+            SampleEdit& e = app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(track, 0, kNumDrumTracks - 1))].edit;
+            if (i == kMoreSmpStart) e.start = std::clamp(n * 0.95f, 0.0f, 0.95f);
+            else if (i == kMoreSmpLength) e.length = std::clamp(0.02f + n * 0.98f, 0.02f, 1.0f);
+            else if (i == kMoreSmpDir) e.reverse = !e.reverse;
+            return true;
+        }
+        SamplerPatch sp = app.GetSampleTarget(tgt);
+        switch (i) {
+            case kMoreSmpMode:
+                sp.mode = static_cast<uint8_t>(((sp.mode + dir) % 3 + 3) % 3);
+                if (sp.mode == 2 && sp.fitBars < 0) sp.fitBars = 0;   // a loop is fitted to the tempo from the start (AUTO bars), like the panel
+                break;
+            case kMoreSmpRoot: sp.root = static_cast<int8_t>(std::clamp(sp.root + delta, 24, 96)); break;
+            case kMoreSmpStart: sp.start = std::clamp(n * 0.95f, 0.0f, 0.95f); break;
+            case kMoreSmpLength: sp.decay = std::clamp(0.02f + n * 0.98f, 0.02f, 1.0f); break;
+            default: sp.reverse = !sp.reverse; break;
+        }
+        app.PutSampleTarget(tgt, sp);
+        return true;
+    }
     if (IsSceneLenSlot(k)) {   // 1 step per detent; applied once the knob rests (LaunchkeyDaw::ApplySceneLen)
         SceneLenWish& w = SceneLenWant();
         const int cur = w.pending && w.scene == app.project.currentPattern ? w.len : app.CurrentPattern().masterLength;
@@ -749,6 +827,20 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
             bm.Clear();
             DrawHeader(bm, mnm, kn.text);
             DrawLengthPic(bm, TrackLoopSteps(app.StepTrack(pat, track), pat));
+            return true;
+        }
+        if (IsBrowseSlot(k)) return false;   // the SAMPLES window's list is the screen
+        if (IsSampleSlot(k)) {
+            bm.Clear();
+            DrawHeader(bm, mnm, kn.text);
+            const int tgt = SampleTgtOf(app, track);
+            const SamplerPatch sp = tgt >= -1 ? app.GetSampleTarget(tgt) : SamplerPatch{};
+            const SampleEdit* de = tgt == -3 ? &app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(track, 0, kNumDrumTracks - 1))].edit : nullptr;
+            const float st = de ? de->start : sp.start, ln = de ? de->length : sp.decay;
+            if (i == kMoreSmpMode) DrawListPic(bm, {"ONE-SHOT", "SLICES", "LOOP"}, std::clamp<int>(sp.mode, 0, 2));
+            else if (i == kMoreSmpRoot) DrawKeysPic(bm, 1u << (((sp.root % 12) + 12) % 12), ((sp.root % 12) + 12) % 12);
+            else if (i == kMoreSmpDir) DrawListPic(bm, {"FWD  >>>", "REV  <<<"}, (de ? de->reverse : sp.reverse) ? 1 : 0);
+            else DrawSamplePic(bm, st, ln, 0.0f, i == kMoreSmpStart ? 0 : 1);
             return true;
         }
         if (IsSceneLenSlot(k)) {   // the same steps picture, the scene's LEN
@@ -1127,7 +1219,8 @@ inline int PadDim(int c) { return c == kWhite ? kDimWhite : c == kOff ? kOff : c
 inline const char* PadKindName(lklayout::PadKind k) {
     static const char* n[static_cast<int>(lklayout::PadKind::Count)] = {"-", "SELECT", "MUTE", "SOLO", "SCENE", "CHORDS", "REC MIDI", "LFO ON/OFF", "PRESET LIST",
                                                                          "NEXT SOUND", "FILL", "NEXT FILL", "RISER", "NEXT RISER", "STUTTER", "DROP", "PLAY STOP",
-                                                                         "UNDO", "REDO", "RANDOM APPLY", "KNOB PAGE", "LAYOUT"};
+                                                                         "UNDO", "REDO", "RANDOM APPLY", "KNOB PAGE", "LAYOUT",
+                                                                         "HEAR", "AUTO HEAR", "TAKE", "FAVOURITE", "CLOSE", "SLICES", "FIT TO", "LAY OUT"};
     return n[std::clamp(static_cast<int>(k), 0, static_cast<int>(lklayout::PadKind::Count) - 1)];
 }
 // The two short lines of a pad on the pad page's picture (2 + 2 letters): the person's name, else the job's.
@@ -1160,6 +1253,14 @@ inline void PadShort(const lklayout::Pad& p, std::string& top, std::string& bot)
         case K::Apply: top = "AP"; bot = "LY"; return;
         case K::KnobPage: top = "K" + std::to_string(a + 1); return;
         case K::LayoutPick: top = "L" + std::to_string(a + 1); return;
+        case K::BrowseHear: top = "HE"; bot = "AR"; return;
+        case K::BrowseAuto: top = "AU"; bot = "TO"; return;
+        case K::BrowseTake: top = "TA"; bot = "KE"; return;
+        case K::BrowseFav: top = "FA"; bot = "V"; return;
+        case K::BrowseClose: top = "CL"; bot = "OS"; return;
+        case K::Slices: top = "SL"; bot = "IC"; return;
+        case K::FitTo: top = "FI"; bot = "T"; return;
+        case K::LayOut: top = "LA"; bot = "Y"; return;
         default: top = "?"; return;
     }
 }
@@ -1261,59 +1362,151 @@ public:
         browseWant_ = true; browseAt_ = now; browseAcc_.fill(0);
         app.SetStatus("LAUNCHKEY SAMPLES: KNOB 1 FILES, 2 TYPE, 3 SOURCE. PADS: HEAR, AUTO, TAKE, FAVOURITE; TOP 8 OR > CLOSES");
     }
-    // A knob or pad while the browser is open: true = taken.
-    bool BrowseMessage(const MidiMsg& m, double now) {
-        (void)now;
+    // The SAMPLES page of knobs in use (KNOB PAGES group SAMPLES; ▲ / ▼ go round its pages), nullptr = the program's own.
+    const lklayout::Page* BrowsePage() const {
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        if (l == nullptr) return nullptr;
+        const std::vector<int> ring = lklayout::Ring(*l, 3);
+        if (ring.empty()) return nullptr;
+        return &l->groups[3][static_cast<size_t>(ring[static_cast<size_t>(std::clamp(browsePage_, 0, static_cast<int>(ring.size()) - 1))])];
+    }
+    int BrowseSlotFor(int knob) const {
+        if (knob < 0 || knob >= lklayout::kKnobs) return -1;
+        if (const lklayout::Page* p = BrowsePage()) return p->cells[static_cast<size_t>(knob)].slot;
+        static const std::vector<lklayout::Page> own = lklayout::StandardPages(3);
+        return own[0].cells[static_cast<size_t>(knob)].slot;
+    }
+    // The SAMPLES page's pad `pad` (PAD PAGES: the person's SAMPLES page, else the program's own).
+    lklayout::Pad BrowsePad(int pad) const {
+        static const lklayout::PadPage own = lklayout::StandardSamplesPage();
+        const lklayout::Layout* l = lklayout::G().layouts.Cur();
+        const lklayout::PadPage* pp = l != nullptr ? lklayout::SamplesPage(l->padPages) : nullptr;
+        return (pp != nullptr ? *pp : own).pads[static_cast<size_t>(std::clamp(pad, 0, lklayout::kPads - 1))];
+    }
+    // A knob or pad while the browser is open: true = taken. The SAMPLES page's other knobs (MODE, ROOT ...) go the usual way
+    // (SlotFor gives the SAMPLES page's slots): their picture shows for a moment, then the list comes back.
+    bool BrowseMessage(AppState& app, const MidiMsg& m, double now) {
         lkbrowse::Bridge& lb = lkbrowse::G();
         const int type = m.Type();
+        if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kKnobPageDownCc || m.d1 == lk::kKnobPageUpCc)) {   // ▲ / ▼: the SAMPLES knob pages
+            const lklayout::Layout* l = lklayout::G().layouts.Cur();
+            const int n = l != nullptr ? static_cast<int>(lklayout::Ring(*l, 3).size()) : 0;
+            if (n > 1) {
+                browsePage_ = ((browsePage_ + (m.d1 == lk::kKnobPageDownCc ? 1 : -1)) % n + n) % n;
+                if (const lklayout::Page* bp = BrowsePage()) app.SetStatus("LAUNCHKEY SAMPLES KNOBS: " + bp->name);
+            }
+            return true;
+        }
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
-            if (knob == 0) { lb.move += delta; return true; }   // one file per detent
-            if (knob == 1 || knob == 2) {                       // one step per 3 detents
-                int& acc = browseAcc_[static_cast<size_t>(knob)];
-                acc += delta;
-                while (acc >= 3) { (knob == 1 ? lb.type : lb.source) += 1; acc -= 3; }
-                while (acc <= -3) { (knob == 1 ? lb.type : lb.source) -= 1; acc += 3; }
-            }
-            return true;   // knobs 4-8: nothing while browsing
+            const int slot = BrowseSlotFor(knob);
+            if (slot < 0) return true;
+            if (!lk::IsBrowseSlot(slot)) return false;   // MODE, ROOT, START ... : the usual knob path
+            const int i = slot - lk::kMoreSlot0;
+            if (i == lk::kMoreBrFiles) { lb.move += delta; return true; }   // one file per detent
+            int& acc = browseAcc_[static_cast<size_t>(knob)];               // TYPE / SOURCE: one step per 3 detents
+            acc += delta;
+            int& ask = i == lk::kMoreBrType ? lb.type : lb.source;
+            while (acc >= 3) { ask += 1; acc -= 3; }
+            while (acc <= -3) { ask -= 1; acc += 3; }
+            return true;
         }
         if ((type == 0x90 || type == 0x80) && PadOf(m.d1) >= 0) {
-            if (type == 0x90 && m.d2 > 0) {
-                switch (PadOf(m.d1)) {
-                    case lk::kBrowseHearPad: lb.hear = true; break;
-                    case lk::kBrowseAutoPad: lb.autoHear = true; break;
-                    case lk::kBrowseTakePad: lb.take = true; browseWant_ = false; break;
-                    case lk::kBrowseFavPad: lb.fav = true; break;
-                    case lk::kBrowseClosePad: lb.close = true; browseWant_ = false; break;
-                    default: break;
-                }
-            }
+            if (type == 0x90 && m.d2 > 0) RunBrowsePad(app, BrowsePad(PadOf(m.d1)), now);
             return true;
         }
         return false;
     }
+    void RunBrowsePad(AppState& app, const lklayout::Pad& p, double now) {
+        using K = lklayout::PadKind;
+        lkbrowse::Bridge& lb = lkbrowse::G();
+        switch (p.kind) {
+            case K::None: return;
+            case K::BrowseHear: lb.hear = true; return;
+            case K::BrowseAuto: lb.autoHear = true; return;
+            case K::BrowseTake: lb.take = true; browseWant_ = false; return;
+            case K::BrowseFav: lb.fav = true; return;
+            case K::BrowseClose: lb.close = true; browseWant_ = false; return;
+            default: RunPad(app, p, now); return;   // SLICES, FIT TO, LAY OUT and any other job the person put there
+        }
+    }
+    // SLICES / FIT TO / LAY OUT (a pad on any page): like the VOICE tab's cells, on the selected instrument's sample. Its picture for a
+    // moment (over the browser's list while it is open). Under the scene lock.
+    void SamplePad(AppState& app, lklayout::PadKind kind, double now) {
+        using K = lklayout::PadKind;
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const int tgt = lk::SampleTgtOf(app, track);
+        const char* what = kind == K::Slices ? "SLICES" : kind == K::FitTo ? "FIT TO" : "LAY OUT";
+        if (tgt < -1) { app.SetStatus(std::string("LAUNCHKEY ") + what + (tgt == -3 ? ": A DRUM SAMPLE HAS NO SLICES (THE SAMPLER / A SAMPLE ENGINE DOES)" : ": THIS SYNTH PLAYS NO SAMPLE (ENGINE > SAMPLE)")); return; }
+        SamplerPatch sp = app.GetSampleTarget(tgt);
+        lk::Bitmap bm;
+        std::string value;
+        if (kind == K::Slices) {   // SLICES mode first, then 4 -> 8 -> 16 -> 32 -> HITS (the marks found if there are none)
+            app.PushUndo();
+            static const int kSl[5] = {4, 8, 16, 32, 0};
+            if (sp.mode != 1) sp.mode = 1;
+            else { int cur = 1; for (int i = 0; i < 5; ++i) if (kSl[i] == sp.slices) cur = i; sp.slices = static_cast<uint8_t>(kSl[(cur + 1) % 5]); }
+            app.PutSampleTarget(tgt, sp);
+            if (sp.slices == 0 && sp.markCount == 0) { app.SetStatus(app.FindSliceHits(0.5f, tgt)); sp = app.GetSampleTarget(tgt); }
+            else app.SetStatus("LAUNCHKEY SLICES: " + (sp.slices ? std::to_string(sp.slices) : std::string("HITS")));
+            value = sp.slices ? std::to_string(sp.slices) : "HITS " + std::to_string(static_cast<int>(sp.markCount));
+            lk::DrawHeader(bm, "SLICES", value);
+            lk::DrawSlicesPic(bm, sp.slices, sp.markCount);
+        } else if (kind == K::FitTo) {   // OFF -> AUTO -> 1 -> 2 -> 4 -> 8 bars (SLICES / LOOP only)
+            if (sp.mode == 0) { app.SetStatus("LAUNCHKEY FIT TO: ONLY FOR SLICES OR LOOP (MODE)"); return; }
+            app.PushUndo();
+            static const int kBars[6] = {-1, 0, 1, 2, 4, 8};
+            int cur = 0; for (int i = 0; i < 6; ++i) if (kBars[i] == sp.fitBars) cur = i;
+            if (sp.fitBars > 8) cur = 5;
+            sp.fitBars = static_cast<int8_t>(kBars[(cur + 1) % 6]);
+            app.PutSampleTarget(tgt, sp);
+            value = sp.fitBars < 0 ? "OFF" : sp.fitBars == 0 ? "AUTO" : std::to_string(sp.fitBars) + (sp.fitBars > 1 ? " BARS" : " BAR");
+            app.SetStatus("LAUNCHKEY FIT TO: " + value);
+            lk::DrawHeader(bm, "FIT TO", value);
+            lk::DrawFitPic(bm, sp.fitBars);
+        } else {   // LAY OUT > STEPS (the panel's: undo inside)
+            if (sp.mode != 1) { app.SetStatus("LAUNCHKEY LAY OUT: SLICES MODE FIRST (MODE KNOB OR THE SLICES PAD)"); return; }
+            app.SetStatus(app.LayoutSamplerSlices(tgt));
+            const Pattern& pat = app.CurrentPattern();
+            const int dest = tgt < 0 ? kSamplerTrackIndex : std::min(kNumTracks - 1, kNumDrumTracks + tgt);
+            const int len = TrackLoopSteps(pat.tracks[static_cast<size_t>(dest)], pat);
+            value = std::to_string(len) + " STEPS";
+            lk::DrawHeader(bm, "LAY OUT", value);
+            lk::DrawLengthPic(bm, len);
+        }
+        midimap::G().wantPanelTab = track == kSamplerTrackIndex ? "VOICE" : "OSC"; app.detailOpen = true;   // the DAW shows it (its VOICE / SAMPLE tab)
+        Out(lk::BitmapMessage(0x20, bm));
+        picAt_ = now;
+        browseHoldUntil_ = now + kBrowseHold;   // the browser's list waits a moment
+        heldTrack_ = track; holdUntil_ = now + kBrowseHold;
+    }
     // Its screen and pad lights (Update, while it is open).
     void UpdateBrowse(AppState& app, double now) {
-        (void)app;
         const lkbrowse::Bridge& lb = lkbrowse::G();
         if (lb.open) browseWant_ = false;
         else if (browseWant_ && now - browseAt_ > 1.0) browseWant_ = false;   // the window never opened
-        if (lb.version != browseSent_ && now - picAt_ >= kPicGap) {
+        if (picKnob_ >= 0 && now - picAt_ >= kPicGap) {   // a SAMPLES knob (MODE, ROOT ...): its picture, then the list again
+            lk::Bitmap kb;
+            lk::NameOverride() = CellName(picKnob_);
+            const bool drawn = lk::KnobPicture(app, picTrack_, picKnob_, kb);
+            lk::NameOverride().clear();
+            if (drawn) { Out(lk::BitmapMessage(0x20, kb)); picAt_ = now; browseHoldUntil_ = now + kBrowseHold; }
+            picKnob_ = -1;
+        }
+        if (browseHoldUntil_ > 0.0 && now >= browseHoldUntil_) { browseHoldUntil_ = -1.0; browseSent_ = -1; }   // the list comes back
+        if (lb.version != browseSent_ && browseHoldUntil_ < 0.0 && now - picAt_ >= kPicGap) {
             browseSent_ = lb.version;
             lk::Bitmap bm;
             lk::DrawBrowserPic(bm, lb.who.empty() ? std::string("SAMPLES") : "SAMPLES " + lb.who, lb.where, lb.rows, lb.favRows, lb.selRow, lb.peaks);
             Out(lk::BitmapMessage(0x20, bm));
             picAt_ = now;
         }
-        for (int i = 0; i < 16; ++i) {
+        const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        for (int i = 0; i < 16; ++i) {   // the SAMPLES page's jobs (the person's colours, else the program's)
             const int note = i < 8 ? lk::kPadTop0 + i : lk::kPadLow0 + i - 8;
-            int col = lk::kOff;
-            if (i == lk::kBrowseHearPad) col = lk::kGreen;
-            else if (i == lk::kBrowseAutoPad) col = lb.autoOn ? lk::kAmber : lk::kGreenDim;
-            else if (i == lk::kBrowseTakePad) col = lk::kWhite;
-            else if (i == lk::kBrowseFavPad) col = lk::kPurple;
-            else if (i == lk::kBrowseClosePad) col = 5;   // red
-            Light(i, note, col, false);
+            int col = lk::kOff; bool flash = false;
+            PadLight(app, BrowsePad(i), sel, col, flash);
+            Light(i, note, col, flash);
         }
         browseShown_ = true;
     }
@@ -1369,6 +1562,10 @@ public:
     // on their ARP page, sem 2026-12-09).
     std::string CellName(int slot) const {
         if (slot < 0) return std::string();
+        if (BrowseOn()) {   // the SAMPLES page's names
+            if (const lklayout::Page* bp = BrowsePage()) for (const lklayout::Cell& c : bp->cells) if (c.slot == slot && !c.name.empty()) return c.name;
+            return std::string();
+        }
         if (const lklayout::Page* p = CustomPage())
             for (const lklayout::Cell& c : p->cells) if (c.slot == slot && !c.name.empty()) return c.name;
         if (const lklayout::Layout* l = lklayout::G().layouts.Cur())
@@ -1385,6 +1582,7 @@ public:
     bool SongPage() const { return songOn_; }
     // Knob 0-7 -> its slot on the page in use (-1 = free): ARP, SONG, LFO, EQ, knobs 1 / 2.
     int SlotFor(int knob) const {
+        if (BrowseOn()) return BrowseSlotFor(knob);   // the SAMPLES page's knobs while the browser is open
         if (arpOn_) return knob < lk::kArpKnobs ? lk::kArpSlot0 + knob : -1;   // the Arp button wins over the person's pages
         if (const lklayout::Page* p = CustomPage()) return knob >= 0 && knob < lklayout::kKnobs ? p->cells[static_cast<size_t>(knob)].slot : -1;
         if (songOn_) return knob < lk::kSongKnobs ? lk::kSongSlot0 + knob : -1;
@@ -1467,7 +1665,7 @@ public:
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
         FollowTrack(app);
         const int type = m.Type();
-        if (BrowseOn() && BrowseMessage(m, now)) return;   // the SAMPLES browser: its knobs and pads while it is open
+        if (BrowseOn() && BrowseMessage(app, m, now)) return;   // the SAMPLES browser: its knobs and pads while it is open
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
             if (SeqPage()) { SeqKnob(app, knob, delta, now); return; }   // the step sequencer's own knobs
@@ -1480,7 +1678,7 @@ public:
             peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
-                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && !lk::IsSceneLenSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
+                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && !lk::IsSceneLenSlot(k) && !lk::IsBrowseSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
                 undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
                 if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
                 else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE, DELAY TIME, UNISON: one entry per 3 detents, like the ARP lists
@@ -2546,6 +2744,7 @@ private:
             case K::LayoutPick: return lklayout::G().layouts.current == p.arg;
             case K::PresetList: return browse_.kind == 1;
             case K::NextSound: return browse_.kind == 2;
+            case K::BrowseAuto: return lkbrowse::G().autoOn;
             default: return false;
         }
     }
@@ -2608,6 +2807,11 @@ private:
                 app.SetStatus("LAUNCHKEY LAYOUT " + g.layouts.list[static_cast<size_t>(p.arg)].name);
                 return;
             }
+            case K::Slices: case K::FitTo: case K::LayOut: SamplePad(app, p.kind, now); return;
+            case K::BrowseHear: case K::BrowseAuto: case K::BrowseTake: case K::BrowseFav:   // on another page: they open the browser
+                if (!BrowseOn()) OpenBrowse(app, now); else RunBrowsePad(app, p, now);
+                return;
+            case K::BrowseClose: if (BrowseOn()) RunBrowsePad(app, p, now); return;
             default: return;
         }
     }
@@ -2649,6 +2853,14 @@ private:
             case K::Apply: bright = 13; dim = 15; break;
             case K::KnobPage: bright = lk::kAmber; dim = lk::kAmberDim; break;
             case K::LayoutPick: bright = 45; dim = 47; break;
+            case K::BrowseHear: bright = dim = lk::kGreen; break;
+            case K::BrowseAuto: bright = lk::kAmber; dim = lk::kGreenDim; break;
+            case K::BrowseTake: bright = dim = lk::kWhite; break;
+            case K::BrowseFav: bright = dim = lk::kPurple; break;
+            case K::BrowseClose: bright = dim = lk::kRed; break;
+            case K::Slices: case K::FitTo: case K::LayOut:
+                if (lk::SampleTgtOf(app, sel) < -1) { col = lk::kOff; return; }   // a drum / a synth with no sample
+                bright = dim = lk::kAmber; break;
             default: break;
         }
         if (p.colour > 0) { bright = lk::PadPalette(p.colour); dim = lk::PadDim(bright); }
@@ -2784,6 +2996,9 @@ private:
     bool browseWant_ = false, browseShown_ = false;   // the SAMPLES browser: asked to open (not open yet) / its screen is on the device
     double browseAt_ = -100.0;
     int browseSent_ = -1;                              // the browser's version last drawn
+    int browsePage_ = 0;                               // the SAMPLES knob page (KNOB PAGES group SAMPLES)
+    double browseHoldUntil_ = -1.0;                    // a SAMPLES knob's / pad's picture is up: the list waits until then
+    static constexpr double kBrowseHold = 1.5;
     std::array<int, 3> browseAcc_{};                   // knob detents waiting (TYPE / SOURCE: one step per 3)      // ▲ is stepping back (the ▶ button's CC used inside only, never from the device)     // an arrow is stepping the ring through FUNC's code: no FUNC page toggle       // the PLAY / REC lights last sent
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     double holdUntil_ = -1.0;            // the screen editor's SHOW IT: when a held picture goes, -1 = until something else

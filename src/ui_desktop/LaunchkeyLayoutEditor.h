@@ -51,18 +51,24 @@ inline const std::vector<Kind>& Kinds() {
         {"MORE SOUND", {lk::kMoreSlot0 + lk::kMoreFltDecay, lk::kMoreSlot0 + lk::kMoreNoise, lk::kMoreSlot0 + lk::kMoreUnison, lk::kMoreSlot0 + lk::kMoreWtPos, lk::kMoreSlot0 + lk::kMoreFmRange}},
         {"OSCILLATOR", {lk::kMoreSlot0 + lk::kMoreEngine, lk::kMoreSlot0 + lk::kMoreOscWave, lk::kMoreSlot0 + lk::kMoreOsc2Wave, lk::kMoreSlot0 + lk::kMoreOsc2Level}},
         {"EUCLID (THE TRACK'S STEPS)", {lk::kMoreSlot0 + lk::kMoreEucHits, lk::kMoreSlot0 + lk::kMoreEucSteps, lk::kMoreSlot0 + lk::kMoreEucRotate}},
+        {"SAMPLES BROWSER", {lk::kMoreSlot0 + lk::kMoreBrFiles, lk::kMoreSlot0 + lk::kMoreBrType, lk::kMoreSlot0 + lk::kMoreBrSource}},
+        {"SAMPLE (MODE, ROOT, START, LENGTH, DIRECTION)", {lk::kMoreSlot0 + lk::kMoreSmpMode, lk::kMoreSlot0 + lk::kMoreSmpRoot, lk::kMoreSlot0 + lk::kMoreSmpStart, lk::kMoreSlot0 + lk::kMoreSmpLength, lk::kMoreSlot0 + lk::kMoreSmpDir}},
         {"LENGTH: STEPS (TRACK) / LEN (SCENE)", {lk::kMoreSlot0 + lk::kMoreTrackLen, lk::kMoreSlot0 + lk::kMoreSceneLen}},
     };
     return k;
 }
 // An instrument of the group, for the knob names (the selected one when it is in the group).
 inline int TrackOf(int group, int selected) {
+    if (group == 3) return selected;   // SAMPLES: the instrument the browser opens for
     if (LaunchkeyDaw::LayoutGroup(selected) == group) return selected;
     return group == 1 ? 0 : group == 2 ? kSamplerTrackIndex : kNumDrumTracks;
 }
 struct CellRef { int page, knob; };
 // A job the group's instruments have (the drums: no LFO, no chord, none of MORE SOUND; the sampler: of MORE SOUND only FLT DECAY).
 inline bool GroupHas(int group, int slot) {
+    if (lk::IsBrowseSlot(slot)) return group == 3;   // the browser's knobs: only the SAMPLES pages
+    if (lk::IsSampleSlot(slot)) return true;         // the sample's: every group (a synth: its SAMPLE engine)
+    if (group == 3) return GroupHas(2, slot);        // SAMPLES pages: the browser, the sample and the sampler's knobs
     if (lk::IsEuclidSlot(slot) || lk::IsTrackLenSlot(slot) || lk::IsSceneLenSlot(slot)) return true;   // LENGTH, SCENE LEN: every track   // EUCLID: every track (the chord only ROTATE)
     if (group == 1 && ((slot >= lk::kLfoSlot0 && slot < lk::kLfoXSlot0 + lk::kLfoXKnobs) || slot >= lk::kMoreSlot0 + lk::kMoreFltDecay)) return false;
     if (group == 2 && slot > lk::kMoreSlot0 + lk::kMoreFltDecay) return false;
@@ -137,9 +143,9 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
     ImGui::SameLine(0, 24);
     ImGui::TextDisabled("FOR");
     ImGui::SameLine();
-    static const char* kGroups[lklayout::kGroups] = {"SYNTHS + CHORD", "DRUMS", "SAMPLER"};
+    static const char* kGroups[lklayout::kGroups] = {"SYNTHS + CHORD", "DRUMS", "SAMPLER", "SAMPLES (BROWSER)"};
     if (ui.shownLayout == -2) ui.group = LaunchkeyDaw::LayoutGroup(selTrack);   // first time: the selected instrument's group
-    Segmented("##lkgroup", &ui.group, kGroups, lklayout::kGroups, 120.0f);
+    Segmented("##lkgroup", &ui.group, kGroups, lklayout::kGroups, 140.0f);
     if (ImGui::IsItemHovered()) Hint("Each group of instruments has its own pages (the drums have no filter or LFO). The Launchkey uses the selected instrument's group.");
 
     // STANDARD is shown as the program's own pages; the first change makes it a layout of the person's (MY LAYOUT)

@@ -69,7 +69,7 @@ inline void DrawPadEditor(AppState& app, PadEditorUi& ui) {
     lklayout::Layout& lay = isStandard ? standard : *L.Cur();
     const bool own = !lay.padPages.empty();
     std::vector<lklayout::PadPage> shownStd;
-    if (!own) shownStd = lklayout::StandardPadPages();
+    if (!own) { shownStd = lklayout::StandardPadPages(); shownStd.push_back(lklayout::StandardSamplesPage()); }   // + the SAMPLES page (sem 2026-12-11)
     std::vector<lklayout::PadPage>& pages = own ? lay.padPages : shownStd;   // the program's own until the first change
     if (ui.shownLayout != L.current) { ui.selPage = 0; ui.selPad = 0; ui.shownPage = -1; ui.shownLayout = L.current; ui.resetArmed = false; }
     ui.selPage = std::clamp(ui.selPage, 0, std::max(0, static_cast<int>(pages.size()) - 1));
@@ -196,8 +196,14 @@ inline void DrawPadEditor(AppState& app, PadEditorUi& ui) {
         lklayout::PadPage np; np.name = "SEQ"; np.seq = true;
         pages.push_back(np); edited = true; ui.selPage = static_cast<int>(pages.size()) - 1; ui.selPad = 0;
     }
+    ImGui::SameLine(0, 6);
+    ImGui::BeginDisabled(lklayout::SamplesPage(pages) != nullptr);
+    if (MiniButton("+ ADD SAMPLES PAGE", 150)) {
+        pages.push_back(lklayout::StandardSamplesPage()); edited = true; ui.selPage = static_cast<int>(pages.size()) - 1; ui.selPad = 0;
+    }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("A new page at the bottom (up to 8): an empty one to fill with jobs, or a step sequencer page.");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("A new page at the bottom (up to 8): an empty one to fill with jobs, a step sequencer page, or the SAMPLES page (the pads while the browser is open, one per layout).");
     ImGui::EndChild();
 
     // ---- middle: the jobs ----
@@ -237,6 +243,8 @@ inline void DrawPadEditor(AppState& app, PadEditorUi& ui) {
     for (K k : {K::RecMidi, K::Lfo, K::PresetList, K::NextSound}) job(lk::PadKindName(k), k, 0, 0.0f);
     ImGui::Spacing(); ImGui::TextDisabled("TRANSPORT / EDIT");
     for (K k : {K::PlayStop, K::Undo, K::Redo, K::Apply}) job(lk::PadKindName(k), k, 0, 0.0f);
+    ImGui::Spacing(); ImGui::TextDisabled("SAMPLES (BROWSER / THE SAMPLE)");
+    for (K k : {K::BrowseHear, K::BrowseAuto, K::BrowseTake, K::BrowseFav, K::BrowseClose, K::Slices, K::FitTo, K::LayOut}) job(lk::PadKindName(k), k, 0, 0.0f);
     grid("GO TO KNOB PAGE (FUNC RING)", K::KnobPage, lklayout::kMaxPages, num);
     grid("LAYOUT", K::LayoutPick, lklayout::kMaxLayouts, [&](int a) { return a < static_cast<int>(L.list.size()) ? L.list[static_cast<size_t>(a)].name.substr(0, 5) : std::to_string(a + 1); });
     ImGui::EndChild();
@@ -255,6 +263,11 @@ inline void DrawPadEditor(AppState& app, PadEditorUi& ui) {
         } else {
             lklayout::Pad& pad = pg.pads[static_cast<size_t>(std::clamp(ui.selPad, 0, lklayout::kPads - 1))];
             ImGui::TextColored(vis::kOnV, "%s  -  pad %d (%s row)", pg.name.c_str(), ui.selPad % 8 + 1, ui.selPad < 8 ? "top" : "bottom");
+            if (pg.samples) {
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rightW);
+                ImGui::TextDisabled("SAMPLES page: the pads while the browser is open (the arrow above FUNC). Not in the pad arrows' ring.");
+                ImGui::PopTextWrapPos();
+            }
             ImGui::TextDisabled("DOES");
             const std::string does = pad.kind == K::None ? std::string("- (nothing)") : ui.selPad < lklayout::kPads && static_cast<size_t>(ui.selPage) < names.size() ? jobName(ui.selPage, ui.selPad) : std::string();
             ImGui::PushStyleColor(ImGuiCol_Button, vis::V4(vis::kInset));
