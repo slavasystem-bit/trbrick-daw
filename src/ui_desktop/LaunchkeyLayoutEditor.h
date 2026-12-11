@@ -321,7 +321,7 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
             if (c.slot >= 0 && c.name == slotName(c.slot)) c.name.clear();
             edited = true;
         }
-        if (ImGui::IsItemHovered()) Hint("Empty = its own name. Up to 12 letters; the 8-knob overview shows the first 4.");
+        if (ImGui::IsItemHovered()) Hint("Empty = its own name. Up to 12 letters; the 8-knob overview shows the first 5.");
         if (MiniButton("EMPTY THIS KNOB", rightW)) { lklayout::Assign(pg, ui.selKnob, -1); edited = true; }
         ImGui::Spacing();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rightW);

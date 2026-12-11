@@ -2644,6 +2644,7 @@ public:
     void CloseTool(Tool t) { if (tool == t) tool = Tool::None; }
     void ToggleTool(Tool t) { tool = tool == t ? Tool::None : t; }
     bool grooveViewOpen = false;       // the groove window is shown instead of the mixer / piano roll / lanes
+    int showVelocityLane = -1;         // the Launchkey's HUMANIZE: the next lanes / piano roll drawn switch to VELOCITY with this amount (%)
     void StageGroove(const Groove& g) { stagedGroove = g; if (stagedAmount <= 0.0f) stagedAmount = 1.0f; }
     // Writes the staged groove (at the staged amount) into the steps of the tracks that follow it. Returns false when there is
     // nothing to bake. One undo step; afterwards the staged groove is cleared so a second press cannot add it twice by accident.

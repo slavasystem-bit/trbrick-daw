@@ -19,6 +19,7 @@
 namespace t8::desktop {
 
 void LanePanel::Draw(AppState& app, const LiveLayout& layout) {
+    if (app.showVelocityLane > 0) { kind_ = LaneKind::Velocity; swingTab_ = false; humanizePct_ = static_cast<float>(app.showVelocityLane); app.showVelocityLane = -1; }   // the Launchkey's HUMANIZE
     SceneLock lock(app.sequencer.PatternMutex(), "LANES");
     const int ti = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
     Pattern& pat = app.CurrentPattern();
