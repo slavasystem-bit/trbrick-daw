@@ -21,6 +21,7 @@
 // everything else here runs on the screen thread, under the scene lock while it changes the project.
 #include "app/AppState.h"
 #include "app/LaunchkeyBitmap.h"
+#include "app/LaunchkeyBrowse.h"
 #include "app/LaunchkeyLayout.h"
 #include "app/LaunchkeyPictures.h"
 #include "app/LaunchkeyScreens.h"
@@ -79,7 +80,9 @@ constexpr int kPlayCc = 0x73, kRecCc = 0x75;                       // Ardour's P
 constexpr int kKnobPageUpCc = 0x33, kKnobPageDownCc = 0x34;        // the arrows ▲ / ▼ beside the knobs (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 51 / 52)
 constexpr int kShiftCc = 0x3F;                                     // Shift (the reference: CC 3Fh, always on in DAW mode)
 constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardour's Function): the knob pages 1 -> 2 -> EQ
-constexpr int kBrowseCc = 0x68;                                    // the arrow ▶ above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): the SAMPLES browser (next PR)
+constexpr int kBrowseCc = 0x68;                                    // the arrow ▶ above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): the SAMPLES browser
+// The SAMPLES browser's pads (approved mockup launchkey_samples): bottom 1-4 HEAR, AUTO, TAKE, FAVOURITE; top 8 closes it.
+constexpr int kBrowseHearPad = 8, kBrowseAutoPad = 9, kBrowseTakePad = 10, kBrowseFavPad = 11, kBrowseClosePad = 7;
 // The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
 constexpr int kRecMidiPad = 6;   // top pad 7 (instruments): REC MIDI on / off (approved mockup launchkey_note_rec, the person's choice 2026-12-08)
@@ -1196,6 +1199,75 @@ public:
         return &l->groups[static_cast<size_t>(LayoutGroup(track_))][static_cast<size_t>(r[static_cast<size_t>(std::min(funcIdx_, static_cast<int>(r.size()) - 1))])];
     }
     bool FuncOn() const { return FuncPageNow() != nullptr; }
+    // ---- the SAMPLES browser (app/LaunchkeyBrowse.h) ----
+    bool BrowseOn() const { return lkbrowse::G().open || browseWant_; }
+    void OpenBrowse(AppState& app, double now) {
+        const int t = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        const lk::KnobOwner o = lk::OwnerOf(t);
+        if (o == lk::KnobOwner::Drum) app.OpenLibrary(AppState::LibTarget::Drum);
+        else if (o == lk::KnobOwner::Sampler) app.OpenLibrary(AppState::LibTarget::Sampler, -1, AppState::kTargetSampler);
+        else if (app.EditedPatch(o == lk::KnobOwner::Chord, t - kNumDrumTracks).engineType == SynthEngineType::Sample)
+            app.OpenLibrary(AppState::LibTarget::Sampler, -1, AppState::SampleTargetOfTrack(t));
+        else { app.SetStatus("LAUNCHKEY SAMPLES: THIS SYNTH PLAYS NO SAMPLE (ENGINE > SAMPLE FIRST, OR PICK A DRUM / THE SAMPLER)"); TempScreen("NO SAMPLES", "ENGINE: NOT SAMPLE", now); return; }
+        browseWant_ = true; browseAt_ = now; browseAcc_.fill(0);
+        app.SetStatus("LAUNCHKEY SAMPLES: KNOB 1 FILES, 2 TYPE, 3 SOURCE. PADS: HEAR, AUTO, TAKE, FAVOURITE; TOP 8 OR > CLOSES");
+    }
+    // A knob or pad while the browser is open: true = taken.
+    bool BrowseMessage(const MidiMsg& m, double now) {
+        (void)now;
+        lkbrowse::Bridge& lb = lkbrowse::G();
+        const int type = m.Type();
+        if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
+            const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
+            if (knob == 0) { lb.move += delta; return true; }   // one file per detent
+            if (knob == 1 || knob == 2) {                       // one step per 3 detents
+                int& acc = browseAcc_[static_cast<size_t>(knob)];
+                acc += delta;
+                while (acc >= 3) { (knob == 1 ? lb.type : lb.source) += 1; acc -= 3; }
+                while (acc <= -3) { (knob == 1 ? lb.type : lb.source) -= 1; acc += 3; }
+            }
+            return true;   // knobs 4-8: nothing while browsing
+        }
+        if ((type == 0x90 || type == 0x80) && PadOf(m.d1) >= 0) {
+            if (type == 0x90 && m.d2 > 0) {
+                switch (PadOf(m.d1)) {
+                    case lk::kBrowseHearPad: lb.hear = true; break;
+                    case lk::kBrowseAutoPad: lb.autoHear = true; break;
+                    case lk::kBrowseTakePad: lb.take = true; browseWant_ = false; break;
+                    case lk::kBrowseFavPad: lb.fav = true; break;
+                    case lk::kBrowseClosePad: lb.close = true; browseWant_ = false; break;
+                    default: break;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+    // Its screen and pad lights (Update, while it is open).
+    void UpdateBrowse(AppState& app, double now) {
+        (void)app;
+        const lkbrowse::Bridge& lb = lkbrowse::G();
+        if (lb.open) browseWant_ = false;
+        else if (browseWant_ && now - browseAt_ > 1.0) browseWant_ = false;   // the window never opened
+        if (lb.version != browseSent_ && now - picAt_ >= kPicGap) {
+            browseSent_ = lb.version;
+            lk::Bitmap bm;
+            lk::DrawBrowserPic(bm, lb.who.empty() ? std::string("SAMPLES") : "SAMPLES " + lb.who, lb.where, lb.rows, lb.favRows, lb.selRow, lb.peaks);
+            Out(lk::BitmapMessage(0x20, bm));
+            picAt_ = now;
+        }
+        for (int i = 0; i < 16; ++i) {
+            const int note = i < 8 ? lk::kPadTop0 + i : lk::kPadLow0 + i - 8;
+            int col = lk::kOff;
+            if (i == lk::kBrowseHearPad) col = lk::kGreen;
+            else if (i == lk::kBrowseAutoPad) col = lb.autoOn ? lk::kAmber : lk::kGreenDim;
+            else if (i == lk::kBrowseTakePad) col = lk::kWhite;
+            else if (i == lk::kBrowseFavPad) col = lk::kPurple;
+            else if (i == lk::kBrowseClosePad) col = 5;   // red
+            Light(i, note, col, false);
+        }
+        browseShown_ = true;
+    }
     // The page now on the knobs, in the status line (and on the screen when the overview is off).
     void TellPage(AppState& app, double now) {
         const lklayout::Page* p = CustomPage();
@@ -1346,6 +1418,7 @@ public:
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
         FollowTrack(app);
         const int type = m.Type();
+        if (BrowseOn() && BrowseMessage(m, now)) return;   // the SAMPLES browser: its knobs and pads while it is open
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
             const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
             if (SeqPage()) { SeqKnob(app, knob, delta, now); return; }   // the step sequencer's own knobs
@@ -1389,6 +1462,10 @@ public:
         // Mac test of 2026-12-08: Shift + knob 3 / 4 (LFO RATE / DEPTH) did nothing on a Mini (the firmware keeps Shift), so Shift no
         // longer changes the knobs; the LFO slots stay for the screen editor and MIDI LEARN.
         if (type == 0xB0 && m.d1 == lk::kShiftCc) return;
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kBrowseCc && !backStep_) {   // ▶ above FUNC: the SAMPLES browser on / off
+            if (BrowseOn()) { lkbrowse::G().close = true; browseWant_ = false; } else OpenBrowse(app, now);
+            return;
+        }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kBrowseCc && backStep_) {   // ▲ beside the knobs (only from there): the knob pages the other way round
             MidiMsg f = m; f.d1 = static_cast<uint8_t>(lk::kFunctionCc);
             if (SeqPage()) { Handle(f, app, now); return; }   // SEQ: the same two knob sets
@@ -1610,6 +1687,11 @@ public:
         FollowTrack(app);
         ApplyHumanize(app, now);         // the SEQ page's HUMANIZE knob, once it rests
         if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
+        if (BrowseOn()) { UpdateBrowse(app, now); return; }   // the SAMPLES browser: its list and its pads
+        if (browseShown_) {   // just closed: the usual screen and pads come back
+            browseShown_ = false; browseSent_ = -1;
+            overviewSent_.clear(); restText_.clear(); padSent_.fill(-1); buttonsSent_ = -1; DropPicture();
+        }
         if (const int cnt = app.CountInLeft(); cnt != countShown_) {   // REC MIDI: the count-in 4 3 2 1 (the app has no metronome)
             countShown_ = cnt;
             if (cnt > 0) TempScreen("REC MIDI COUNT-IN", std::to_string(cnt), now);
@@ -2622,7 +2704,11 @@ private:
     int buttonsSent_ = -1;
     int funcIdx_ = -1;           // which of FUNC's own pages is on the knobs, -1 = none (the arrows' page)
     bool arrowStep_ = false;
-    bool backStep_ = false;      // ▲ is stepping back (the ▶ button's CC used inside only, never from the device)     // an arrow is stepping the ring through FUNC's code: no FUNC page toggle       // the PLAY / REC lights last sent
+    bool backStep_ = false;
+    bool browseWant_ = false, browseShown_ = false;   // the SAMPLES browser: asked to open (not open yet) / its screen is on the device
+    double browseAt_ = -100.0;
+    int browseSent_ = -1;                              // the browser's version last drawn
+    std::array<int, 3> browseAcc_{};                   // knob detents waiting (TYPE / SOURCE: one step per 3)      // ▲ is stepping back (the ▶ button's CC used inside only, never from the device)     // an arrow is stepping the ring through FUNC's code: no FUNC page toggle       // the PLAY / REC lights last sent
     int heldTrack_ = -1;   // the instrument whose knob picture holds the screen at rest, -1 = none (the text)
     double holdUntil_ = -1.0;            // the screen editor's SHOW IT: when a held picture goes, -1 = until something else
     bool previewWas_ = false;            // the screen editor's preview was on the device

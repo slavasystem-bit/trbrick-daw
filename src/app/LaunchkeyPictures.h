@@ -6,7 +6,9 @@
 #include "core/Euclid.h"
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace t8::lk {
 
@@ -379,6 +381,32 @@ inline void DrawDelayTimePic(Bitmap& bm, float norm) {
     const int gap = 8 + static_cast<int>(std::lround(std::clamp(norm, 0.0f, 1.0f) * 50.0f));
     int h = bot - top;
     for (int x = 2; x <= W && h > 2; x += gap, h = h * 2 / 3) bm.Fill(x, bot - h, x + 2, bot);
+}
+
+// The SAMPLES browser (approved mockup launchkey_samples): the title line, 4 rows (the selected one inverted, a small square = a
+// favourite), the selected file's wave in the bottom rows (`peaks` = lo / hi pairs, -1..1; empty = not in memory: a flat line).
+inline void DrawBrowserPic(Bitmap& bm, const std::string& title, const std::string& where, const std::vector<std::string>& rows,
+                           const std::vector<bool>& fav, int sel, const std::vector<float>& peaks) {
+    bm.Clear();
+    DrawHeader(bm, title, where);
+    for (int r = 0; r < static_cast<int>(rows.size()) && r < 4; ++r) {
+        const int y = 10 + r * 9;
+        Bitmap row;
+        DrawText(row, 8, 0, rows[static_cast<size_t>(r)].substr(0, 20));
+        if (r < static_cast<int>(fav.size()) && fav[static_cast<size_t>(r)]) row.Fill(2, 2, 4, 4);
+        const bool on = r == sel;
+        if (on) bm.Fill(0, y - 1, kScreenW - 1, y + 7);
+        for (int yy = 0; yy < 7; ++yy) for (int x = 0; x < kScreenW; ++x) if (row.Get(x, yy)) { if (on) bm.Unset(x, y + yy); else bm.Set(x, y + yy); }
+    }
+    if (rows.empty()) DrawText(bm, 8, 24, "NO FILES HERE");
+    const int top = 49, bot = 63, mid = (top + bot) / 2, h = (bot - top) / 2;
+    const int cols = static_cast<int>(peaks.size()) / 2;
+    if (cols <= 0) { bm.HLine(0, kScreenW - 1, mid); return; }
+    for (int x = 0; x < kScreenW; ++x) {
+        const int c = std::min(cols - 1, x * cols / kScreenW);
+        const float lo = std::clamp(peaks[static_cast<size_t>(c) * 2], -1.0f, 1.0f), hi = std::clamp(peaks[static_cast<size_t>(c) * 2 + 1], -1.0f, 1.0f);
+        bm.VLine(x, mid - static_cast<int>(std::lround(hi * h)), mid - static_cast<int>(std::lround(lo * h)));
+    }
 }
 
 } // namespace t8::lk
