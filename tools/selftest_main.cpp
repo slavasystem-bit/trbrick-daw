@@ -10592,6 +10592,19 @@ int main(int argc, char** argv) {
                         dk.Handle(cc(0x55, 64 + 20), app, 465.8);
                         dk.Update(app, 466.5);
                         check(dk.SeqHumanize() == 20 && bt.steps[3].nudge == 0 && bt.steps[9].nudge == 0 && bt.steps[3].vel > 0, "launchkey SEQ: HUMANIZE 20 % changes the velocity only, never the timing (sem, 2026-12-09)");
+                        check(app.showVelocityLane == 20 && !app.deskLanesClosed && !app.deskRollClosed && app.detailOpen, "launchkey SEQ: HUMANIZE shows the instrument's VELOCITY lane in the DAW (sem 2026-12-11)");
+                        app.showVelocityLane = -1;
+                        {   // sem 2026-12-11: the DAW shows the jobs with no instrument tab; the person's names in the overview as typed
+                            app.CloseTool(AppState::Tool::MasterFx);
+                            LaunchkeyDaw::ShowInDaw(app, lk::kMoreSlot0 + lk::kMoreRevSize);
+                            check(app.ToolOpen(AppState::Tool::MasterFx), "launchkey: a MASTER REVERB knob opens MASTER FX in the DAW");
+                            app.CloseTool(AppState::Tool::MasterFx);
+                            LaunchkeyDaw::ShowInDaw(app, lk::kMoreSlot0 + lk::kMoreVolume);
+                            check(!app.ToolOpen(AppState::Tool::MasterFx), "launchkey: MASTER VOL stays in the header (no window)");
+                            std::array<lk::OverviewCell, 8> oc; oc[0].active = true; oc[0].name = "ORDER"; oc[1].active = true; oc[1].name = "ORDR";
+                            lk::Bitmap o1, o2; lk::DrawOverview(o1, "T", "P", oc); oc[0].name = "ORDR"; lk::DrawOverview(o2, "T", "P", oc);
+                            check(o1.Pack() != o2.Pack(), "launchkey: the overview shows 5 letters (ORDER is not cut to ORDR)");
+                        }
                         dk.Handle(cc(0x55, 64 - 20), app, 466.6);
                         dk.Update(app, 467.3);
                         check(dk.SeqHumanize() == 0 && bt.steps[3].nudge == 0 && bt.steps[9].nudge == 0 && bt.steps[3].vel == 0 && bt.steps[9].vel == 90,

@@ -125,6 +125,7 @@ std::vector<int> UsedPitches(const Track& t, int trackLen) {
 } // namespace
 
 void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
+    if (app.showVelocityLane > 0) { laneOn_ = true; laneKind_ = LaneKind::Velocity; humanizePct_ = static_cast<float>(app.showVelocityLane); app.showVelocityLane = -1; }   // the Launchkey's HUMANIZE
     SceneLock lock(app.sequencer.PatternMutex(), "PIANO ROLL");
 
     int ti = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);

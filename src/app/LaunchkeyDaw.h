@@ -1004,7 +1004,7 @@ inline int ToggleLfo(AppState& app, int track, int& lastTarget) {
 }
 
 // ---- the knob overview (approved mockup launchkey_knob_overview, 2026-12-08): the screen at rest on the instruments pad page ----
-// A 4-letter name for the overview's cells (the person's own name from the screen editor is cut to 4).
+// A 4-letter name for the overview's cells: the program's own names (the person's own name is shown as typed, up to 5).
 inline std::string ShortName(const std::string& n) {
     static const std::pair<const char*, const char*> kShort[] = {
         {"FILTER", "FILT"}, {"LEVEL", "LEVL"}, {"ATTACK", "ATK"}, {"DECAY", "DEC"}, {"SUSTAIN", "SUS"}, {"RELEASE", "REL"},
@@ -1041,7 +1041,7 @@ inline void DrawOverview(Bitmap& bm, const std::string& title, const std::string
     for (int i = 0; i < 8; ++i) {
         const OverviewCell& c = cells[static_cast<size_t>(i)];
         const int cx = (i % 4) * 32, cy = 12 + (i / 4) * 26;
-        DrawText(bm, cx + 1, cy, c.active ? c.name.substr(0, 4) : std::string("-"));
+        DrawText(bm, cx + 1, cy, c.active ? c.name.substr(0, 5) : std::string("-"));   // 5 letters fit the 32-pixel cell, like the value
         if (!c.active) continue;
         bm.Rect(cx + 1, cy + 9, cx + 27, cy + 12);
         const int w = static_cast<int>(std::lround(std::clamp(c.norm, 0.0f, 1.0f) * 25.0f));
@@ -1490,6 +1490,7 @@ public:
                 } else lk::TurnKnob(app, track, k, delta);
             }
             if (before.active && !lk::IsArpSlot(k) && *lk::PanelTabFor(lk::OwnerOf(track), k)) { midimap::G().wantPanelTab = lk::PanelTabFor(lk::OwnerOf(track), k); app.detailOpen = true; }   // its tab comes up in the DAW
+            if (before.active) ShowInDaw(app, k);   // the DAW shows the change too (sem 2026-12-11: «екран має відповідати»)
             lk::NameOverride() = CellName(k);   // the person's name of this knob on their page
             const bool pic = lk::HasPicture(app, track, k);
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
@@ -2047,8 +2048,11 @@ public:
             const lk::Knob kn = lk::ReadKnob(app, track, slot);
             lk::OverviewCell& c = cells[static_cast<size_t>(i)];
             c.active = kn.active;
-            const std::string mine = CellName(slot);   // the person's name on their page
-            c.name = lk::ShortName(mine.empty() ? lkscreens::NameFor(lkscreens::G(), slot, drumLike, kn.name) : mine);
+            // The person's name (their page, else the screen editor's) as typed, up to 5 letters (sem 2026-12-11: ORDER / SMOOTH
+            // came out as the program's ORDR / SMTH); the program's own names keep their 4-letter forms.
+            std::string mine = CellName(slot);
+            if (mine.empty()) { const std::string ed = lkscreens::NameFor(lkscreens::G(), slot, drumLike, kn.name); if (ed != kn.name) mine = ed; }
+            c.name = mine.empty() ? lk::ShortName(kn.name) : lk::Upper(mine).substr(0, 5);
             c.value = lk::ShortValue(kn.text);
             c.norm = kn.norm;
         }
@@ -2151,6 +2155,7 @@ public:
                     hum_.pct = std::clamp(hum_.pct + delta, 0, 60); hum_.pending = true; hum_.at = now; return;
                 case 1: {   // the instrument's own SWING (left of 0 % = back to the scene's)
                     undoOnce();
+                    app.detailOpen = true;   // the instrument block's OUTPUT shows SWING
                     float sw = t.swing >= 0.0f ? t.swing : pat.swing;
                     sw += delta * 0.01f;
                     t.swing = sw < 0.0f ? -1.0f : std::min(sw, 0.75f);
@@ -2158,6 +2163,7 @@ public:
                 }
                 case 2: {   // LENGTH in steps (its own length from now on, like the TRACK panel's LEN)
                     undoOnce();
+                    app.detailOpen = true;   // the instrument block's OUTPUT shows STEPS
                     if (!t.useOwnLength) { t.length = TrackLoopSteps(t, pat); t.useOwnLength = true; }
                     t.length = std::clamp(t.length + delta, 1, kMaxSteps);
                     seqPage_ = std::min(seqPage_, (std::min(lk::kSeqMaxStep, t.length) + 15) / 16 - 1);
@@ -2236,6 +2242,14 @@ public:
         st.vel = static_cast<uint8_t>(std::clamp(vel, 1, 127)); st.accent = false; st.ghost = false;
         app.SetStatus("LAUNCHKEY SEQ: STEP " + std::to_string(seqHeld_ + 1) + " = " + lk::NoteText(lastKeyNote_));
     }
+    // Where the DAW shows a knob job that has no instrument tab (sem 2026-12-11: the DAW screen must match the Launchkey): the
+    // track's STEPS / EUCLID = the instrument block (OUTPUT: STEPS, SWING) and its row; the master's DRIVE / delay / reverb = MASTER FX.
+    // Master VOLUME, the LIVE filter, SONG and the scene's LEN are in the header already.
+    static void ShowInDaw(AppState& app, int k) {
+        if (lk::IsTrackLenSlot(k) || lk::IsEuclidSlot(k)) { app.detailOpen = true; return; }
+        const int i = k - lk::kMoreSlot0;
+        if (lk::IsProjectSlot(k) && i != lk::kMoreVolume && i != lk::kMoreFilter && !app.ToolOpen(AppState::Tool::MasterFx)) app.OpenTool(AppState::Tool::MasterFx);
+    }
     // SCENE LEN once the knob rests, like the header's LEN field (one undo step, growing repeats the steps). Under the scene lock.
     void ApplySceneLen(AppState& app, double now) {
         lk::SceneLenWish& w = lk::SceneLenWant();
@@ -2269,6 +2283,10 @@ public:
         }
         for (int i = 0; i < kMaxSteps; ++i) hum_.written[static_cast<size_t>(i)] = t.steps[static_cast<size_t>(i)];
         app.SetStatus("LAUNCHKEY SEQ: HUMANIZE " + std::to_string(hum_.pct) + "% (VELOCITY ONLY, THE TIMING STAYS)");
+        // the DAW shows it (sem 2026-12-11): the instrument's VELOCITY lane (LANES of a drum / the piano roll's VEL) with this amount
+        app.seqCursorTrack = hum_.track; app.detailOpen = true;
+        app.grooveViewOpen = false; app.deskLanesClosed = false; app.deskRollClosed = false;
+        app.showVelocityLane = std::max(2, hum_.pct);
     }
     // The SEQ screen: the 8 knobs of the selected step (or of the instrument with FUNC). Under the scene lock.
     void DrawSeqFor(AppState& app, lk::Bitmap& bm) const {
@@ -2487,6 +2505,7 @@ private:
         if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
         app.PushUndo();
         const int on = lk::ToggleLfo(app, track, lfoLast_[static_cast<size_t>(track)]);
+        midimap::G().wantPanelTab = "ENV + LFO"; app.detailOpen = true;   // the DAW shows the LFO
         app.SetStatus(std::string("LAUNCHKEY LFO ") + (on ? "ON" : "OFF") + ": " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)])) +
                       (on ? ". RATE / DEPTH: ENV + LFO TAB" : ""));
         TempScreen(on ? "LFO ON" : "LFO OFF", "", now);
