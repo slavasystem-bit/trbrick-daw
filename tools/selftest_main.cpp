@@ -10778,7 +10778,7 @@ int main(int argc, char** argv) {
                     check(lp.masterLength == 16 && lk::ReadKnob(app, 1, sl).text == "32", "length knobs: LEN turns a wish, the scene waits");
                     check(lk::KnobPicture(app, 1, tl, pic) && lk::KnobPicture(app, 1, sl, pic), "length knobs: steps pictures");
                     check(!*lk::PanelTabFor(lk::OwnerOf(1), tl) && !*lk::PanelTabFor(lk::OwnerOf(1), sl), "length knobs: no instrument tab");
-                    dl.Update(app, 2004.95);
+                    { LaunchkeyDaw d2; d2.Connect([](const uint8_t*, int) {}); d2.Update(app, 1.0); }   // no knob turned on it: the wish is applied
                     check(app.CurrentPattern().masterLength == 32 && !lk::SceneLenWant().pending, "length knobs: LEN applied once the knob rests");
                     app.Undo();
                     check(app.CurrentPattern().masterLength == 16, "length knobs: LEN is one undo step");
