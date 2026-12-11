@@ -223,6 +223,36 @@ inline void DrawLengthPic(Bitmap& bm, int len) {
     }
 }
 
+// ---- The SAMPLES page (approved mockup launchkey_samples_pages, sem 2026-12-11) ----
+// A short list (MODE: ONE-SHOT / SLICES / LOOP, DIRECTION: FWD / REV), the chosen entry drawn inverted.
+inline void DrawListPic(Bitmap& bm, const std::vector<std::string>& items, int sel) {
+    const int n = static_cast<int>(items.size());
+    if (n <= 0) return;
+    const int rowH = std::min(14, (kPicBottom - kPicTop + 1) / n), top = kPicTop + 1;
+    for (int i = 0; i < n; ++i) {
+        const int y = top + i * rowH;
+        DrawText(bm, 4, y + (rowH - 7) / 2, items[static_cast<size_t>(i)]);
+        if (i == sel) for (int yy = y; yy < y + rowH - 1 && yy <= kPicBottom; ++yy) for (int x = 0; x < kScreenW; ++x) bm.Put(x, yy, !bm.Get(x, yy));
+    }
+}
+// SLICES: a made-up hit with the cuts as dotted lines (n equal parts; 0 = HITS: `marks` cuts where the hits are, drawn evenly here).
+inline void DrawSlicesPic(Bitmap& bm, int n, int marks) {
+    using namespace pic_detail;
+    const int mid = Mid(), h = (kPicBottom - kPicTop) / 2 - 2, W = kScreenW - 1;
+    for (int x = 0; x <= W; ++x) { const int hh = static_cast<int>(std::lround(SampleAmp(x) * h)); bm.VLine(x, mid - hh, mid + hh); }
+    const int parts = n > 0 ? n : std::max(1, marks);
+    for (int i = 1; i < parts; ++i) {
+        const int x = i * W / parts;
+        for (int y = kPicTop; y <= kPicBottom; ++y) bm.Put(x, y, (y % 3) != 0);
+    }
+}
+// FIT TO: the bars the played part lasts (OFF / AUTO in words).
+inline void DrawFitPic(Bitmap& bm, int bars) {
+    if (bars <= 0) { const std::string w = bars < 0 ? "OWN SPEED" : "AUTO"; DrawText(bm, (kScreenW - TextWidth(w)) / 2, (kPicTop + kPicBottom) / 2 - 3, w); return; }
+    const int n = std::clamp(bars, 1, 16), gap = 3, w = (kScreenW - gap * (n - 1)) / n;
+    for (int i = 0; i < n; ++i) { const int x = i * (w + gap); bm.Rect(x, kPicTop + 10, x + w - 1, kPicBottom - 10); for (int b = 1; b < 4; ++b) bm.VLine(x + b * w / 4, kPicTop + 14, kPicBottom - 14); }
+}
+
 // ---- More live pictures (sem 2026-12-10: every knob gets a picture) ----
 
 // TUNE: the wave gets more cycles the higher the pitch (-24..+24 st = 1..7 cycles); the middle (0 st) dotted for reference.

@@ -10933,6 +10933,57 @@ int main(int argc, char** argv) {
                 check(bp.Get(1, 20) && !bp.Get(1, 11), "browser: the selected row inverted");
                 app.libraryBrowserRequest = AppState::LibTarget::None;
             }
+            {   // the SAMPLES page in the MIDI mapping (approved mockup launchkey_samples_pages, sem 2026-12-11)
+                lkbrowse::Bridge& lb = lkbrowse::G();
+                lb = lkbrowse::Bridge{};
+                const int m0 = lk::kMoreSlot0;
+                app.seqCursorTrack = kSamplerTrackIndex; dl.Update(app, 2016.0);
+                SamplerPatch sp0 = app.GetSampleTarget(AppState::kTargetSampler);
+                sp0.mode = 0; sp0.root = 60; sp0.start = 0.0f; sp0.decay = 1.0f; sp0.reverse = false; sp0.slices = 8; sp0.fitBars = -1;
+                app.PutSampleTarget(AppState::kTargetSampler, sp0);
+                dl.Handle(cc(lk::kBrowseCc, 127), app, 2016.1);
+                lb.open = true; lb.who = "SAMPLER"; lb.where = "LIBRARY"; lb.rows = {"LOOP A"}; lb.favRows = {false}; lb.selRow = 0; ++lb.version;
+                check(dl.BrowseOn() && dl.SlotFor(0) == m0 + lk::kMoreBrFiles && dl.SlotFor(3) == m0 + lk::kMoreSmpMode && dl.SlotFor(7) == m0 + lk::kMoreSmpDir,
+                      "samples page: the program's own knobs FILES TYPE SOURCE MODE ROOT START LENGTH DIRECTION");
+                for (int i = 0; i < 3; ++i) dl.Handle(cc(lk::kKnobCc0 + 3, 64 + 1), app, 2016.2 + i * 0.01);
+                check(app.GetSampleTarget(AppState::kTargetSampler).mode == 1, "samples page: MODE knob -> SLICES (one step per 3 detents)");
+                dl.Handle(cc(lk::kKnobCc0 + 4, 64 + 2), app, 2016.3);
+                check(app.GetSampleTarget(AppState::kTargetSampler).root == 62, "samples page: ROOT knob, one semitone per detent");
+                dl.Handle(cc(lk::kKnobCc0 + 5, 64 + 20), app, 2016.35);
+                check(app.GetSampleTarget(AppState::kTargetSampler).start > 0.15f, "samples page: START knob");
+                for (int i = 0; i < 3; ++i) dl.Handle(cc(lk::kKnobCc0 + 7, 64 + 1), app, 2016.4 + i * 0.01);
+                check(app.GetSampleTarget(AppState::kTargetSampler).reverse, "samples page: DIRECTION knob -> REV");
+                ls2.clear(); dl.Update(app, 2017.0);
+                bool kpic = false; for (const auto& bb : ls2) if (bb.size() > 1000 && bb[7] == 0x20) kpic = true;
+                check(kpic, "samples page: a SAMPLES knob's picture goes on the screen over the list");
+                dl.Handle(note(lk::kPadTop0 + 0, 100), app, 2017.1);
+                check(app.GetSampleTarget(AppState::kTargetSampler).slices == 16, "samples page: SLICES pad 8 -> 16");
+                dl.Handle(note(lk::kPadTop0 + 1, 100), app, 2017.2);
+                check(app.GetSampleTarget(AppState::kTargetSampler).fitBars == 0, "samples page: FIT TO pad OFF -> AUTO");
+                check(!lb.close, "samples page: those pads do not close the browser");
+                // the person's own SAMPLES page and SAMPLES knob page
+                ll::Layouts sl; sl.list.push_back(ll::NewLayout("SMP")); sl.current = 0;
+                check(sl.list[0].groups[3].size() == 1 && sl.list[0].groups[3][0].cells[0].slot == m0 + lk::kMoreBrFiles, "samples page: a new layout has the SAMPLES knob page");
+                sl.list[0].groups[3][0].cells[0].slot = m0 + lk::kMoreSmpRoot; sl.list[0].groups[3][0].cells[0].name = "PITCH";
+                sl.list[0].padPages = ll::StandardPadPages(); sl.list[0].padPages.push_back(ll::StandardSamplesPage());
+                sl.list[0].padPages.back().pads[8] = ll::MakePad(ll::PadKind::Slices);
+                ll::Layouts back; back.Parse(sl.Serialize());
+                check(back.Serialize() == sl.Serialize() && ll::SamplesPage(back.list[0].padPages) != nullptr && back.list[0].padPages.back().pads[8].kind == ll::PadKind::Slices,
+                      "samples page: the file keeps the SAMPLES pad page and knob page");
+                check(ll::PadRing(sl.list[0].padPages).size() == 4, "samples page: not in the pad arrows' ring");
+                ll::G().layouts = sl; ++ll::G().version;
+                check(dl.SlotFor(0) == m0 + lk::kMoreSmpRoot && dl.CellName(m0 + lk::kMoreSmpRoot) == "PITCH", "samples page: the person's knob and name");
+                const int sl0 = app.GetSampleTarget(AppState::kTargetSampler).slices;
+                dl.Handle(note(lk::kPadLow0 + 0, 100), app, 2017.3);
+                check(app.GetSampleTarget(AppState::kTargetSampler).slices != sl0 && !lb.hear, "samples page: the person's pad job (SLICES where HEAR was)");
+                ll::Layouts old; old.Parse("current\t0\nlayout\tOLD\npage\t0\t0\tP\t0,1,2,3,4,5,6,7\t\n");
+                check(old.list[0].groups[3].size() == 1, "samples page: an older file gets the program's SAMPLES knob page");
+                ll::G().layouts = ll::Layouts{}; ++ll::G().version;
+                lb.open = false; ++lb.version; lb.ClearAsks(); dl.Update(app, 2019.0);
+                app.PutSampleTarget(AppState::kTargetSampler, sp0);
+                app.libraryBrowserRequest = AppState::LibTarget::None;
+                app.seqCursorTrack = 0;
+            }
             ll::G().layouts.current = -1; dl.Update(app, 2003.0);
             check(dl.CustomPage() == nullptr && dl.KnobLayer() >= 0, "knob pages: STANDARD = the program's own ring again");
             ll::G().layouts = ll::Layouts{};
