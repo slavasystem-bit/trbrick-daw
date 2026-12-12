@@ -21,7 +21,7 @@ namespace t8::desktop {
 namespace {
 // C2 part 3b: a chord slot opens in CHORD LAB (the chord editor window is gone): the bank goes on, the slot is edited, the lab opens.
 void OpenChordLabOn(AppState& app, int slot) {
-    if (!app.project.chordBankOn) app.SetChordBank(true);
+    if (!app.project.ChordBankOn(app.chordLane)) app.SetChordBank(true);
     app.EditChordSceneOnly(slot);
     app.OpenTool(AppState::Tool::ChordLab);
 }
@@ -315,16 +315,17 @@ void ChainPanel::Draw(AppState& app) {
         const float kChordH = 30.0f;
         const float sw = 2.0f * cellW + kGap;
         ImGui::SetCursorPos(ImVec2(x0, chordY + 7));
-        ImGui::TextDisabled("CHORDS");
+        ImGui::TextDisabled(app.chordLane == 1 ? "CHORD 2" : "CHORDS");   // CHORD 2: the bank of the chord track that is selected
+        if (ImGui::IsItemHovered()) Hint("The chord slots of %s. Select CHORD or CHORD 2 to see its own slots here.", app.chordLane == 1 ? "CHORD 2" : "CHORD");
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const bool bankOn = proj.chordBankOn;
+        const bool bankOn = proj.ChordBankOn(app.chordLane);
         for (int c = 0; c < kNumChordScenes; ++c) {
             ImGui::SetCursorPos(ImVec2(x0 + kLabelW + c * (sw + kGap), chordY));
             ImGui::PushID(2000 + c);
             const bool empty = app.ChordSceneEmpty(c);
-            const bool editing = bankOn && proj.chordSceneEdit == c;
-            const bool sounding = bankOn && app.sequencer.IsPlaying() && app.sequencer.ChordSceneCur() == c;
-            const bool pending = bankOn && app.sequencer.PendingChordScene() == c;
+            const bool editing = bankOn && proj.ChordSceneEdit(app.chordLane) == c;
+            const bool sounding = bankOn && app.sequencer.IsPlaying() && app.sequencer.ChordSceneCur(app.chordLane) == c;
+            const bool pending = bankOn && app.sequencer.PendingChordScene(app.chordLane) == c;
             ImVec2 p0 = ImGui::GetCursorScreenPos();
             ImVec2 p1(p0.x + sw, p0.y + kChordH);
             char chordName[24];
@@ -405,8 +406,8 @@ void ChainPanel::Draw(AppState& app) {
     }
     {
         ImGui::SetCursorPos(ImVec2(cx, rowY));
-        if (ToggleButton("BANK", proj.chordBankOn, ImVec2(kCtrlW - 92.0f, 30.0f)))
-            app.SetChordBank(!proj.chordBankOn);
+        if (ToggleButton("BANK", proj.ChordBankOn(app.chordLane), ImVec2(kCtrlW - 92.0f, 30.0f)))
+            app.SetChordBank(!proj.ChordBankOn(app.chordLane));
         if (ImGui::IsItemHovered())
             Hint("ON: the chord track plays the chord scenes (1-8) instead of each scene's own chords,\nso you can change the chords without touching the drums / bass - and the other way round.\nOFF: every scene plays its own chords.");
         ImGui::SameLine(0, 4);
@@ -549,7 +550,7 @@ void ChainPanel::Draw(AppState& app) {
             ImGui::Separator();
             if (ImGui::BeginMenu("Sound of this scene")) { DrawSceneSoundItems(app, i); ImGui::EndMenu(); }
             if (ImGui::BeginMenu("Instruments of this scene")) {
-                for (int t = 0; t < kNumTracks; ++t) {
+                for (int t : kTrackOrder) {
                     const Track& tr = proj.patterns[i].tracks[t];
                     std::string lab = tr.name + (app.TrackHasNotes(i, t) ? "" : "  (empty)");
                     if (ImGui::BeginMenu(lab.c_str())) { DrawInstrumentItems(app, i, t); ImGui::EndMenu(); }
@@ -567,18 +568,18 @@ void ChainPanel::Draw(AppState& app) {
     if (ImGui::BeginPopup("ChordSlotMenu")) {
         int c = chordMenuSlot_;
         if (c >= 0 && c < kNumChordScenes) {
-            ImGui::TextDisabled("CHORD SCENE %d", c + 1);
+            ImGui::TextDisabled(app.chordLane == 1 ? "CHORD 2 SCENE %d" : "CHORD SCENE %d", c + 1);
             if (ImGui::MenuItem("Open in CHORD LAB")) OpenChordLabOn(app, c);
             ImGui::Separator();
-            if (ImGui::MenuItem("Edit only (do not launch)")) { if (!proj.chordBankOn) app.SetChordBank(true); app.EditChordSceneOnly(c); }
-            if (ImGui::MenuItem("Copy this scene's chords here")) { if (!proj.chordBankOn) app.SetChordBank(true); app.CopyPatternChordsToScene(c); }
+            if (ImGui::MenuItem("Edit only (do not launch)")) { if (!proj.ChordBankOn(app.chordLane)) app.SetChordBank(true); app.EditChordSceneOnly(c); }
+            if (ImGui::MenuItem("Copy this scene's chords here")) { if (!proj.ChordBankOn(app.chordLane)) app.SetChordBank(true); app.CopyPatternChordsToScene(c); }
             if (ImGui::MenuItem("Duplicate to next slot", nullptr, false, c + 1 < kNumChordScenes)) app.DuplicateChordScene(c, c + 1);
             if (ImGui::MenuItem("Clear", nullptr, false, !app.ChordSceneEmpty(c))) app.ClearChordScene(c);
             ImGui::Separator();
             ImGui::SetNextItemWidth(120.0f);
             if (ImGui::InputTextWithHint("##rename", "name (Enter)", chordRenameBuf_, sizeof(chordRenameBuf_), ImGuiInputTextFlags_EnterReturnsTrue)) {
                 app.PushUndo();
-                proj.chordScenes[c].name = chordRenameBuf_;
+                proj.ChordScenes(app.chordLane)[static_cast<size_t>(c)].name = chordRenameBuf_;
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -598,13 +599,14 @@ void ChainPanel::Draw(AppState& app) {
                 }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Chord scene")) {
-                if (ImGui::MenuItem("- keep the chords as they are", nullptr, proj.songChain[idx].chordScene < 0)) { app.PushSoundUndo(); proj.songChain[idx].chordScene = -1; }
+            if (ImGui::BeginMenu(app.chordLane == 1 ? "Chord 2 scene" : "Chord scene")) {   // CHORD 2: the slot of the selected chord track
+                int& stepChord = app.chordLane == 1 ? proj.songChain[idx].chordScene2 : proj.songChain[idx].chordScene;
+                if (ImGui::MenuItem("- keep the chords as they are", nullptr, stepChord < 0)) { app.PushSoundUndo(); stepChord = -1; }
                 for (int c = 0; c < kNumChordScenes; ++c) {
                     std::string lb = std::to_string(c + 1) + "  " + (app.ChordSceneEmpty(c) ? std::string("(empty)") : app.ChordSceneLabel(c));
-                    if (ImGui::MenuItem(lb.c_str(), nullptr, proj.songChain[idx].chordScene == c)) {
-                        app.PushSoundUndo(); proj.songChain[idx].chordScene = c;
-                        if (!proj.chordBankOn) app.SetChordBank(true);
+                    if (ImGui::MenuItem(lb.c_str(), nullptr, stepChord == c)) {
+                        app.PushSoundUndo(); stepChord = c;
+                        if (!proj.ChordBankOn(app.chordLane)) app.SetChordBank(true);
                     }
                 }
                 ImGui::EndMenu();

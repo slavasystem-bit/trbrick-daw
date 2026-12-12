@@ -98,8 +98,8 @@ void GroovePanel::Draw(AppState& app, const LiveLayout& layout) {
     ImGui::SetCursorPosX(x0);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("BAKE INTO");
-    for (int i = 0; i < kNumTracks; ++i) {
-        ImGui::SameLine(0, i == 0 ? 8 : 3);
+    for (int i : kTrackOrder) {
+        ImGui::SameLine(0, i == kTrackOrder[0] ? 8 : 3);
         Track& tt = app.StepTrack(pat, i);
         std::string nm = TrackDisplayName(tt);
         std::string shortName = (nm.size() > 3 && std::isdigit(static_cast<unsigned char>(nm.back()))) ? nm.substr(0, 2) + nm.back() : nm.substr(0, 3);

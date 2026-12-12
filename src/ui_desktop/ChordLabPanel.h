@@ -49,6 +49,8 @@ private:
     void StartFrom(AppState& app, int progression);
     void ListenAB(AppState& app, bool before);
     void UndoAll(AppState& app);
+    void CopyFromChord1(AppState& app);
+    void FollowLane(AppState& app);
     struct Slot { int start = 0, len = 1; int block = -1; };   // the place of the loop WHAT FITS is about (a block, or the room after the last one)
     Slot AdviceSlot(const AppState& app, const Track& jam, const std::vector<Blk>& blocks) const;
     void DrawHeader(AppState& app, ImDrawList* dl, ImVec2 o, float W, int scene);
@@ -85,6 +87,7 @@ private:
     LabChord liveChord_;                 // the chord last played live (waits for the sequencer to start it)
     bool liveWait_ = false;
     uint32_t liveSerial_ = 0;
+    int lane_ = 0;                       // CHORD 2: the chord track (AppState::chordLane) the panel state above belongs to
 };
 
 } // namespace t8::desktop

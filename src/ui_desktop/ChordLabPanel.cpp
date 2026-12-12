@@ -54,7 +54,7 @@ int ChordLabPanel::SceneShown(const AppState& app) const {
 
 // The chords the panel shows and edits: the edited chord slot while the bank is on, the scene's own chord track while it is off
 // (then nothing is written until BeginEdit starts a draft).
-Track& ChordLabPanel::JamTrack(AppState& app) { return app.StepTrack(app.project.patterns[static_cast<size_t>(SceneShown(app))], kChordTrackIndex); }
+Track& ChordLabPanel::JamTrack(AppState& app) { return app.StepTrack(app.project.patterns[static_cast<size_t>(SceneShown(app))], app.ChordTi()); }   // CHORD 2: the chord track the lab works on
 
 // Every change goes through here first. Bank on: an ordinary undo step. Bank off: the draft starts (the scene's chords are copied into a
 // free slot and the bank goes on) as ONE undo step together with the change that follows. v44.44: opening the panel changes nothing.
@@ -63,8 +63,8 @@ Track& ChordLabPanel::JamTrack(AppState& app) { return app.StepTrack(app.project
 void ChordLabPanel::BeginEdit(AppState& app) {
     SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB EDIT");
     if (abBefore_) ListenAB(app, false);   // C2: a change always goes into the draft
-    if (app.project.chordBankOn) app.PushUndo(); else app.StartChordDraft();
-    jam_ = std::clamp(app.project.chordSceneEdit, 0, kNumChordScenes - 1);
+    if (app.project.ChordBankOn(app.chordLane)) app.PushUndo(); else app.StartChordDraft();
+    jam_ = std::clamp(app.project.ChordSceneEdit(app.chordLane), 0, kNumChordScenes - 1);
 }
 
 int ChordLabPanel::DefaultLen(const AppState& app) const {
@@ -113,7 +113,7 @@ void ChordLabPanel::Audition(AppState& app, const LabChord& c) {
     int8_t notes[kMaxChordVoices];
     const int cnt = std::min<int>(kMaxChordVoices, static_cast<int>(n.size()));
     for (int i = 0; i < cnt; ++i) notes[i] = static_cast<int8_t>(n[static_cast<size_t>(i)]);
-    app.engine.ChordAuditionOn(notes, cnt, 0.85f);   // its own voices: the loop's chord keeps sounding (v44.44)
+    app.engine.ChordAuditionOn(notes, cnt, 0.85f, app.chordLane);   // its own voices: the loop's chord keeps sounding (v44.44)
     auditionUntil_ = ImGui::GetTime() + 0.9;
 }
 
@@ -127,7 +127,7 @@ void ChordLabPanel::Hear(AppState& app, const LabChord& c) {
     for (int i = 0; i < cnt; ++i) notes[i] = static_cast<int8_t>(n[static_cast<size_t>(i)]);
     {
         SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB LIVE");
-        app.sequencer.QueueLiveChord(notes, cnt, 0.85f);
+        app.sequencer.QueueLiveChord(notes, cnt, 0.85f, app.chordLane);
     }
     liveChord_ = c;
     liveWait_ = true;
@@ -136,17 +136,17 @@ void ChordLabPanel::Hear(AppState& app, const LabChord& c) {
 
 // C2: REC WHAT I PLAY: a live chord that has started is written into the loop where it sounded (one undo step each).
 void ChordLabPanel::TakeLiveChord(AppState& app) {
-    const uint32_t ser = app.sequencer.LiveChordSerial();
+    const uint32_t ser = app.sequencer.LiveChordSerial(app.chordLane);
     if (ser == liveSerial_) return;
     liveSerial_ = ser;
     if (!liveWait_) return;
     liveWait_ = false;
     if (!recLive_ || abBefore_ || app.sequencer.PlayPatternIndex() != SceneShown(app)) return;
-    if (app.project.chordBankOn && app.sequencer.ChordSceneCur() != app.project.chordSceneEdit) {   // another slot is playing: its places are not this one's
+    if (app.project.ChordBankOn(app.chordLane) && app.sequencer.ChordSceneCur(app.chordLane) != app.project.ChordSceneEdit(app.chordLane)) {   // another slot is playing: its places are not this one's
         app.SetStatus("CHORD LAB: NOT RECORDED - ANOTHER CHORD SLOT IS PLAYING");
         return;
     }
-    Place(app, liveChord_, app.sequencer.LiveChordStart(), app.sequencer.LiveChordRecLen());
+    Place(app, liveChord_, app.sequencer.LiveChordStart(app.chordLane), app.sequencer.LiveChordRecLen(app.chordLane));
 }
 
 // Takes the room [start, end) away from the blocks that are in it: a block that starts inside goes, one that reaches into it is shortened.
@@ -316,6 +316,34 @@ void ChordLabPanel::StartFrom(AppState& app, int pi) {
     app.SetStatus(std::string("CHORD LAB: STARTED FROM ") + all[static_cast<size_t>(pi)].name);
 }
 
+// CHORD 2: CHORD LAB works on the chord track that is selected (AppState::chordLane follows the selected instrument). When it changes
+// while the lab is open, the state of the other track's jam is let go: its A BEFORE is put back on that track, a chord being heard
+// stops, and the draft shown is the new track's. UNDO ALL still goes back to the opening of the lab (both tracks).
+void ChordLabPanel::FollowLane(AppState& app) {
+    if (lane_ == app.chordLane) return;
+    const int now = app.chordLane;
+    if (abBefore_) { app.chordLane = lane_; ListenAB(app, false); app.chordLane = now; }
+    if (auditionUntil_ > 0.0) { app.engine.ChordAuditionOff(); auditionUntil_ = 0.0; }
+    lane_ = now;
+    jam_ = -1; selBlock_ = -1; abBefore_ = false;
+    liveSerial_ = app.sequencer.LiveChordSerial(now); liveWait_ = false;
+}
+
+// CHORD 2: COPY FROM CHORD 1 - the chords CHORD 1 plays in this scene (its chord slot while its bank is on) become CHORD 2's jam,
+// in the draft like any other change of the lab (one undo step). The sound and PLAY of CHORD 2 stay its own.
+void ChordLabPanel::CopyFromChord1(AppState& app) {
+    if (app.chordLane != 1 || abBefore_) return;
+    SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB COPY");
+    Pattern& pat = app.project.patterns[static_cast<size_t>(SceneShown(app))];
+    const Track src = app.StepTrack(pat, ChordTrackOfLane(0));   // a copy: BeginEdit may change what StepTrack gives
+    if (!AppState::TrackHasSteps(src)) { app.SetStatus("CHORD 1 HAS NO CHORDS IN THIS SCENE"); return; }
+    BeginEdit(app);
+    Track& dst = JamTrack(app);
+    dst.steps = src.steps; dst.length = src.length; dst.useOwnLength = src.useOwnLength;
+    selBlock_ = -1;
+    app.SetStatus("CHORD 2: THE CHORDS OF CHORD 1 COPIED");
+}
+
 void ChordLabPanel::Leave(AppState& app) {
     if (auditionUntil_ > 0.0) { app.engine.ChordAuditionOff(); auditionUntil_ = 0.0; }
     if (abBefore_) ListenAB(app, false);   // C2: leaving on A BEFORE puts the draft back
@@ -330,12 +358,12 @@ void ChordLabPanel::ListenAB(AppState& app, bool before) {
     SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB A/B");
     if (before) {
         abSlot_ = jam_;
-        app.project.chordBankOn = false;
-        app.sequencer.SetChordSceneNow(0);
+        app.project.ChordBankOn(app.chordLane) = false;
+        app.sequencer.SetChordSceneNow(0, app.chordLane);
     } else {
-        app.project.chordBankOn = true;
-        app.project.chordSceneEdit = std::clamp(abSlot_, 0, kNumChordScenes - 1);
-        app.sequencer.SetChordSceneNow(app.project.chordSceneEdit);
+        app.project.ChordBankOn(app.chordLane) = true;
+        app.project.ChordSceneEdit(app.chordLane) = std::clamp(abSlot_, 0, kNumChordScenes - 1);
+        app.sequencer.SetChordSceneNow(app.project.ChordSceneEdit(app.chordLane), app.chordLane);
     }
     abBefore_ = before;
     app.RefreshChordLive(true);
@@ -450,6 +478,23 @@ void ChordLabPanel::DrawHeader(AppState& app, ImDrawList* dl, ImVec2 o, float W,
     else if (jam_ >= 0) std::snprintf(hb, sizeof hb, "DRAFT \xC2\xB7 SLOT %d OVER SCENE %02d", jam_ + 1, scene + 1);
     else std::snprintf(hb, sizeof hb, "SCENE %02d \xC2\xB7 ITS OWN CHORDS", scene + 1);
     float x = o.x + 2;
+    {   // CHORD 2: which chord track the lab works on. It follows the selected instrument; picking here selects that track.
+        int lane = app.chordLane;
+        static const char* const kLanes[2] = {"CHORD 1", "CHORD 2"};
+        constexpr float segW = 72.0f;
+        ImGui::SetCursorScreenPos(ImVec2(x, o.y + 1));
+        if (Segmented("##lablane", &lane, kLanes, 2, segW)) { app.seqCursorTrack = ChordTrackOfLane(lane); app.SetChordLaneFromTrack(app.seqCursorTrack); FollowLane(app); }
+        if (ImGui::IsItemHovered()) Hint("Which chord track CHORD LAB works on: CHORD 1 or CHORD 2. Each has its own chords, PLAY, sound and chord slots. Selecting the instrument does the same.");
+        x += 2.0f * segW + 12.0f;
+        if (app.chordLane == 1 && !soundView_) {
+            ImGui::SetCursorScreenPos(ImVec2(x, o.y + 1));
+            ImGui::BeginDisabled(abBefore_);
+            if (ImGui::Button("COPY FROM CHORD 1", ImVec2(140.0f, 0))) CopyFromChord1(app);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The chords CHORD 1 plays in this scene become CHORD 2's loop (in the draft, one undo step). CHORD 2 keeps its own sound and PLAY.");
+            x += 140.0f + 12.0f;
+        }
+    }
     auto pill = [&](const char* t, ImU32 bg, ImU32 fg) {
         const float w = TextW(t, 12.0f) + 18.0f;
         dl->AddRectFilled(ImVec2(x, o.y + 3), ImVec2(x + w, o.y + 25), bg, 11.0f);
@@ -481,8 +526,8 @@ void ChordLabPanel::DrawHeader(AppState& app, ImDrawList* dl, ImVec2 o, float W,
             if (abBefore_) ListenAB(app, false);
             SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB");
             app.PushSoundUndo();
-            if (!app.project.chordBankOn) app.SetChordBank(true);
-            app.project.songChain[static_cast<size_t>(bi)].chordScene = static_cast<int8_t>(jam_);
+            if (!app.project.ChordBankOn(app.chordLane)) app.SetChordBank(true);
+            (app.chordLane == 1 ? app.project.songChain[static_cast<size_t>(bi)].chordScene2 : app.project.songChain[static_cast<size_t>(bi)].chordScene) = static_cast<int8_t>(jam_);
             app.sequencer.RefreshArrangement();
             app.SetStatus("BRICK " + std::to_string(bi + 1) + " PLAYS CHORD SLOT " + std::to_string(jam_ + 1));
         }
@@ -611,7 +656,7 @@ void ChordLabPanel::DrawWhatFits(AppState& app, ImDrawList* dl, ImVec2 a, float 
 float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, float h, const Track& jam, const std::vector<Blk>& blocks, const Slot& slot) {
     const int scene = SceneShown(app);
     Pattern& pat = app.project.patterns[static_cast<size_t>(scene)];
-    ChordPlay cp = pat.chordPlay;
+    ChordPlay cp = ChordPlayOf(pat, app.chordLane);
     Text(dl, a, vis::kTextDim, "PLAY \xC2\xB7 HOW IT SOUNDS", 12.0f);
     dl->AddLine(ImVec2(a.x + TextW("PLAY \xC2\xB7 HOW IT SOUNDS", 12.0f) + 8, a.y + 7), ImVec2(a.x + w, a.y + 7), vis::kLine, 1.0f);
     bool changed = false, started = false, cancelled = false;
@@ -687,7 +732,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB PLAY");
         if (cancelled) app.DropLastUndo();
         cp.Clamp();
-        pat.chordPlay = cp;
+        ChordPlayOf(pat, app.chordLane) = cp;
     }
 
     // what the chord of this place sounds like through PLAY (the same events the sequencer plays), over up to two bars
@@ -701,7 +746,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
     const Blk& b = blocks[static_cast<size_t>(bi)];
     const Step& st = jam.steps[static_cast<size_t>(b.start)];
     ChordPerf c;
-    c.play = pat.chordPlay;
+    c.play = ChordPlayOf(pat, app.chordLane);
     ChordPlay one = c.play; one.octaves = 1; one.smooth = false;
     int8_t base[kMaxChordVoices];
     const int baseN = ChordPerfVoice(st.chordNotes.data(), st.chordSize, one, nullptr, 0, base);
@@ -738,17 +783,18 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         dl->AddRectFilled(ImVec2(x0, yc - rowH * 0.42f), ImVec2(std::max(x0 + 2.0f, x1 - 1.0f), yc + rowH * 0.42f), vis::kViolet, 2.0f);
     }
     char cap[96];
-    std::snprintf(cap, sizeof cap, "%s \xC2\xB7 %s", LabChordFromNotes(st.chordNotes.data(), st.chordSize).name.c_str(), ChordPlayModeName(pat.chordPlay.mode));
+    std::snprintf(cap, sizeof cap, "%s \xC2\xB7 %s", LabChordFromNotes(st.chordNotes.data(), st.chordSize).name.c_str(), ChordPlayModeName(ChordPlayOf(pat, app.chordLane).mode));
     Text(dl, ImVec2(pa.x, pb.y + 4), vis::kTextDim, cap, 11.0f);
     return pb.y + 20.0f;
 }
 
 void ChordLabPanel::Draw(AppState& app, float W, float H) {
-    if (!opened_) { opened_ = true; Rebuild(app); selBlock_ = -1; labMark_ = app.UndoMark(); abBefore_ = false; liveSerial_ = app.sequencer.LiveChordSerial(); liveWait_ = false; }
+    if (!opened_) { opened_ = true; Rebuild(app); selBlock_ = -1; labMark_ = app.UndoMark(); abBefore_ = false; liveSerial_ = app.sequencer.LiveChordSerial(app.chordLane); liveWait_ = false; lane_ = app.chordLane; }
+    FollowLane(app);
     if (!abBefore_) {   // which chords are shown: the edited slot (bank on) or the scene's own (bank off, nothing changed yet)
-        const int now = app.project.chordBankOn ? std::clamp(app.project.chordSceneEdit, 0, kNumChordScenes - 1) : -1;
+        const int now = app.project.ChordBankOn(app.chordLane) ? std::clamp(app.project.ChordSceneEdit(app.chordLane), 0, kNumChordScenes - 1) : -1;
         if (now != jam_) { jam_ = now; selBlock_ = -1; }
-    } else if (app.project.chordBankOn) abBefore_ = false;   // something else switched the bank on (undo, a pad): B again
+    } else if (app.project.ChordBankOn(app.chordLane)) abBefore_ = false;   // something else switched the bank on (undo, a pad): B again
     Rebuild(app);
     TakeLiveChord(app);
     if (auditionUntil_ > 0.0 && ImGui::GetTime() > auditionUntil_) { app.engine.ChordAuditionOff(); auditionUntil_ = 0.0; }
@@ -791,7 +837,7 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
     unsigned nowMask = 0; int nowRoot = -1;
     const int loopSteps = TrackLoop(jt, pat);
     if (app.sequencer.IsPlaying()) {
-        const int pos = app.sequencer.ChordLoopPos(loopSteps);
+        const int pos = app.sequencer.ChordLoopPos(loopSteps, app.chordLane);
         for (const Blk& b : blocks) if (pos >= b.start && pos < b.start + b.len) {
             const Step& st = jt.steps[static_cast<size_t>(b.start)];
             const LabChord lc = LabChordFromNotes(st.chordNotes.data(), st.chordSize);
@@ -1017,7 +1063,7 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
             if (spanX(sFrom, sTo, x0, x1)) dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(x1, y + noteH - 1), col, 2.0f);
         }
     }
-    rowLabel(blkTop, blkBot - blkTop, "Chord", IM_COL32(201, 184, 255, 255));
+    rowLabel(blkTop, blkBot - blkTop, app.chordLane == 1 ? "Chord 2" : "Chord", IM_COL32(201, 184, 255, 255));
     for (int c = 0; c < pageSteps; ++c) dl->AddRectFilled(ImVec2(geom.X(c), blkTop), ImVec2(geom.X(c) + cellW, blkBot), cellCol(base + c), 3.0f);
     if (loopSteps > base && loopSteps < pageEnd) {   // the end of the loop on this page
         const float ex = geom.X(loopSteps - base) - (cellGap + ((loopSteps - base) % groupSteps == 0 ? groupGap : 0.0f)) * 0.5f;
@@ -1136,7 +1182,7 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
             for (const LabChord& c : pal_) if (LabMask(c) == LabMask(lc) && c.root == lc.root) { Select(c.row, c.col); break; }
             int8_t nn[kMaxChordVoices]; const int cnt = std::min<int>(kMaxChordVoices, st.chordSize);
             for (int i = 0; i < cnt; ++i) nn[i] = st.chordNotes[static_cast<size_t>(i)];
-            app.engine.ChordAuditionOn(nn, cnt, 0.85f); auditionUntil_ = ImGui::GetTime() + 0.9;
+            app.engine.ChordAuditionOn(nn, cnt, 0.85f, app.chordLane); auditionUntil_ = ImGui::GetTime() + 0.9;
         }
     }
     if (moveBlk_ >= 0) {   // C3: a chord dragged to another step: the orange frame shows where it lands (Option: a copy)
@@ -1176,7 +1222,7 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
     }
     if (blocks.empty() && readOnly) Text(dl, ImVec2(geom.x0 + 10, blkTop + 10), vis::kTextDim, "The scene has no chords of its own.", 13.0f);
     if (app.sequencer.IsPlaying()) {   // the playhead: the chord loop runs on its own length
-        const int pos = app.sequencer.ChordLoopPos(loopSteps);
+        const int pos = app.sequencer.ChordLoopPos(loopSteps, app.chordLane);
         if (pos >= base && pos < pageEnd) {
             const float px = geom.X(pos - base);
             dl->AddRectFilled(ImVec2(px, rulerY + 12), ImVec2(px + cellW, rulerY + 14), IM_COL32(255, 255, 255, 220));
@@ -1230,7 +1276,7 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
         const ImVec2 sa(o.x + playX, std::min(playEnd + 12.0f, o.y + H - soundH));
         Text(dl, sa, vis::kTextDim, "SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f);
         dl->AddLine(ImVec2(sa.x + TextW("SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f) + 8, sa.y + 7), ImVec2(sa.x + playW - 2.0f, sa.y + 7), vis::kLine, 1.0f);
-        if (soundColumn_(app, ImVec2(sa.x, sa.y + 22.0f), playW - 2.0f)) { soundView_ = true; app.seqCursorTrack = kChordTrackIndex; }
+        if (soundColumn_(app, ImVec2(sa.x, sa.y + 22.0f), playW - 2.0f)) { soundView_ = true; app.seqCursorTrack = app.ChordTi(); }
     }
 
     ImGui::PopFont();

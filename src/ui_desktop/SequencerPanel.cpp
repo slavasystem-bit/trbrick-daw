@@ -218,7 +218,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
                 int trackLen = TrackLoopSteps(t, pat);
                 const RowGeom rg = rowGeom(t);
                 const float rGripW = std::min(gripW, rg.W() * 0.4f);
-                float y0 = win.y + rowsTop + row * rowH - sy + 1.0f, y1 = y0 + rowH - 4.0f;
+                float y0 = win.y + rowsTop + TrackDisplayPos(row) * rowH - sy + 1.0f, y1 = y0 + rowH - 4.0f;
                 if (io.MousePos.y < y0 || io.MousePos.y > y1) continue;
                 for (int c = 0; c < rg.Count(); ++c) {
                     int col = rg.First() + c;
@@ -247,7 +247,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
     for (int row = 0; row < kNumTracks; ++row) {
         Track& t = app.StepTrack(pat, row);
         auto& mt = app.EditMixer().tracks[row];
-        float ry = rowsTop + row * rowH;
+        float ry = rowsTop + TrackDisplayPos(row) * rowH;   // CHORD 2 (data track 11) is drawn right after CHORD
         // v44.38: on a brick M and S are WHO PLAYS (one mute for everything); on a live scene the flags of the scene
         const bool onBrick = app.BrickOfSlot(app.project.currentPattern) >= 0;
         const bool rowMuted = onBrick ? app.TrackIsMuted(row) : mt.mute;
