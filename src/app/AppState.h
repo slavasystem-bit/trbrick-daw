@@ -140,7 +140,8 @@ struct AppState {
         int8_t notes[kMaxChordVoices];
         int n = std::min(static_cast<int>(c.notes.size()), kMaxChordVoices);
         for (int i = 0; i < n; ++i) notes[i] = static_cast<int8_t>(c.notes[i]);
-        sequencer.SetChordLive(chdLiveSlot, notes, n);
+        sequencer.ClearChordLive();   // CHORD 2: the override goes to the chord track the chord tools work on
+        sequencer.SetChordLive(chdLiveSlot, notes, n, chordLane);
     }
     // C2 part 3b: the VOICING settings (triad / 7th, STACK / ARP, arp style and rate, chord length) are gone with their block: the
     // generator writes held triads, and how they are played is the scene's PLAY layer (Pattern::chordPlay).
@@ -298,18 +299,20 @@ struct AppState {
         int patternIndex = 0;                 // Kind::Pattern: which scene
         Pattern pattern;                      // Kind::Pattern
         std::array<SynthPatch, kNumSynthTracks> synthPatches{};   // Kind::Sound ... (the patches of scene `patternIndex`)
-        SynthPatch chordPatch;
+        SynthPatch chordPatch, chord2Patch;
         KickSynthSettings kick;
         FxSettings fx;
         float masterVolume = 0.4f;
         std::array<ChainStep, kMaxChainSteps> songChain{};
         int songChainLength = 0;
-        bool hasChordScene = false;           // Kind::Pattern while the chord bank is on: the edited chord scene too
+        // Kind::Pattern while a chord bank is on: the edited chord scene too, per chord lane (CHORD 2: [1])
+        std::array<bool, kNumChordTracks> hasChordScene{};
         bool hasBank = false;                 // v44.44: the step also switched the chord bank / the edited slot (BANK ON / OFF, the start of a CHORD LAB draft)
+        int bankLane = 0;                     // CHORD 2: which chord lane's bank
         bool bankOn = false;
         int bankEdit = 0;
-        int chordSceneIndex = 0;
-        ChordScene chordScene;
+        std::array<int, kNumChordTracks> chordSceneIndex{};
+        std::array<ChordScene, kNumChordTracks> chordScene{{ChordScene(0), ChordScene(1)}};
         // v44.23: a sound step that also moves the sound of the track and of some brick slots (TAKE SOUND TO TRACK, the first throw)
         bool hasTrackSound = false;
         int trackSoundMask = 0;
@@ -360,27 +363,29 @@ struct AppState {
         e.kind = UndoEntry::Kind::Pattern;
         e.patternIndex = project.currentPattern;
         e.pattern = CurrentPattern();
-        if (project.chordBankOn) {
-            e.hasChordScene = true;
-            e.chordSceneIndex = std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1);
-            e.chordScene = project.chordScenes[e.chordSceneIndex];
+        for (int l = 0; l < kNumChordTracks; ++l) {
+            if (!project.ChordBankOn(l)) continue;
+            e.hasChordScene[static_cast<size_t>(l)] = true;
+            e.chordSceneIndex[static_cast<size_t>(l)] = std::clamp(project.ChordSceneEdit(l), 0, kNumChordScenes - 1);
+            e.chordScene[static_cast<size_t>(l)] = project.ChordScenes(l)[static_cast<size_t>(e.chordSceneIndex[static_cast<size_t>(l)])];
         }
         undoStack.push_back(std::move(e));
         TrimUndo();
     }
     // v44.44: like PushUndo, and the step also remembers whether the chord bank is on, which slot is edited, and the content of
     // `slot` (the one about to be filled). Undo puts all of it back, so BANK ON / OFF and the start of a CHORD LAB draft are one step.
-    void PushUndoBank(int slot) {
+    void PushUndoBank(int slot) {   // the bank of the chord lane being edited (chordLane)
         sequencer.CheckSceneLock("PushUndoBank");
         redoStack.clear();
         UndoEntry e;
         e.kind = UndoEntry::Kind::Pattern;
         e.patternIndex = project.currentPattern;
         e.pattern = CurrentPattern();
-        e.hasChordScene = true;
-        e.chordSceneIndex = std::clamp(slot, 0, kNumChordScenes - 1);
-        e.chordScene = project.chordScenes[static_cast<size_t>(e.chordSceneIndex)];
-        e.hasBank = true; e.bankOn = project.chordBankOn; e.bankEdit = project.chordSceneEdit;
+        const size_t l = static_cast<size_t>(chordLane);
+        e.hasChordScene[l] = true;
+        e.chordSceneIndex[l] = std::clamp(slot, 0, kNumChordScenes - 1);
+        e.chordScene[l] = project.ChordScenes(chordLane)[static_cast<size_t>(e.chordSceneIndex[l])];
+        e.hasBank = true; e.bankLane = chordLane; e.bankOn = project.ChordBankOn(chordLane); e.bankEdit = project.ChordSceneEdit(chordLane);
         undoStack.push_back(std::move(e));
         TrimUndo();
     }
@@ -400,6 +405,7 @@ struct AppState {
         e.patternIndex = project.currentPattern;
         e.synthPatches = CurrentPattern().synthPatches;
         e.chordPatch = CurrentPattern().chordPatch;
+        e.chord2Patch = CurrentPattern().chord2Patch;
         e.kick = CurrentPattern().kick;
         e.fx = project.fx;
         e.masterVolume = project.masterVolume;
@@ -451,11 +457,13 @@ struct AppState {
             c.pattern = p;
             c.hasChordScene = like.hasChordScene;
             c.chordSceneIndex = like.chordSceneIndex;
-            if (like.hasChordScene) c.chordScene = project.chordScenes[static_cast<size_t>(like.chordSceneIndex)];
-            c.hasBank = like.hasBank; c.bankOn = project.chordBankOn; c.bankEdit = project.chordSceneEdit;
+            for (int l = 0; l < kNumChordTracks; ++l)
+                if (like.hasChordScene[static_cast<size_t>(l)]) c.chordScene[static_cast<size_t>(l)] = project.ChordScenes(l)[static_cast<size_t>(like.chordSceneIndex[static_cast<size_t>(l)])];
+            c.hasBank = like.hasBank; c.bankLane = like.bankLane; c.bankOn = project.ChordBankOn(like.bankLane); c.bankEdit = project.ChordSceneEdit(like.bankLane);
         } else {
             c.synthPatches = p.synthPatches;
             c.chordPatch = p.chordPatch;
+            c.chord2Patch = p.chord2Patch;
             c.kick = p.kick;
             c.fx = project.fx;
             c.masterVolume = project.masterVolume;
@@ -493,11 +501,13 @@ struct AppState {
             bool keepMute[kNumTracks], keepSolo[kNumTracks];
             for (int t = 0; t < kNumTracks; ++t) { keepMute[t] = CurrentPattern().tracks[t].mute; keepSolo[t] = CurrentPattern().tracks[t].solo; }
             CurrentPattern() = e.pattern;
-            if (e.hasChordScene) project.chordScenes[static_cast<size_t>(e.chordSceneIndex)] = e.chordScene;
+            for (int l = 0; l < kNumChordTracks; ++l)
+                if (e.hasChordScene[static_cast<size_t>(l)]) project.ChordScenes(l)[static_cast<size_t>(e.chordSceneIndex[static_cast<size_t>(l)])] = e.chordScene[static_cast<size_t>(l)];
             if (e.hasBank) {
-                project.chordBankOn = e.bankOn;
-                project.chordSceneEdit = std::clamp(e.bankEdit, 0, kNumChordScenes - 1);
-                sequencer.SetChordSceneNow(project.chordBankOn ? project.chordSceneEdit : 0);
+                const int bl = e.bankLane;
+                project.ChordBankOn(bl) = e.bankOn;
+                project.ChordSceneEdit(bl) = std::clamp(e.bankEdit, 0, kNumChordScenes - 1);
+                sequencer.SetChordSceneNow(project.ChordBankOn(bl) ? project.ChordSceneEdit(bl) : 0, bl);
                 RefreshChordLive(true);
             }
             for (int t = 0; t < kNumTracks; ++t) { CurrentPattern().tracks[t].mute = keepMute[t]; CurrentPattern().tracks[t].solo = keepSolo[t]; }
@@ -507,6 +517,7 @@ struct AppState {
         }
         project.patterns[static_cast<size_t>(e.patternIndex)].synthPatches = e.synthPatches;
         project.patterns[static_cast<size_t>(e.patternIndex)].chordPatch = e.chordPatch;
+        project.patterns[static_cast<size_t>(e.patternIndex)].chord2Patch = e.chord2Patch;
         project.patterns[static_cast<size_t>(e.patternIndex)].kick = e.kick;
         project.fx = e.fx;
         project.masterVolume = e.masterVolume;
@@ -692,8 +703,9 @@ struct AppState {
         for (const Step& st : project.patterns[scene].tracks[trackIndex].steps) if (st.active) return true;
         // v44.48: with the chord bank on, the chords are not in the scene but in the chord scenes (any of them can play), so the
         // chord track "has notes" when one of those does. Before, WHO PLAYS showed the chord bar as an empty slot you could not press.
-        if (project.chordBankOn && trackIndex == kChordTrackIndex)
-            for (const ChordScene& cs : project.chordScenes) for (const Step& st : cs.track.steps) if (st.active) return true;
+        const int lane = ChordLaneOfTrack(trackIndex);
+        if (lane >= 0 && project.ChordBankOn(lane))
+            for (const ChordScene& cs : project.ChordScenes(lane)) for (const Step& st : cs.track.steps) if (st.active) return true;
         return false;
     }
     // Copies one instrument (notes, its own length, level / pan / sends / insert FX / EQ - everything of the track except
@@ -776,7 +788,7 @@ struct AppState {
         SceneLock lock(sequencer.PatternMutex(), "ClearInstrument");
         PushUndoForScene(scene);
         Pattern& pat = project.patterns[scene];
-        if (trackIndex == kChordTrackIndex && project.chordBankOn && scene == project.currentPattern) {
+        if (IsChordTrackIndex(trackIndex) && project.ChordBankOn(ChordLaneOfTrack(trackIndex)) && scene == project.currentPattern) {
             for (Step& st : StepTrack(pat, trackIndex).steps) st = Step{};
         } else {
             for (Step& st : pat.tracks[trackIndex].steps) st = Step{};
@@ -794,23 +806,31 @@ struct AppState {
     // v26: hides the CHAIN + CHORDS rows of the LIVE screen (CHAIN toggle button) to give the instrument editor more room.
 
     // ---- Chord bank ----------------------------------------------------------
-    // With chordBankOn the chord track's STEPS live in project.chordScenes[chordSceneEdit]
+    // With chordBankOn the chord track's STEPS live in project.ChordScenes(chordLane)[chordSceneEdit]
     // (what the sequencer / piano roll / popups show and edit); volume, pan, sends and
     // mute stay on the pattern's own chord track. Everything that edits chord steps goes
     // through StepTrack().
+    // CHORD 2: the same for the second chord track (track 11) with its own bank. `chordLane` says which of the two the chord tools
+    // (CHORD LAB, the bank pads, the chord randomizer, ...) work on; it follows the selected instrument.
     Track& StepTrack(Pattern& pat, int ti) {
-        if (project.chordBankOn && ti == kChordTrackIndex)
-            return project.chordScenes[std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1)].track;
+        const int lane = ChordLaneOfTrack(ti);
+        if (lane >= 0 && project.ChordBankOn(lane))
+            return project.ChordScenes(lane)[static_cast<size_t>(std::clamp(project.ChordSceneEdit(lane), 0, kNumChordScenes - 1))].track;
         return pat.tracks[ti];
     }
     const Track& StepTrack(const Pattern& pat, int ti) const {
-        if (project.chordBankOn && ti == kChordTrackIndex)
-            return project.chordScenes[std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1)].track;
+        const int lane = ChordLaneOfTrack(ti);
+        if (lane >= 0 && project.ChordBankOn(lane))
+            return project.ChordScenes(lane)[static_cast<size_t>(std::clamp(project.ChordSceneEdit(lane), 0, kNumChordScenes - 1))].track;
         return pat.tracks[ti];
     }
-    ChordScene& EditChordScene() { return project.chordScenes[std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1)]; }
+    int chordLane = 0;   // CHORD 2: 0 = the chord tools work on CHORD (track 9), 1 = on CHORD 2 (track 11)
+    int ChordTi() const { return ChordTrackOfLane(chordLane); }
+    // Points the chord tools at the chord track `track` (9 or 11; anything else leaves them as they are).
+    void SetChordLaneFromTrack(int track) { const int l = ChordLaneOfTrack(track); if (l >= 0 && l != chordLane) { chordLane = l; RefreshChordLive(true); } }
+    ChordScene& EditChordScene() { return project.ChordScenes(chordLane)[std::clamp(project.ChordSceneEdit(chordLane), 0, kNumChordScenes - 1)]; }
     static bool TrackHasSteps(const Track& t) { for (const Step& s : t.steps) if (s.active) return true; return false; }
-    bool ChordSceneEmpty(int c) const { return !TrackHasSteps(project.chordScenes[std::clamp(c, 0, kNumChordScenes - 1)].track); }
+    bool ChordSceneEmpty(int c) const { return !TrackHasSteps(project.ChordScenes(chordLane)[std::clamp(c, 0, kNumChordScenes - 1)].track); }
     // Short label of a chord scene: the chords it plays, e.g. "Am F C G".
     static std::string ChordNameFromNotes(const Step& s) {
         if (s.chordSize <= 0) return "";
@@ -827,7 +847,7 @@ struct AppState {
         return n;
     }
     std::string ChordSceneLabel(int c) const {
-        const ChordScene& cs = project.chordScenes[std::clamp(c, 0, kNumChordScenes - 1)];
+        const ChordScene& cs = project.ChordScenes(chordLane)[std::clamp(c, 0, kNumChordScenes - 1)];
         if (!cs.name.empty()) return cs.name;
         LabSetSpelling(cs.key >= 0 ? cs.key : project.randomizerKeyRoot, cs.scale >= 0 ? cs.scale : project.randomizerScale);
         std::string out; std::string last; int shown = 0;
@@ -844,28 +864,28 @@ struct AppState {
     // nothing is lost) or off (the pattern's own chord track plays again).
     void SetChordBank(bool on) {
         SceneLock lock(sequencer.PatternMutex(), "SetChordBank");
-        if (on == project.chordBankOn) return;
+        if (on == project.ChordBankOn(chordLane)) return;
         {   // v44.44: the step remembers the bank switch itself (before, Undo left the bank as it was)
             bool anyContent = false;
             for (int c = 0; c < kNumChordScenes; ++c) if (!ChordSceneEmpty(c)) anyContent = true;
-            PushUndoBank(on && !anyContent ? 0 : project.chordSceneEdit);
+            PushUndoBank(on && !anyContent ? 0 : project.ChordSceneEdit(chordLane));
         }
         if (on) {
             bool anyContent = false;
             for (int c = 0; c < kNumChordScenes; ++c) if (!ChordSceneEmpty(c)) anyContent = true;
             if (!anyContent) {
-                const Track& src = CurrentPattern().tracks[kChordTrackIndex];
-                ChordScene& s0 = project.chordScenes[0];
+                const Track& src = CurrentPattern().tracks[ChordTi()];
+                ChordScene& s0 = project.ChordScenes(chordLane)[0];
                 s0.track.steps = src.steps; s0.track.length = src.length; s0.track.useOwnLength = src.useOwnLength;
-                s0.key = CurrentPattern().chordsKey; s0.scale = CurrentPattern().chordsScale;
-                project.chordSceneEdit = 0;
+                s0.key = ChordsKeyOf(CurrentPattern(), chordLane); s0.scale = ChordsScaleOf(CurrentPattern(), chordLane);
+                project.ChordSceneEdit(chordLane) = 0;
             }
-            project.chordBankOn = true;
-            sequencer.SetChordSceneNow(project.chordSceneEdit);
+            project.ChordBankOn(chordLane) = true;
+            sequencer.SetChordSceneNow(project.ChordSceneEdit(chordLane), chordLane);
             SetStatus("CHORD BANK ON");
         } else {
-            project.chordBankOn = false;
-            sequencer.SetChordSceneNow(0);   // releases the bank's chord; the pattern's own chords take over
+            project.ChordBankOn(chordLane) = false;
+            sequencer.SetChordSceneNow(0, chordLane);   // releases the bank's chord; the pattern's own chords take over
             SetStatus("CHORD BANK OFF");
         }
         RefreshChordLive(true);
@@ -873,20 +893,20 @@ struct AppState {
     // Pad click: shows the scene for editing and queues it for playback (quantized like scenes).
     void LaunchChordScene(int c) {
         c = std::clamp(c, 0, kNumChordScenes - 1);
-        if (!project.chordBankOn) SetChordBank(true);
-        project.chordSceneEdit = c;
-        sequencer.LaunchChordScene(c);
+        if (!project.ChordBankOn(chordLane)) SetChordBank(true);
+        project.ChordSceneEdit(chordLane) = c;
+        sequencer.LaunchChordScene(c, chordLane);
         RefreshChordLive(true);
     }
-    void EditChordSceneOnly(int c) { project.chordSceneEdit = std::clamp(c, 0, kNumChordScenes - 1); RefreshChordLive(true); }
+    void EditChordSceneOnly(int c) { project.ChordSceneEdit(chordLane) = std::clamp(c, 0, kNumChordScenes - 1); RefreshChordLive(true); }
     void CopyPatternChordsToScene(int c) {
         SceneLock lock(sequencer.PatternMutex(), "CopyPatternChordsToScene");
         c = std::clamp(c, 0, kNumChordScenes - 1);
         PushUndo();
-        const Track& src = CurrentPattern().tracks[kChordTrackIndex];
-        ChordScene& cs = project.chordScenes[c];
+        const Track& src = CurrentPattern().tracks[ChordTi()];
+        ChordScene& cs = project.ChordScenes(chordLane)[c];
         cs.track.steps = src.steps; cs.track.length = src.length; cs.track.useOwnLength = src.useOwnLength;
-        cs.key = CurrentPattern().chordsKey; cs.scale = CurrentPattern().chordsScale;
+        cs.key = ChordsKeyOf(CurrentPattern(), chordLane); cs.scale = ChordsScaleOf(CurrentPattern(), chordLane);
         SetStatus("CHORD SCENE " + std::to_string(c + 1) + " <- SCENE " + std::to_string(project.currentPattern + 1) + " CHORDS");
     }
     // v44.43 CHORD LAB: ADD TO SCENE. The jam (chord bank slot `slot`) is written into the scene's OWN chord track, with the key / scale
@@ -897,11 +917,11 @@ struct AppState {
         if (scene < 0 || scene >= kNumPatterns || ChordSceneEmpty(slot)) return false;
         SceneLock lock(sequencer.PatternMutex(), "CommitChordSlotToScene");
         PushUndoForScene(scene);
-        const ChordScene& cs = project.chordScenes[static_cast<size_t>(slot)];
-        Track& dst = project.patterns[static_cast<size_t>(scene)].tracks[kChordTrackIndex];
+        const ChordScene& cs = project.ChordScenes(chordLane)[static_cast<size_t>(slot)];
+        Track& dst = project.patterns[static_cast<size_t>(scene)].tracks[ChordTi()];
         dst.steps = cs.track.steps; dst.length = cs.track.length; dst.useOwnLength = cs.track.useOwnLength;
-        project.patterns[static_cast<size_t>(scene)].chordsKey = cs.key;
-        project.patterns[static_cast<size_t>(scene)].chordsScale = cs.scale;
+        ChordsKeyOf(project.patterns[static_cast<size_t>(scene)], chordLane) = cs.key;
+        ChordsScaleOf(project.patterns[static_cast<size_t>(scene)], chordLane) = cs.scale;
         SetStatus("CHORDS OF SLOT " + std::to_string(slot + 1) + " ADDED TO SCENE " + std::to_string(scene + 1));
         return true;
     }
@@ -910,22 +930,22 @@ struct AppState {
     // use the slot that was edited last is used as it is. Returns the slot. The caller makes its change right after, in the same step.
     int StartChordDraft() {
         SceneLock lock(sequencer.PatternMutex(), "StartChordDraft");
-        if (project.chordBankOn) return std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1);
+        if (project.ChordBankOn(chordLane)) return std::clamp(project.ChordSceneEdit(chordLane), 0, kNumChordScenes - 1);
         int slot = -1;
         for (int c = 0; c < kNumChordScenes; ++c) if (ChordSceneEmpty(c)) { slot = c; break; }
         const bool fresh = slot >= 0;
-        if (!fresh) slot = std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1);
+        if (!fresh) slot = std::clamp(project.ChordSceneEdit(chordLane), 0, kNumChordScenes - 1);
         PushUndoBank(slot);
         if (fresh) {
-            const Track& src = CurrentPattern().tracks[kChordTrackIndex];
-            ChordScene& cs = project.chordScenes[static_cast<size_t>(slot)];
-            cs = ChordScene{};
+            const Track& src = CurrentPattern().tracks[ChordTi()];
+            ChordScene& cs = project.ChordScenes(chordLane)[static_cast<size_t>(slot)];
+            cs = ChordScene(chordLane);
             cs.track.steps = src.steps; cs.track.length = src.length; cs.track.useOwnLength = src.useOwnLength;
-            cs.key = CurrentPattern().chordsKey; cs.scale = CurrentPattern().chordsScale;
+            cs.key = ChordsKeyOf(CurrentPattern(), chordLane); cs.scale = ChordsScaleOf(CurrentPattern(), chordLane);
         }
-        project.chordBankOn = true;
-        project.chordSceneEdit = slot;
-        sequencer.SetChordSceneNow(slot);
+        project.ChordBankOn(chordLane) = true;
+        project.ChordSceneEdit(chordLane) = slot;
+        sequencer.SetChordSceneNow(slot, chordLane);
         RefreshChordLive(true);
         SetStatus(fresh ? "CHORD DRAFT STARTED IN SLOT " + std::to_string(slot + 1) + " (THE SCENE KEEPS ITS OWN CHORDS UNTIL ADD TO SCENE)"
                         : "ALL CHORD SLOTS ARE IN USE: JAMMING IN SLOT " + std::to_string(slot + 1));
@@ -935,7 +955,7 @@ struct AppState {
         SceneLock lock(sequencer.PatternMutex(), "ClearChordScene");
         c = std::clamp(c, 0, kNumChordScenes - 1);
         PushUndo();
-        ChordScene fresh; project.chordScenes[c] = fresh;
+        ChordScene fresh(chordLane); project.ChordScenes(chordLane)[c] = fresh;
         SetStatus("CHORD SCENE " + std::to_string(c + 1) + " CLEARED");
     }
     void DuplicateChordScene(int from, int to) {
@@ -943,7 +963,7 @@ struct AppState {
         from = std::clamp(from, 0, kNumChordScenes - 1); to = std::clamp(to, 0, kNumChordScenes - 1);
         if (from == to) return;
         PushUndo();
-        project.chordScenes[to] = project.chordScenes[from];
+        project.ChordScenes(chordLane)[to] = project.ChordScenes(chordLane)[from];
         SetStatus("CHORD SCENE " + std::to_string(from + 1) + " COPIED TO " + std::to_string(to + 1));
     }
 
@@ -990,10 +1010,10 @@ struct AppState {
     // the Phase 6 counterpart to ClearSynth above. Bound to B on the
     // PERFORM tab's RANDOM CHORD row, same "A=randomize this part,
     // B=clear this part" convention as RANDOM BASS/SYNTH 2/SYNTH 3.
-    void ClearChordTrack() {
+    void ClearChordTrack() {   // the chord track the chord tools work on (CHORD or CHORD 2)
         PushUndo();
         Pattern& pat = CurrentPattern();
-        for (auto& s : StepTrack(pat, kChordTrackIndex).steps) s = Step{};
+        for (auto& s : StepTrack(pat, ChordTi()).steps) s = Step{};
         SyncMixer(pat);
     }
     // ---- First sixty seconds (v44.8) ------------------------------------------------------------------------------------
@@ -1010,7 +1030,7 @@ struct AppState {
         {
             SceneLock lock(sequencer.PatternMutex(), "LoadStarterGroove");
             Pattern& pat = CurrentPattern();
-            ApplyStarterGroove(pat, StepTrack(pat, kChordTrackIndex));
+            ApplyStarterGroove(pat, StepTrack(pat, kChordTrackIndex));   // the starter groove writes CHORD only
             SyncMixer(pat);
         }
         SetStatus("STARTER GROOVE LOADED - PRESS SPACE TO PLAY");
@@ -1078,6 +1098,7 @@ struct AppState {
         uint16_t mm = 0; StepParams spr;
         const int slot = CopySceneToBrickSlot(liveShown, true, &mm, &spr);
         project.songChain[static_cast<size_t>(project.songChainLength)] = ChainStep{slot, 1, project.chordBankOn ? sequencer.ChordSceneCur() : -1};   // v44.43: with the bank on the brick plays the chord scene you were hearing
+        project.songChain[static_cast<size_t>(project.songChainLength)].chordScene2 = project.chordBankOn2 ? sequencer.ChordSceneCur(1) : -1;   // CHORD 2: the same for its bank
         project.songChain[static_cast<size_t>(project.songChainLength)].muteMask = mm;
         project.songChain[static_cast<size_t>(project.songChainLength)].params = spr;
         project.songChainLength++;
@@ -1440,7 +1461,7 @@ private:
     struct NoteRecTake {
         bool undoPushed = false;
         uint64_t undoSerial = 0;
-        int openStep[kNumTracks] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // the note a key still holds (its step), -1 = none
+        int openStep[kNumTracks] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // the note a key still holds (its step), -1 = none
         double openTick[kNumTracks] = {};
         int openPattern[kNumTracks] = {};
         uint64_t written[kNumTracks] = {};   // bit k: step k was written in this take (REPLACE leaves it)
@@ -1473,7 +1494,7 @@ private:
             NoteRecWarn("REC MIDI: THE SCENE THAT PLAYS IS NOT THE ONE SHOWN, NOTHING IS WRITTEN");
             return false;
         }
-        if (t == kChordTrackIndex && project.chordBankOn && sequencer.ChordSceneCur() != project.chordSceneEdit) {
+        if (IsChordTrackIndex(t) && project.ChordBankOn(ChordLaneOfTrack(t)) && sequencer.ChordSceneCur(ChordLaneOfTrack(t)) != project.ChordSceneEdit(ChordLaneOfTrack(t))) {
             NoteRecWarn("REC MIDI: THE CHORD SLOT THAT PLAYS IS NOT THE ONE SHOWN, NO CHORDS ARE WRITTEN");
             return false;
         }
@@ -1565,7 +1586,7 @@ private:
     void NoteRecWipe() {
         const int t = std::clamp(seqCursorTrack, 0, kNumTracks - 1);
         if (sequencer.PlayPatternIndex() != project.currentPattern) return;
-        if (t == kChordTrackIndex && project.chordBankOn && sequencer.ChordSceneCur() != project.chordSceneEdit) return;
+        if (IsChordTrackIndex(t) && project.ChordBankOn(ChordLaneOfTrack(t)) && sequencer.ChordSceneCur(ChordLaneOfTrack(t)) != project.ChordSceneEdit(ChordLaneOfTrack(t))) return;
         int len = 1; double ratio = 1.0;
         const double P = sequencer.TrackStepPos(t, sequencer.TickPosNow(), &len, &ratio);
         const int now = RecWrap(static_cast<long long>(std::floor(P)), len);
@@ -1786,7 +1807,8 @@ public:
         for (auto& t : pat.tracks) {
             for (auto& s : t.steps) s = Step{};
         }
-        if (project.chordBankOn) for (auto& s : StepTrack(pat, kChordTrackIndex).steps) s = Step{};
+        for (int l = 0; l < kNumChordTracks; ++l)
+            if (project.ChordBankOn(l)) for (auto& s : StepTrack(pat, ChordTrackOfLane(l)).steps) s = Step{};
     }
 
     // ---- Randomizer -----------------------------------------------------
@@ -2247,22 +2269,28 @@ public:
         for (int ti = 0; ti < kNumTracks; ++ti) {
             Track& tr = pat.tracks[ti];
             if (tr.type == TrackType::Chord) {
-                if (project.chordBankOn) continue;       // the bank's chords are adjusted per chord scene
+                const int lane = tr.slotIndex == 1 ? 1 : 0;
+                if (project.ChordBankOn(lane)) continue;       // the bank's chords are adjusted per chord scene
+                // CHORD 2 keeps its own "written in" key: its shift is counted from that
+                const int k2 = ChordsKeyOf(pat, lane);
+                delta = k2 >= 0 ? ((newKey - k2 + 6) % 12 + 12) % 12 - 6 : 0;
                 for (Step& s : tr.steps) {
                     if (!s.active) continue;
                     for (int i = 0; i < s.chordSize; ++i) s.chordNotes[i] = static_cast<int8_t>(fix(s.chordNotes[i]));
                     std::sort(s.chordNotes.begin(), s.chordNotes.begin() + s.chordSize);
                 }
             } else if (includeMelody && tr.type == TrackType::Synth) {
+                delta = pat.chordsKey >= 0 ? ((newKey - pat.chordsKey + 6) % 12 + 12) % 12 - 6 : 0;   // the melody goes with CHORD's key
                 for (Step& s : tr.steps) if (s.active) s.note = static_cast<int8_t>(fix(s.note));
             }
         }
-        if (!project.chordBankOn) {
+        if (!project.chordBankOn || includeMelody) {
             pat.chordsKey = static_cast<int8_t>(newKey);
             pat.chordsScale = static_cast<int8_t>(newScale);
-        } else if (includeMelody) {
-            pat.chordsKey = static_cast<int8_t>(newKey);
-            pat.chordsScale = static_cast<int8_t>(newScale);
+        }
+        if (!project.chordBankOn2) {
+            pat.chords2Key = static_cast<int8_t>(newKey);
+            pat.chords2Scale = static_cast<int8_t>(newScale);
         }
         return changed;
     }
@@ -2288,18 +2316,19 @@ public:
     }
     // True when this scene's chords were written in another key / scale than
     // the project's current one (drives the "ADJUST" hint).
-    int ChordsSrcKey(const Pattern& pat) const { return project.chordBankOn ? project.chordScenes[std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1)].key : pat.chordsKey; }
-    int ChordsSrcScale(const Pattern& pat) const { return project.chordBankOn ? project.chordScenes[std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1)].scale : pat.chordsScale; }
+    // (of the chord track the chord tools work on: chordLane)
+    int ChordsSrcKey(const Pattern& pat) const { return project.ChordBankOn(chordLane) ? project.ChordScenes(chordLane)[static_cast<size_t>(std::clamp(project.ChordSceneEdit(chordLane), 0, kNumChordScenes - 1))].key : ChordsKeyOf(pat, chordLane); }
+    int ChordsSrcScale(const Pattern& pat) const { return project.ChordBankOn(chordLane) ? project.ChordScenes(chordLane)[static_cast<size_t>(std::clamp(project.ChordSceneEdit(chordLane), 0, kNumChordScenes - 1))].scale : ChordsScaleOf(pat, chordLane); }
     bool SceneChordsOutOfKey(const Pattern& pat) const {
-        int k = pat.chordsKey, sc = pat.chordsScale;
-        if (project.chordBankOn) { const ChordScene& cs = project.chordScenes[std::clamp(project.chordSceneEdit, 0, kNumChordScenes - 1)]; k = cs.key; sc = cs.scale; }
+        const int k = ChordsSrcKey(pat), sc = ChordsSrcScale(pat);
         return k >= 0 && (k != project.randomizerKeyRoot || sc != project.randomizerScale);
     }
     void AdjustChordsToScale(bool includeMelody) {
         SceneLock lock(sequencer.PatternMutex(), "AdjustChordsToScale");
         PushUndo();
         int n = AdjustSceneToScale(CurrentPattern(), includeMelody);
-        if (project.chordBankOn) n += AdjustChordSceneToScale(EditChordScene());
+        for (int l = 0; l < kNumChordTracks; ++l)   // both chord tracks follow the key (CHORD 2 too)
+            if (project.ChordBankOn(l)) n += AdjustChordSceneToScale(project.ChordScenes(l)[static_cast<size_t>(std::clamp(project.ChordSceneEdit(l), 0, kNumChordScenes - 1))]);
         RefreshChordLive(true);
         SetStatus(std::string(includeMelody ? "NOTES" : "CHORDS") + " ADJUSTED TO " +
                   kKeyNames[project.randomizerKeyRoot] + " " + kScaleNames[project.randomizerScale] + " (" + std::to_string(n) + ")");
@@ -2316,7 +2345,8 @@ public:
         SceneLock lock(sequencer.PatternMutex(), "TickKeyFollow");
         PushUndo();
         for (Pattern& p : project.patterns) AdjustSceneToScale(p, false);
-        if (project.chordBankOn) for (ChordScene& cs : project.chordScenes) AdjustChordSceneToScale(cs);
+        for (int l = 0; l < kNumChordTracks; ++l)
+            if (project.ChordBankOn(l)) for (ChordScene& cs : project.ChordScenes(l)) AdjustChordSceneToScale(cs);
         RefreshChordLive(true);
         SetStatus(std::string("CHORDS FOLLOW KEY: ") + kKeyNames[k] + " " + kScaleNames[sc]);
     }
@@ -2340,14 +2370,14 @@ public:
         if (undo) PushUndo();
         Pattern& pat = CurrentPattern();
         int len = pat.masterLength;
-        Track& t = StepTrack(pat, kChordTrackIndex);
+        Track& t = StepTrack(pat, ChordTi());   // CHORD 2: the chord track the chord tools work on
         for (auto& s : t.steps) s = Step{};
-        if (project.chordBankOn) {
+        if (project.ChordBankOn(chordLane)) {
             EditChordScene().key = static_cast<int8_t>(project.randomizerKeyRoot);
             EditChordScene().scale = static_cast<int8_t>(project.randomizerScale);
         } else {
-            pat.chordsKey = static_cast<int8_t>(project.randomizerKeyRoot);
-            pat.chordsScale = static_cast<int8_t>(project.randomizerScale);
+            ChordsKeyOf(pat, chordLane) = static_cast<int8_t>(project.randomizerKeyRoot);
+            ChordsScaleOf(pat, chordLane) = static_cast<int8_t>(project.randomizerScale);
         }
 
         int numChords = static_cast<int>(degrees.size());
@@ -2598,7 +2628,7 @@ public:
     // converted in time like a scene's (ConvertTrackGrid): notes stay where they sound, an own length keeps its bars. The chord track
     // always follows the scene. One undo step; returns the number of merged notes, -1 when nothing changed.
     int SetTrackGrid(int ti, int grid) {
-        if (ti < 0 || ti >= kNumTracks || ti == kChordTrackIndex) return -1;
+        if (ti < 0 || ti >= kNumTracks || IsChordTrackIndex(ti)) return -1;
         SceneLock lock(sequencer.PatternMutex(), "SetTrackGrid");
         Pattern& pat = CurrentPattern();
         Track& t = StepTrack(pat, ti);
@@ -2897,10 +2927,10 @@ public:
     }
 
     // v44.1: chord track mute and DROP (the CHORD pad left the LIVE grid in v44.3; the chord track still has its M button).
-    bool ChordIsMuted() { return TrackIsMuted(kChordTrackIndex); }
-    void ToggleChordMute() {
+    bool ChordIsMuted(int lane = 0) { return TrackIsMuted(ChordTrackOfLane(lane)); }
+    void ToggleChordMute(int lane = 0) {
         PushUndo();
-        SetMuteScene(kChordTrackIndex, !CurrentPattern().tracks[kChordTrackIndex].mute);
+        SetMuteScene(ChordTrackOfLane(lane), !CurrentPattern().tracks[static_cast<size_t>(ChordTrackOfLane(lane))].mute);
     }
     // DROP = everything except the kick and the bass is muted (a breakdown that keeps the low end moving). Press again
     // and every muted track goes back to what it was before the drop. Kick and bass are never touched by it.
@@ -3000,7 +3030,7 @@ public:
     uint16_t dropRestoreMask_ = 0; int dropRestoreBrick_ = -1;
     // v44.51: DROP + CHORD, and any "only these play" group: `keep` is the mask of the instruments that stay on, the rest is muted.
     // Lit while the mutes are exactly that; pressing it again puts the mutes back as they were before.
-    static constexpr uint16_t kKeepKickBassChord = static_cast<uint16_t>((1u << 0) | (1u << 6) | (1u << kChordTrackIndex));
+    static constexpr uint16_t kKeepKickBassChord = static_cast<uint16_t>((1u << 0) | (1u << 6) | (1u << kChordTrackIndex) | (1u << kChord2TrackIndex));   // both chords
     bool SwKeepOn(int brick, uint16_t keep) const { return !SwAnySolo(brick) && SwMask(brick) == static_cast<uint16_t>(kMuteAllTracks & ~keep); }
     void SwToggleKeep(int brick, uint16_t keep) {
         const uint16_t target = static_cast<uint16_t>(kMuteAllTracks & ~keep);
@@ -3510,11 +3540,15 @@ public:
     // A scene carries its own synth / chord patches, built-in kick and drum kit (Pattern::synthPatches, chordPatch, kick, kitFolder).
     // The engine holds the sound of the PLAYED scene (Sequencer::ApplySceneSound loads it at every scene change); the editor always
     // shows and edits the sound of the EDITED scene, and pushes it to the engine only when that scene is also the played one.
-    SynthPatch& EditedPatch(bool chord, int synthIdx) { return chord ? CurrentPattern().chordPatch : CurrentPattern().synthPatches[static_cast<size_t>(std::clamp(synthIdx, 0, kNumSynthTracks - 1))]; }
+    // CHORD 2: with `chord`, synthIdx names the chord track: kNumSynthTracks + 1 (its sample target) or kChord2TrackIndex - kNumDrumTracks
+    // (track - 6, the Launchkey's way) = CHORD 2; any other value = CHORD. ChordPatchIdx(lane) gives the value for a lane.
+    static int ChordLaneOfPatchIdx(int idx) { return (idx == kNumSynthTracks + 1 || idx == kChord2TrackIndex - kNumDrumTracks) ? 1 : 0; }
+    static int ChordPatchIdx(int lane) { return lane == 1 ? kNumSynthTracks + 1 : kNumSynthTracks; }
+    SynthPatch& EditedPatch(bool chord, int synthIdx) { return chord ? ChordPatchOf(CurrentPattern(), ChordLaneOfPatchIdx(synthIdx)) : CurrentPattern().synthPatches[static_cast<size_t>(std::clamp(synthIdx, 0, kNumSynthTracks - 1))]; }
     void PushEditedPatchToEngine(bool chord, int synthIdx) {
         if (!EditIsPlaying()) return;
         SceneLock lock(sequencer.PatternMutex(), "PushEditedPatchToEngine");
-        if (chord) engine.Chord().SetPatch(CurrentPattern().chordPatch);
+        if (chord) { const int l = ChordLaneOfPatchIdx(synthIdx); engine.Chord(l).SetPatch(ChordPatchOf(CurrentPattern(), l)); }
         else engine.Synth(std::clamp(synthIdx, 0, kNumSynthTracks - 1)).SetPatch(CurrentPattern().synthPatches[static_cast<size_t>(std::clamp(synthIdx, 0, kNumSynthTracks - 1))]);
     }
     // The edited scene's kick settings; call PushEditedKick() after changing them.
@@ -3817,8 +3851,8 @@ public:
     std::map<std::string, SamplePtr> sampleCache_;
     std::array<std::string, kNumPatterns> sampleSyncedFile_{};
     std::array<int, kNumPatterns> sampleSyncedKey_{};   // KEY of each scene's sample, as last handed over
-    std::array<std::array<std::string, kNumSynthTracks + 1>, kNumPatterns> synthSampleSyncedFile_{};   // v44.53: the SAMPLE engines of the synths (0..2) and the chord (3), as last handed over
-    std::array<std::array<int, kNumSynthTracks + 1>, kNumPatterns> synthSampleSyncedKey_{};            // format 21: their KEY, as last handed over
+    std::array<std::array<std::string, Sequencer::kNumSampleEngines>, kNumPatterns> synthSampleSyncedFile_{};   // v44.53: the SAMPLE engines of the synths (0..2) and the chords (3, CHORD 2 = 4), as last handed over
+    std::array<std::array<int, Sequencer::kNumSampleEngines>, kNumPatterns> synthSampleSyncedKey_{};            // format 21: their KEY, as last handed over
     std::string sampleSyncedDir_;
     std::vector<std::string> fillSampleSynced_;   // C4b: the SAMPLE fill files as last handed over
     bool samplesDirty_ = true;
@@ -3917,7 +3951,7 @@ public:
         if (!changed) for (int i = 0; i < kNumPatterns && !changed; ++i) {
             const SamplerPatch& sp = project.patterns[static_cast<size_t>(i)].samplerPatch;
             if ((SlotInUse(i) ? sp.file : std::string()) != sampleSyncedFile_[static_cast<size_t>(i)] || (SlotInUse(i) ? sp.keySemi : 0) != sampleSyncedKey_[static_cast<size_t>(i)]) changed = true;
-            for (int k = 0; k <= kNumSynthTracks && !changed; ++k)
+            for (int k = 0; k < Sequencer::kNumSampleEngines && !changed; ++k)
                 if (SynthSampleWanted(i, k) != synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)] || SynthSampleKeyWanted(i, k) != synthSampleSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(k)]) changed = true;
         }
         const std::vector<std::string> fillWanted = FillSamplesWanted();   // C4b
@@ -3932,7 +3966,7 @@ public:
                     const SamplerPatch& sp = project.patterns[static_cast<size_t>(i)].samplerPatch;
                     if (!SampleForKey(sp.file, sp.keySemi) && (SamplePending(sp.file) || ShiftPending(sp.file, sp.keySemi))) waiting = true;   // KEY: the copy too
                 }
-                for (int k = 0; k <= kNumSynthTracks; ++k) {   // format 21: and the KEY copy of a SAMPLE engine
+                for (int k = 0; k < Sequencer::kNumSampleEngines; ++k) {   // format 21: and the KEY copy of a SAMPLE engine
                     const std::string f = SynthSampleWanted(i, k); const int key = SynthSampleKeyWanted(i, k);
                     if (!SampleForKey(f, key) && (SamplePending(f) || ShiftPending(f, key))) waiting = true;
                 }
@@ -3950,8 +3984,8 @@ public:
             if (!f.empty()) ptrs[static_cast<size_t>(i)] = SampleForKey(f, key);
             if (!f.empty() && key != 0) keysWanted.insert(ShiftKey(f, key));
         }
-        std::array<std::array<SamplePtr, kNumSynthTracks + 1>, kNumPatterns> sptrs{};   // v44.53
-        for (int i = 0; i < kNumPatterns; ++i) for (int k = 0; k <= kNumSynthTracks; ++k) {
+        std::array<std::array<SamplePtr, Sequencer::kNumSampleEngines>, kNumPatterns> sptrs{};   // v44.53
+        for (int i = 0; i < kNumPatterns; ++i) for (int k = 0; k < Sequencer::kNumSampleEngines; ++k) {
             const std::string& f = synthSampleSyncedFile_[static_cast<size_t>(i)][static_cast<size_t>(k)] = SynthSampleWanted(i, k);
             const int key = synthSampleSyncedKey_[static_cast<size_t>(i)][static_cast<size_t>(k)] = SynthSampleKeyWanted(i, k);
             if (!f.empty()) sptrs[static_cast<size_t>(i)][static_cast<size_t>(k)] = SampleForKey(f, key);
@@ -3996,14 +4030,14 @@ public:
     std::string SynthSampleWanted(int i, int k) const {
         if (!SlotInUse(i)) return std::string();
         const Pattern& pt = project.patterns[static_cast<size_t>(i)];
-        const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : pt.chordPatch;
+        const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : ChordPatchOf(pt, k - kNumSynthTracks);
         return sp.engineType == SynthEngineType::Sample ? sp.sample.File() : std::string();
     }
     // format 21: the KEY of that SAMPLE engine (0 when it plays no sample)
     int SynthSampleKeyWanted(int i, int k) const {
         if (!SlotInUse(i)) return 0;
         const Pattern& pt = project.patterns[static_cast<size_t>(i)];
-        const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : pt.chordPatch;
+        const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : ChordPatchOf(pt, k - kNumSynthTracks);
         return sp.engineType == SynthEngineType::Sample && sp.sample.HasFile() ? std::clamp<int>(sp.sample.keySemi, -12, 12) : 0;
     }
     // C4b (g2): every sample file name anything in memory holds: each scene and brick slot (in use or not) and every Undo / Redo
@@ -4015,6 +4049,7 @@ public:
             if (!pt.samplerPatch.file.empty()) out.insert(pt.samplerPatch.file);
             for (const SynthPatch& sp : pt.synthPatches) patch(sp);
             patch(pt.chordPatch);
+            patch(pt.chord2Patch);
             if (pt.fill.sample[0]) out.insert(pt.fill.Sample());   // C4b: the SAMPLE fill of the scene
         };
         auto chain = [&](const std::array<ChainStep, kMaxChainSteps>& ch) { for (const ChainStep& cs : ch) if (cs.fill.sample[0]) out.insert(cs.fill.Sample()); };
@@ -4029,6 +4064,7 @@ public:
             for (const auto& b : e.bulk) pattern(b.second);
             for (const SynthPatch& sp : e.synthPatches) patch(sp);
             patch(e.chordPatch);
+            patch(e.chord2Patch);
             chain(e.songChain);
         }
         return out;
@@ -4110,6 +4146,7 @@ public:
     static int SampleTargetOfTrack(int track) {
         if (track == kSamplerTrackIndex) return kTargetSampler;
         if (track == kChordTrackIndex) return kNumSynthTracks;
+        if (track == kChord2TrackIndex) return kNumSynthTracks + 1;   // CHORD 2
         if (track >= kNumDrumTracks && track < kNumDrumTracks + kNumSynthTracks) return track - kNumDrumTracks;
         return -2;
     }
@@ -4290,7 +4327,7 @@ public:
     std::string SampleFileOf(int scene, int tgt) const {
         const Pattern& pt = project.patterns[static_cast<size_t>(std::clamp(scene, 0, kNumSlotsTotal - 1))];
         if (tgt < 0) return pt.samplerPatch.file;
-        return (tgt >= kNumSynthTracks ? pt.chordPatch : pt.synthPatches[static_cast<size_t>(std::clamp(tgt, 0, kNumSynthTracks - 1))]).sample.File();
+        return (tgt >= kNumSynthTracks ? ChordPatchOf(pt, tgt - kNumSynthTracks) : pt.synthPatches[static_cast<size_t>(std::clamp(tgt, 0, kNumSynthTracks - 1))]).sample.File();
     }
     // `then(scene)` runs after the sample is in place (UI thread), e.g. to set LOOP mode for a loop from the library.
     bool AssignSampleToSampler(const std::string& wavPath, int tgt = kTargetSampler, std::function<void(int)> then = nullptr) {
@@ -4309,7 +4346,7 @@ public:
             Pattern& pt = project.patterns[static_cast<size_t>(std::clamp(scene, 0, kNumSlotsTotal - 1))];
             PushUndoForScene(scene);
             if (tgt < 0) pt.samplerPatch.file = res->name;
-            else (tgt >= kNumSynthTracks ? pt.chordPatch : pt.synthPatches[static_cast<size_t>(std::clamp(tgt, 0, kNumSynthTracks - 1))]).sample.SetFile(res->name);
+            else (tgt >= kNumSynthTracks ? ChordPatchOf(pt, tgt - kNumSynthTracks) : pt.synthPatches[static_cast<size_t>(std::clamp(tgt, 0, kNumSynthTracks - 1))]).sample.SetFile(res->name);
             sampleNamesValid_ = false; samplesDirty_ = true;
             CancelLibraryAudition();
             engine.SamplerFadeOut(); engine.AuditionStop();   // v44.52.1: the old sample stops sounding
@@ -4814,7 +4851,7 @@ public:
         for (int i = 0; i < kNumSlotsTotal; ++i) {
             const Pattern& pt = project.patterns[static_cast<size_t>(i)];
             if (!pt.samplerPatch.file.empty()) files.insert(pt.samplerPatch.file);
-            for (int k = 0; k <= kNumSynthTracks; ++k) { const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : pt.chordPatch; if (sp.sample.HasFile()) files.insert(sp.sample.File()); }   // v44.53
+            for (int k = 0; k < Sequencer::kNumSampleEngines; ++k) { const SynthPatch& sp = k < kNumSynthTracks ? pt.synthPatches[static_cast<size_t>(k)] : ChordPatchOf(pt, k - kNumSynthTracks); if (sp.sample.HasFile()) files.insert(sp.sample.File()); }   // v44.53
         }
         const fs::path tfrom = fs::path(from) / "transitions";   // v44.51: the user's own transitions travel with the project
         if (fs::is_directory(tfrom, ec)) {
@@ -4847,11 +4884,13 @@ public:
     // Copying sound between scenes. `what` bits: kSoundSynth0..2, kSoundChord, kSoundKick, kSoundDrums (tune / decay / default sample of
     // the six drum tracks), kSoundKit. dst = a scene, or kToAll / kToChain.
     static constexpr int kSoundSynth0 = 1, kSoundSynth1 = 2, kSoundSynth2 = 4, kSoundChord = 8, kSoundKick = 16, kSoundDrums = 32, kSoundKit = 64, kSoundSampler = 128;
-    static constexpr int kSoundAll = 255, kToAll = -1, kToChain = -2;
+    static constexpr int kSoundChord2 = 256;   // CHORD 2
+    static constexpr int kSoundAll = 511, kToAll = -1, kToChain = -2;
     // The sound parts named by `what` (see the bits above) from scene a to scene b; nothing else of b changes.
     static void CopySoundParts(Pattern& b, const Pattern& a, int what) {
         for (int i = 0; i < kNumSynthTracks; ++i) if (what & (kSoundSynth0 << i)) b.synthPatches[static_cast<size_t>(i)] = a.synthPatches[static_cast<size_t>(i)];
         if (what & kSoundChord) b.chordPatch = a.chordPatch;
+        if (what & kSoundChord2) b.chord2Patch = a.chord2Patch;
         if (what & kSoundKick) b.kick = a.kick;
         if (what & kSoundDrums) for (int i = 0; i < kNumDrumTracks; ++i) {
             b.tracks[static_cast<size_t>(i)].drumTune = a.tracks[static_cast<size_t>(i)].drumTune;
@@ -4990,10 +5029,10 @@ public:
             label = customNames[customI] + " (SAVED)";
         }
         PushSoundUndo();
-        if (synthViewChordSlot) {
-            CurrentPattern().chordPatch = patch;
-            PushEditedPatchToEngine(true, 0);
-            SetStatus("CHORD: " + label);
+        if (synthViewChordSlot) {   // CHORD 2: the chord track the chord tools work on (chordLane)
+            ChordPatchOf(CurrentPattern(), chordLane) = patch;
+            PushEditedPatchToEngine(true, ChordPatchIdx(chordLane));
+            SetStatus(std::string(chordLane == 1 ? "CHORD 2: " : "CHORD: ") + label);
         } else {
             CurrentPattern().synthPatches[static_cast<size_t>(prSynthIndex)] = patch;
             PushEditedPatchToEngine(false, prSynthIndex);
@@ -5005,7 +5044,7 @@ public:
     // synthViewChordSlot is true) as a new named preset. See
     // core/CustomSynthPresets.h for the on-disk format.
     void SaveCurrentSynthAsPreset(const std::string& name) {
-        const SynthPatch& patch = synthViewChordSlot ? CurrentPattern().chordPatch : CurrentPattern().synthPatches[static_cast<size_t>(prSynthIndex)];
+        const SynthPatch& patch = synthViewChordSlot ? ChordPatchOf(CurrentPattern(), chordLane) : CurrentPattern().synthPatches[static_cast<size_t>(prSynthIndex)];
         bool ok = SaveCustomSynthPreset(name, patch);
         // So the just-saved preset shows up in the PRESET row's browse
         // list immediately, without needing a tab round-trip -- see the
@@ -5025,6 +5064,7 @@ public:
             liveFillPick = 0; liveFillSampleMode = false;
             sequencer.SetSongModeActive(false);
             sequencer.SetChordSceneNow(project.chordSceneEdit);
+            sequencer.SetChordSceneNow(project.chordSceneEdit2, 1);   // CHORD 2
             chdLiveSlot = -1;
             engine.GetMixer().SyncFromPattern(CurrentPattern());
             engine.GetMixer().SyncFxFromProject(project);
@@ -5322,7 +5362,7 @@ public:
     size_t DocHash() {
         Project snap;
         CopyProjectInPieces(snap, "DocHash");
-        snap.currentPattern = 0; snap.chordSceneEdit = 0;
+        snap.currentPattern = 0; snap.chordSceneEdit = 0; snap.chordSceneEdit2 = 0;
         return std::hash<std::string>{}(ProjectToString(snap));
     }
     void MarkSaved() { savedHash_ = DocHash(); edited = false; }
@@ -5726,9 +5766,10 @@ public:
     void ExportCurrentPatternNotes() {
         std::string path = userdirs::RecordingPath(" notes", "txt");   // v44.14: Documents/TR-Brick/Recordings, "<project> <date> notes.txt"
         Pattern exportPat = CurrentPattern();
-        if (project.chordBankOn) {   // the chord track of the export = the chord scene being edited
-            Track& ct = exportPat.tracks[kChordTrackIndex];
-            const Track& sc = EditChordScene().track;
+        for (int l = 0; l < kNumChordTracks; ++l) {   // the chord track of the export = the chord scene being edited (each chord track's own bank)
+            if (!project.ChordBankOn(l)) continue;
+            Track& ct = exportPat.tracks[static_cast<size_t>(ChordTrackOfLane(l))];
+            const Track& sc = StepTrack(CurrentPattern(), ChordTrackOfLane(l));
             ct.steps = sc.steps; ct.length = sc.length; ct.useOwnLength = sc.useOwnLength;
         }
         if (ExportPatternNotesText(exportPat, path)) {

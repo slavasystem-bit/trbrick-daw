@@ -419,13 +419,13 @@ void SidechainPanel::DrawCurve(AppState& app, const std::array<PumpSettings, kNu
 void SidechainPanel::DrawPresets(AppState& app, std::array<PumpSettings, kNumPumps>& np, float w) {
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kPumpAmber), "QUICK START");
     struct Preset { const char* name; const char* hint; int source; float attack, hold, release; int div, curve; float d[kNumTracks]; };
-    //                                                                                Kick Sn  Cl  CH  OH  Pc  Bass S2  S3  Chd Smp
+    //                                                                                Kick Sn  Cl  CH  OH  Pc  Bass S2  S3  Chd Smp Chd2
     static const Preset kPresets[] = {
-        {"CLASSIC PUMP", "Kick turns Bass, Chord and Synth2 down, back in an eighth note.", 0, 3, 10, 0, 2, 1, {0, 0, 0, 0, 0, 0, .65f, .35f, 0, .40f, 0}},
-        {"SOFT GLUE", "A gentle dip on every kick: the mix breathes without obvious pumping.", 0, 8, 0, 150, -1, 1, {0, 0, 0, 0, 0, 0, .30f, .20f, .20f, .20f, 0}},
-        {"HARD EDM", "Deep, long, and snapping back: the big-room pump.", 0, 2, 30, 0, 3, 2, {0, 0, 0, 0, 0, 0, .90f, .80f, .80f, .80f, .70f}},
-        {"SNARE MAKES ROOM", "The snare turns the chord and pads down a little so it cuts through.", 1, 2, 0, 120, -1, 1, {0, 0, 0, 0, 0, 0, 0, .25f, 0, .30f, .25f}},
-        {"GHOST 1/4 (NO KICK)", "Pumps on every beat even without a kick: for breakdowns and intros.", kPumpSourceEvery4, 2, 20, 0, 3, 2, {0, 0, 0, 0, 0, 0, .60f, .50f, 0, .50f, 0}},
+        {"CLASSIC PUMP", "Kick turns Bass, Chord and Synth2 down, back in an eighth note.", 0, 3, 10, 0, 2, 1, {0, 0, 0, 0, 0, 0, .65f, .35f, 0, .40f, 0, .40f}},
+        {"SOFT GLUE", "A gentle dip on every kick: the mix breathes without obvious pumping.", 0, 8, 0, 150, -1, 1, {0, 0, 0, 0, 0, 0, .30f, .20f, .20f, .20f, 0, .20f}},
+        {"HARD EDM", "Deep, long, and snapping back: the big-room pump.", 0, 2, 30, 0, 3, 2, {0, 0, 0, 0, 0, 0, .90f, .80f, .80f, .80f, .70f, .80f}},
+        {"SNARE MAKES ROOM", "The snare turns the chord and pads down a little so it cuts through.", 1, 2, 0, 120, -1, 1, {0, 0, 0, 0, 0, 0, 0, .25f, 0, .30f, .25f, .30f}},
+        {"GHOST 1/4 (NO KICK)", "Pumps on every beat even without a kick: for breakdowns and intros.", kPumpSourceEvery4, 2, 20, 0, 3, 2, {0, 0, 0, 0, 0, 0, .60f, .50f, 0, .50f, 0, .50f}},
     };
     float x = 0.0f;
     for (const Preset& pr : kPresets) {

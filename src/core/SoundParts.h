@@ -7,9 +7,10 @@
 
 namespace t8 {
 
-// v44.50: the kit part keeps its place at the END (bit 11); before the sampler existed it was bit 10 (files of format < 7 are remapped on load).
-constexpr int kPartKit = kNumTracks;        // 11
-constexpr int kNumParts = kNumTracks + 1;   // 12
+// v44.50: the kit part keeps its place at the END (bit 12 since CHORD 2; bit 11 in files of format < 24, bit 10 before the sampler existed
+// in format < 7; both are remapped on load).
+constexpr int kPartKit = kNumTracks;        // 12
+constexpr int kNumParts = kNumTracks + 1;   // 13
 constexpr uint16_t kAllPartsMask = static_cast<uint16_t>((1u << kNumParts) - 1u);
 
 // Copies the channel of track `s` onto track `d` without touching what is the destination's own: name / type / slot, the notes and the
@@ -33,6 +34,7 @@ inline void CopyPart(Pattern& d, const Pattern& s, int part) {
     if (part == static_cast<int>(DrumSlot::Kick)) d.kick = s.kick;
     else if (part >= kNumDrumTracks && part < kChordTrackIndex) d.synthPatches[static_cast<size_t>(part - kNumDrumTracks)] = s.synthPatches[static_cast<size_t>(part - kNumDrumTracks)];
     else if (part == kChordTrackIndex) d.chordPatch = s.chordPatch;
+    else if (part == kChord2TrackIndex) d.chord2Patch = s.chord2Patch;
     else if (part == kSamplerTrackIndex) d.samplerPatch = s.samplerPatch;
 }
 // Every part (not the own-sound marks).

@@ -73,8 +73,8 @@ float MixBandEdgeHz(float b) { return kMixLoHz * std::pow(kMixHiHz / kMixLoHz, b
 float MixHzToBand(float hz) { return std::log(std::max(hz, 1.0f) / kMixLoHz) / std::log(kMixHiHz / kMixLoHz) * static_cast<float>(kMixBands); }
 
 std::array<int, kNumTracks> DefaultMixPriority() {
-    // Kick, Bass, Snare, Chord, Synth2, Clap, Perc, Synth3, Sampler, C.Hat, O.Hat
-    return {0, 6, 1, 9, 7, 2, 5, 8, 10, 3, 4};
+    // Kick, Bass, Snare, Chord, Chord2, Synth2, Clap, Perc, Synth3, Sampler, C.Hat, O.Hat
+    return {0, 6, 1, 9, 11, 7, 2, 5, 8, 10, 3, 4};
 }
 
 void AnalyseStems(const std::array<std::vector<float>, kNumTracks>& stems, int rate, MixSpectra& out) {

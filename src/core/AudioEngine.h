@@ -43,10 +43,8 @@ public:
     const Limiter& GetLimiter() const { return limiter_; }                // limiter gain reduction
     LoudnessMeter& Loudness() { return loudness_; }                       // LUFS / true-peak readings, RequestReset()
     SynthVoice& Synth(int i) { return synths_[i]; }
-    // Phase 6: the dedicated Chord track's polyphonic voice pool -- one
-    // instance regardless of kNumChordTracks staying at 1 (see Types.h),
-    // named singular/no index to match.
-    ChordVoice& Chord() { return chordVoice_; }
+    // Phase 6: the dedicated Chord track's polyphonic voice pool; CHORD 2: one pool per chord lane (0 = CHORD, 1 = CHORD 2).
+    ChordVoice& Chord(int lane = 0) { return chordVoices_[lane == 1 ? 1 : 0]; }
     // v44.50: the SAMPLER track (the 11th instrument). The sample is an immutable shared buffer prepared on the UI thread; every call
     // takes the engine lock, so none of them can overlap a Render() block.
     void SamplerNoteOn(int midiNote, float velocity, double gateFrames = -1.0);   // gateFrames: how long the step holds the note (sampler ENV), < 0 = no gate
@@ -55,7 +53,8 @@ public:
     void SamplerLoopRestart();              // v44.52: the LOOP starts again from its beginning (transport start, new scene sample)
     void SamplerLoopPreview();              // v44.52: HEAR a loop once at the project tempo
     void SamplerFadeOut();
-    // v44.53: the SAMPLE engine of the synth tracks (slot 0..2) and of the chord track (slot kNumSynthTracks): the sample each voice plays.
+    // v44.53: the SAMPLE engine of the synth tracks (slot 0..2) and of the chord tracks (slot kNumSynthTracks = CHORD, kNumSynthTracks + 1
+    // = CHORD 2): the sample each voice plays.
     // Same rules as the sampler: immutable shared buffers prepared on the UI thread, every call takes the engine lock.
     void SynthSampleSet(int slot, const SamplePtr& sample);
     SamplePtr SynthSampleCurrent(int slot);
@@ -89,18 +88,20 @@ public:
     void SynthNoteOff(int synthIndex);
     // notes/count: up to kMaxChordVoices simultaneous MIDI notes -- see
     // ChordVoice::NoteOn.
-    void ChordNoteOn(const int8_t* notes, int count, float velocity, bool slide);
-    void ChordNoteOff();
+    // `lane`: 0 = CHORD, 1 = CHORD 2 (each has its own pool).
+    void ChordNoteOn(const int8_t* notes, int count, float velocity, bool slide, int lane = 0);
+    void ChordNoteOff(int lane = 0);
     // C2 (the PLAY layer): one chord tone on voice `v` of the chord pool / its release
-    void ChordVoiceOn(int v, int8_t note, float velocity, bool slide);
-    void ChordVoiceOff(int v);
+    void ChordVoiceOn(int v, int8_t note, float velocity, bool slide, int lane = 0);
+    void ChordVoiceOff(int v, int lane = 0);
     // v44.44: a second pool of chord voices for trying a chord by ear (CHORD LAB, HEAR buttons). It sounds through the chord track
     // (same patch, level, EQ, sends) next to whatever the sequencer plays, so an audition never cuts or steals the loop's chord,
     // and it is not written into a MIDI capture.
-    void ChordAuditionOn(const int8_t* notes, int count, float velocity);
-    void ChordAuditionOff();
-    const SynthPatch& ChordAuditionPatch() { std::lock_guard<std::mutex> lock(mutex_); return auditionVoice_.Patch(); }   // tests
-    SamplePtr ChordAuditionSample() { std::lock_guard<std::mutex> lock(mutex_); return auditionVoice_.Sample(); }       // tests
+    // CHORD 2: each chord lane has its own audition pool too; ChordAuditionOff with lane -1 lets go of both.
+    void ChordAuditionOn(const int8_t* notes, int count, float velocity, int lane = 0);
+    void ChordAuditionOff(int lane = -1);
+    const SynthPatch& ChordAuditionPatch(int lane = 0) { std::lock_guard<std::mutex> lock(mutex_); return auditionVoices_[lane == 1 ? 1 : 0].Patch(); }   // tests
+    SamplePtr ChordAuditionSample(int lane = 0) { std::lock_guard<std::mutex> lock(mutex_); return auditionVoices_[lane == 1 ? 1 : 0].Sample(); }       // tests
 
     // Live-performance riser one-shots (see Risers.h) -- exposed so
     // AppState can load a kit's worth of samples and trigger
@@ -168,7 +169,7 @@ private:
     DrumKit kit_;
     DrumEngine drums_;
     std::array<SynthVoice, kNumSynthTracks> synths_;
-    ChordVoice chordVoice_;
+    std::array<ChordVoice, kNumChordTracks> chordVoices_;   // CHORD 2: one pool per chord lane
     SamplerVoice sampler_;
     double sampleTempo_ = 120.0;   // v44.53: the tempo the SAMPLE engines were last told
     SamplePtr audSample_;           // v44.51: library audition
@@ -182,7 +183,7 @@ private:
     int fillFade_ = 0;              // > 0: fading out (Stop), frames left of the fade
     int fillEndFade_ = 1;           // length of the ramp before fillLeft_ reaches 0
     int audFade_ = 0;               // frames left of a stop ramp (0 = none)
-    ChordVoice auditionVoice_;
+    std::array<ChordVoice, kNumChordTracks> auditionVoices_;
     Mixer mixer_;
     DelayEffect delay_;
     ReverbEffect reverb_;

@@ -34,7 +34,7 @@
 
 namespace t8 {
 
-constexpr int kNumStemGroups = 8;   // v44.50: the sampler has a stem of its own
+constexpr int kNumStemGroups = 9;   // v44.50: the sampler has a stem of its own; CHORD 2 too
 
 // Which of the 7 stems each of the 10 tracks (Types.h's order: 6 drums,
 // then 3 synths, then Chord) feeds into.
@@ -50,17 +50,18 @@ constexpr int kStemGroupForTrack[kNumTracks] = {
     5, // Synth 3
     6, // Chord
     7, // Sampler
+    8, // Chord 2
 };
 
 // Display names (for status text) and the filenames each stem gets inside
 // the take's folder -- numbered so they sort/import into Ableton in a
 // sensible, stable order rather than alphabetically scrambling.
 constexpr const char* kStemGroupNames[kNumStemGroups] = {
-    "KICK", "SNARE+CLAP+PERC", "HATS", "SYNTH 1", "SYNTH 2", "SYNTH 3", "CHORD", "SAMPLER"
+    "KICK", "SNARE+CLAP+PERC", "HATS", "SYNTH 1", "SYNTH 2", "SYNTH 3", "CHORD", "SAMPLER", "CHORD 2"
 };
 constexpr const char* kStemGroupFileNames[kNumStemGroups] = {
     "01_kick.wav", "02_snare_clap_perc.wav", "03_hats.wav",
-    "04_synth1.wav", "05_synth2.wav", "06_synth3.wav", "07_chord.wav", "08_sampler.wav",
+    "04_synth1.wav", "05_synth2.wav", "06_synth3.wav", "07_chord.wav", "08_sampler.wav", "09_chord2.wav",
 };
 
 // N1 (audit v44.58 LIVE-1 / LIVE-3 / LIVE-7): the stems are written into

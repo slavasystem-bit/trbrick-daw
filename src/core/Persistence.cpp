@@ -418,7 +418,7 @@ std::string DescribeInstrument(const Project& project, const Pattern& pat, int t
     if (t.type == TrackType::Synth && t.slotIndex >= 0 && t.slotIndex < kNumSynthTracks)
         WriteSynth(o, "synth" + std::to_string(t.slotIndex), pat.synthPatches[static_cast<size_t>(t.slotIndex)]);
     else if (t.type == TrackType::Chord)
-        WriteSynth(o, "chordpatch", pat.chordPatch);
+        WriteSynth(o, "chordpatch", ChordPatchOf(pat, t.slotIndex));
     else if (t.type == TrackType::Sampler)
         o << "sampler=" << SamplerToString(pat.samplerPatch) << "\n";
     o << "[track]\n";
@@ -441,6 +441,7 @@ std::string SoundPartText(const Pattern& pat, int part) {
         o << "kick=" << k.mode << "," << k.pitchHz << "," << k.keyLock << "," << k.sweep << "," << k.sweepMs << "," << k.decayMs << "," << k.click << "," << k.drive << "," << k.level << "\n";
     } else if (part >= kNumDrumTracks && part < kChordTrackIndex) WriteSynth(o, "s", pat.synthPatches[static_cast<size_t>(part - kNumDrumTracks)]);
     else if (part == kChordTrackIndex) WriteSynth(o, "c", pat.chordPatch);
+    else if (part == kChord2TrackIndex) WriteSynth(o, "c", pat.chord2Patch);
     else if (part == kSamplerTrackIndex) o << "sampler=" << SamplerToString(pat.samplerPatch) << "\n";
     return o.str();
 }
@@ -485,6 +486,8 @@ static void WriteProject(std::ostream& f, const Project& project) {
     f << "chordsFollowKey=" << (project.chordsFollowKey ? 1 : 0) << "\n";
     f << "chordBankOn=" << (project.chordBankOn ? 1 : 0) << "\n";
     f << "chordSceneEdit=" << project.chordSceneEdit << "\n";
+    f << "chordBankOn2=" << (project.chordBankOn2 ? 1 : 0) << "\n";   // CHORD 2 (format 24)
+    f << "chordSceneEdit2=" << project.chordSceneEdit2 << "\n";
     f << "randomizerKeyRoot=" << project.randomizerKeyRoot << "\n";
     f << "randomizerScale=" << project.randomizerScale << "\n";
     f << "rndOctaves=" << static_cast<int>(project.rndOctaves[0]) << "," << static_cast<int>(project.rndOctaves[1]) << "," << static_cast<int>(project.rndOctaves[2]) << "\n";   // v44.3
@@ -501,7 +504,9 @@ static void WriteProject(std::ostream& f, const Project& project) {
     f << "length=" << project.songChainLength << "\n";
     for (int i = 0; i < project.songChainLength; ++i) {
         f << "step" << i << "=" << project.songChain[i].patternIndex << "," << project.songChain[i].repeats
-          << "," << project.songChain[i].chordScene << "\n";
+          << "," << project.songChain[i].chordScene;
+        if (project.songChain[i].chordScene2 >= 0) f << "," << project.songChain[i].chordScene2;   // CHORD 2 (format 24): only when set
+        f << "\n";
         const ChainStep& cs = project.songChain[i];   // v44.5 overlays, written only when something is set
         if (cs.muteMask != 0 || cs.fillMode != FillMode::Scene || cs.riser >= 0 || cs.trimSteps != 0)
             f << "arr" << i << "=" << cs.muteMask << "," << static_cast<int>(cs.fillMode) << "," << static_cast<int>(cs.fill.when) << "," << static_cast<int>(cs.fill.kind) << ","
@@ -565,17 +570,26 @@ static void WriteProject(std::ostream& f, const Project& project) {
             f << "chordPlay=" << static_cast<int>(cp.mode) << "," << static_cast<int>(cp.rate) << "," << static_cast<int>(cp.gate) << ","
               << static_cast<int>(cp.octaves) << "," << static_cast<int>(cp.order) << "," << (cp.smooth ? 1 : 0) << "\n";
         }
+        // CHORD 2 (format 24): the same for the second chord track, only when set
+        if (pat.chords2Key >= 0) f << "chords2Key=" << static_cast<int>(pat.chords2Key) << "\nchords2Scale=" << static_cast<int>(pat.chords2Scale) << "\n";
+        if (pat.chord2Play != ChordPlay{}) {
+            const ChordPlay& cp = pat.chord2Play;
+            f << "chord2Play=" << static_cast<int>(cp.mode) << "," << static_cast<int>(cp.rate) << "," << static_cast<int>(cp.gate) << ","
+              << static_cast<int>(cp.octaves) << "," << static_cast<int>(cp.order) << "," << (cp.smooth ? 1 : 0) << "\n";
+        }
         f << "\n";
         for (int i = 0; i < kNumSynthTracks; ++i) WriteSynth(f, "pattern" + std::to_string(p) + ".synth" + std::to_string(i), pat.synthPatches[static_cast<size_t>(i)]);
         WriteSynth(f, "pattern" + std::to_string(p) + ".chordpatch", pat.chordPatch);
+        WriteSynth(f, "pattern" + std::to_string(p) + ".chord2patch", pat.chord2Patch);   // CHORD 2 (format 24)
         for (int t = 0; t < kNumTracks; ++t) WriteTrack(f, p, t, pat.tracks[t]);
     }
-    for (int c = 0; c < kNumChordScenes; ++c) {        // chord bank (optional on read)
-        const ChordScene& cs = project.chordScenes[c];
+    for (int c = 0; c < 2 * kNumChordScenes; ++c) {        // chord bank (optional on read); CHORD 2's bank as [chord2sceneN] (format 24)
+        const int lane = c / kNumChordScenes;
+        const ChordScene& cs = project.ChordScenes(lane)[static_cast<size_t>(c % kNumChordScenes)];
         bool any = false;
         for (const Step& st : cs.track.steps) if (st.active) { any = true; break; }
         if (!any && cs.name.empty() && cs.key < 0 && cs.track.length == 16 && !cs.track.useOwnLength) continue;
-        f << "[chordscene" << c << "]\n";
+        f << (lane == 1 ? "[chord2scene" : "[chordscene") << c % kNumChordScenes << "]\n";
         f << "sceneName=" << cs.name << "\n";
         f << "sceneKey=" << static_cast<int>(cs.key) << "\n";
         f << "sceneScale=" << static_cast<int>(cs.scale) << "\n";
@@ -713,12 +727,14 @@ struct Sanitizer {
         F(p.swing, 0.0f, 0.75f, 0.0f);
         for (auto& sp : p.synthPatches) Patch(sp);
         Patch(p.chordPatch);
+        Patch(p.chord2Patch);
         { const ChordPlay before = p.chordPlay; p.chordPlay.Clamp(); if (p.chordPlay != before) ++fixed; }   // C2
+        { const ChordPlay before = p.chord2Play; p.chord2Play.Clamp(); if (p.chord2Play != before) ++fixed; }
         for (int i = 0; i < kNumTracks; ++i) {
             Track& t = p.tracks[static_cast<size_t>(i)];
             if (i < kNumDrumTracks) TrackAt(t, TrackType::Drum, i);
             else if (i < kChordTrackIndex) TrackAt(t, TrackType::Synth, i - kNumDrumTracks);
-            else if (i == kChordTrackIndex) TrackAt(t, TrackType::Chord, 0);
+            else if (IsChordTrackIndex(i)) TrackAt(t, TrackType::Chord, ChordLaneOfTrack(i));
             else TrackAt(t, TrackType::Sampler, i - kSamplerTrackIndex);
         }
     }
@@ -727,6 +743,8 @@ struct Sanitizer {
         for (auto& sp : pj.baseSynthPatches) Patch(sp);
         Patch(pj.baseChordPatch);
         for (auto& cs : pj.chordScenes) TrackAt(cs.track, TrackType::Chord, 0);
+        for (auto& cs : pj.chordScenes2) TrackAt(cs.track, TrackType::Chord, 1);
+        I(pj.chordSceneEdit2, 0, kNumChordScenes - 1);
         I(pj.currentPattern, 0, kNumPatterns - 1);
         I(pj.liveScene, 0, kNumLiveScenes - 1);
         I(pj.chordSceneEdit, 0, kNumChordScenes - 1);
@@ -778,7 +796,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
 
     std::string line;
     std::string section;
-    int curPattern = -1, curTrack = -1, curSynth = -1, curChordScene = -1;
+    int curPattern = -1, curTrack = -1, curSynth = -1, curChordScene = -1, curChordLane = 0;
     [[maybe_unused]] bool curChordPatch = false; // Phase 6 (tracked for symmetry, never read): "[chordpatch]" section
     SynthPatch* curPatchPtr = nullptr;   // v44.5.4: the patch a [synthN] / [chordpatch] / [patternP.synthN] / [patternP.chordpatch] section fills
     std::array<bool, kNumSlotsTotal> ownSound{}, ownKick{};   // scenes whose file carries their own sound (older files do not)
@@ -894,11 +912,12 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             if (section.rfind("pattern", 0) == 0 && section.find('.') != std::string::npos) {
                 size_t dot = section.find('.');
                 curPattern = std::atoi(section.substr(7, dot - 7).c_str());
-                std::string trackPart = section.substr(dot + 1); // "trackN", "synthN" or "chordpatch"
-                if (trackPart.rfind("synth", 0) == 0 || trackPart == "chordpatch") {
+                std::string trackPart = section.substr(dot + 1); // "trackN", "synthN", "chordpatch" or "chord2patch"
+                if (trackPart.rfind("synth", 0) == 0 || trackPart == "chordpatch" || trackPart == "chord2patch") {
                     if (curPattern >= 0 && curPattern < kNumSlotsTotal) {
                         Pattern& pp = project.patterns[static_cast<size_t>(curPattern)];
                         if (trackPart == "chordpatch") { curPatchPtr = &pp.chordPatch; ownSound[static_cast<size_t>(curPattern)] = true; }
+                        else if (trackPart == "chord2patch") curPatchPtr = &pp.chord2Patch;   // CHORD 2 (format 24)
                         else {
                             const int si = std::atoi(trackPart.substr(5).c_str());
                             if (si >= 0 && si < kNumSynthTracks) { curPatchPtr = &pp.synthPatches[static_cast<size_t>(si)]; ownSound[static_cast<size_t>(curPattern)] = true; }
@@ -910,7 +929,9 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             } else if (section.rfind("pattern", 0) == 0) {
                 curPattern = std::atoi(section.substr(7).c_str());
             } else if (section.rfind("chordscene", 0) == 0) {
-                curChordScene = std::atoi(section.substr(10).c_str());
+                curChordScene = std::atoi(section.substr(10).c_str()); curChordLane = 0;
+            } else if (section.rfind("chord2scene", 0) == 0) {   // CHORD 2 (format 24)
+                curChordScene = std::atoi(section.substr(11).c_str()); curChordLane = 1;
             } else if (section == "chordpatch") {
                 curChordPatch = true;
                 curPatchPtr = &project.baseChordPatch;
@@ -930,7 +951,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             else if (key == "name") project.name = val;
             else if (key == "kitFolder") { project.kitFolder = SafeKitFolder(val); if (project.kitFolder.empty()) project.kitFolder = Project{}.kitFolder; }
             else if (key == "currentPattern") project.currentPattern = std::atoi(val.c_str());
-            else if (key == "trackSound") { project.trackSoundMask = std::clamp(std::atoi(val.c_str()), 0, 255); }
+            else if (key == "trackSound") { project.trackSoundMask = std::clamp(std::atoi(val.c_str()), 0, 511); }   // 256 = CHORD 2's sound
             else if (key == "sceneLink") {   // v44.58
                 size_t pos = 0; int i = 0;
                 while (i < kNumLiveScenes && pos <= val.size()) {
@@ -957,6 +978,8 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             else if (key == "chordsFollowKey") project.chordsFollowKey = std::atoi(val.c_str()) != 0;
             else if (key == "chordBankOn") project.chordBankOn = std::atoi(val.c_str()) != 0;
             else if (key == "chordSceneEdit") project.chordSceneEdit = std::clamp(std::atoi(val.c_str()), 0, kNumChordScenes - 1);
+            else if (key == "chordBankOn2") project.chordBankOn2 = std::atoi(val.c_str()) != 0;
+            else if (key == "chordSceneEdit2") project.chordSceneEdit2 = std::clamp(std::atoi(val.c_str()), 0, kNumChordScenes - 1);
             else if (key == "randomizerKeyRoot") project.randomizerKeyRoot = std::atoi(val.c_str());
             else if (key == "randomizerScale") project.randomizerScale = std::atoi(val.c_str());
             else if (key == "rndOctaves") {
@@ -1054,6 +1077,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
                     if (std::getline(ss, tok, ',')) cs.patternIndex = std::clamp(std::atoi(tok.c_str()), 0, kNumPatterns - 1);
                     if (std::getline(ss, tok, ',')) cs.repeats = std::clamp(std::atoi(tok.c_str()), 1, 99);
                     if (std::getline(ss, tok, ',')) cs.chordScene = std::clamp(std::atoi(tok.c_str()), -1, kNumChordScenes - 1);
+                    if (std::getline(ss, tok, ',')) cs.chordScene2 = std::clamp(std::atoi(tok.c_str()), -1, kNumChordScenes - 1);   // CHORD 2 (format 24)
                     project.songChain[idx] = cs;
                 }
             } else if (key.rfind("lvl", 0) == 0) {   // v44.13 levels of chain step N (start / end per instrument); newer files have lv2 instead
@@ -1120,11 +1144,11 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
                 }
             }
         } else if (curChordScene >= 0 && curChordScene < kNumChordScenes) {
-            ChordScene& cs = project.chordScenes[curChordScene];
+            ChordScene& cs = project.ChordScenes(curChordLane)[static_cast<size_t>(curChordScene)];
             if (key == "sceneName") cs.name = val;
             else if (key == "sceneKey") cs.key = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumKeys - 1));
             else if (key == "sceneScale") cs.scale = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumScales - 1));
-            else { parseTrackKV(cs.track, key, val); cs.track.type = TrackType::Chord; cs.track.slotIndex = 0; }
+            else { parseTrackKV(cs.track, key, val); cs.track.type = TrackType::Chord; cs.track.slotIndex = curChordLane; }
         } else if (curPatchPtr) {
             // Phase 6: "[chordpatch]" and "[synthN]" are both just a
             // SynthPatch under a different section name -- same field
@@ -1201,7 +1225,8 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             else if (key == "params") pat.params = ParamsFromString(val);
             else if (key == "ownSound") {
                 uint16_t v = static_cast<uint16_t>(std::clamp(std::atoi(val.c_str()), 0, static_cast<int>(kAllPartsMask)));
-                if (fileFormat < 7 && (v & 0x400u)) v = static_cast<uint16_t>((v & ~0x400u) | (1u << kPartKit));   // v44.50: bit 10 was the kit; it is the sampler now, the kit moved to bit 11
+                if (fileFormat < 7 && (v & 0x400u)) v = static_cast<uint16_t>((v & ~0x400u) | 0x800u);   // v44.50: bit 10 was the kit; it is the sampler now, the kit moved to bit 11
+                if (fileFormat < 24 && (v & 0x800u)) v = static_cast<uint16_t>((v & ~0x800u) | (1u << kPartKit));   // CHORD 2: bit 11 is chord 2 now, the kit moved to bit 12
                 pat.ownSound = v;
             }
             else if (key == "kickSynth") {
@@ -1240,10 +1265,12 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             }
             else if (key == "chordsKey") pat.chordsKey = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumKeys - 1));
             else if (key == "chordsScale") pat.chordsScale = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumScales - 1));
-            else if (key == "chordPlay") {   // C2
+            else if (key == "chords2Key") pat.chords2Key = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumKeys - 1));   // CHORD 2 (format 24)
+            else if (key == "chords2Scale") pat.chords2Scale = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumScales - 1));
+            else if (key == "chordPlay" || key == "chord2Play") {   // C2; chord2Play = CHORD 2 (format 24)
                 int v[6] = {0, 1, 100, 1, 0, 0};
                 std::sscanf(val.c_str(), "%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
-                ChordPlay& cp = pat.chordPlay;
+                ChordPlay& cp = key == "chordPlay" ? pat.chordPlay : pat.chord2Play;
                 cp.mode = static_cast<uint8_t>(std::clamp(v[0], 0, 255)); cp.rate = static_cast<uint8_t>(std::clamp(v[1], 0, 255));
                 cp.gate = static_cast<uint8_t>(std::clamp(v[2], 0, 255)); cp.octaves = static_cast<uint8_t>(std::clamp(v[3], 0, 255));
                 cp.order = static_cast<uint8_t>(std::clamp(v[4], 0, 255)); cp.smooth = v[5] != 0;

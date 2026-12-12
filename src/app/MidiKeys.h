@@ -153,20 +153,21 @@ private:
     };
     // One key can mean up to: the forgotten oldest key's release + the key's own sound (press), or one sound per instrument (release).
     struct Actions {
-        static constexpr int kMax = kNumSynthTracks + 2;
+        static constexpr int kMax = kNumSynthTracks + 3;   // CHORD 2: a release can let go of both chord tracks
         Action a[kMax]; int n = 0;
         Action& Add() { return a[n < kMax ? n++ : kMax - 1]; }
     };
 
     // What sounds is kept apart from which keys are down, so nothing can sound that a release or a panic does not know about:
-    // soundNote_[s] = the note synth s plays because of a key (-1 = none), chordKey_ = the key whose chord sounds (-1 = none).
+    // soundNote_[s] = the note synth s plays because of a key (-1 = none), chordKey_[lane] = the key whose chord sounds on that chord
+    // track (CHORD / CHORD 2; -1 = none).
     void PanicOrdered(AudioEngine& engine, SceneMutex& scene) {
         bool synthOn[kNumSynthTracks] = {}, chordOn = false;
         {
             std::lock_guard<std::mutex> lk(mu_);
             for (int s = 0; s < kNumSynthTracks; ++s) { synthOn[s] = soundNote_[s] >= 0; soundNote_[s] = -1; }
-            chordOn = chordKey_ >= 0;
-            heldN_ = 0; chordKey_ = -1;
+            for (int& k : chordKey_) { chordOn = chordOn || k >= 0; k = -1; }
+            heldN_ = 0;
         }
         SceneLock lock(scene, "MIDI KEYS");
         for (int s = 0; s < kNumSynthTracks; ++s) if (synthOn[s]) engine.SynthNoteOff(s);
@@ -182,7 +183,8 @@ private:
         if (t < 0 || t >= kNumTracks) return out;
         if (t < kNumDrumTracks) { Action& a = out.Add(); a.kind = Kind::Drum; a.track = t; a.vel = vel; a.drum = target_.drum; a.variant = target_.drumVariant; return out; }
         if (t == kSamplerTrackIndex) { Action& a = out.Add(); a.kind = Kind::Sampler; a.track = t; a.note = note; a.vel = vel; return out; }
-        if (t == kChordTrackIndex) {
+        if (IsChordTrackIndex(t)) {   // CHORD or CHORD 2: the same white-key chords, each on its own chord track
+            const int lane = ChordLaneOfTrack(t);
             const int deg = WhiteDegree(note);
             if (deg < 0) return out;                                 // black keys: nothing on the chord track
             const int o = ChordOctaveOf(note) - KeyTarget::kChordOctLo;
@@ -198,7 +200,7 @@ private:
             Action& a = out.Add();
             a.kind = Kind::ChordOn; a.track = t; a.note = note; a.vel = vel; a.count = count;
             std::memcpy(a.notes, target_.chordNotes[o][deg], sizeof a.notes);
-            chordKey_ = note;
+            chordKey_[lane] = note;
             return out;
         }
         Remember(note, t, out);                                      // a synth: the newest key sounds
@@ -220,7 +222,10 @@ private:
             held_[w++] = held_[i];
         }
         heldN_ = w;
-        if (touched[kChordTrackIndex] && chordKey_ == note) { chordKey_ = -1; Action& a = out.Add(); a.kind = Kind::ChordOff; a.track = kChordTrackIndex; }
+        for (int l = 0; l < kNumChordTracks; ++l) {
+            const int ct = ChordTrackOfLane(l);
+            if (touched[ct] && chordKey_[l] == note) { chordKey_[l] = -1; Action& a = out.Add(); a.kind = Kind::ChordOff; a.track = ct; }
+        }
         for (int s = 0; s < kNumSynthTracks; ++s) if (touched[kNumDrumTracks + s]) AfterSynthKeyGone(s, note, out);
         return out;
     }
@@ -244,7 +249,7 @@ private:
             const Held old = held_[0];
             for (int j = 0; j + 1 < heldN_; ++j) held_[j] = held_[j + 1];
             --heldN_;
-            if (old.track == kChordTrackIndex && chordKey_ == old.note) { chordKey_ = -1; Action& a = out.Add(); a.kind = Kind::ChordOff; a.track = kChordTrackIndex; }
+            if (IsChordTrackIndex(old.track) && chordKey_[ChordLaneOfTrack(old.track)] == old.note) { chordKey_[ChordLaneOfTrack(old.track)] = -1; Action& a = out.Add(); a.kind = Kind::ChordOff; a.track = old.track; }
             else if (old.track >= kNumDrumTracks && old.track < kChordTrackIndex) AfterSynthKeyGone(old.track - kNumDrumTracks, old.note, out);
         }
         held_[heldN_].note = static_cast<int8_t>(note); held_[heldN_].track = static_cast<int8_t>(track); ++heldN_;
@@ -259,10 +264,10 @@ private:
                 case Kind::Sampler:  engine.SamplerNoteOn(a.note, a.vel); break;
                 case Kind::SynthOn:  engine.SynthNoteOn(a.track - kNumDrumTracks, a.note, a.vel, false); break;
                 case Kind::SynthOff: engine.SynthNoteOff(a.track - kNumDrumTracks); break;
-                case Kind::ChordOn:  engine.ChordAuditionOn(a.notes, a.count, a.vel); break;
-                case Kind::ChordOff: engine.ChordAuditionOff(); break;
+                case Kind::ChordOn:  engine.ChordAuditionOn(a.notes, a.count, a.vel, ChordLaneOfTrack(a.track)); break;
+                case Kind::ChordOff: engine.ChordAuditionOff(ChordLaneOfTrack(a.track)); break;
                 case Kind::ChordLive:   // review of #114: a key in the frame after Stop is dropped (Play would fire it late); no held audition
-                    if (seq_ && seq_->IsPlaying()) seq_->QueueLiveChord(a.notes, a.count, a.vel);
+                    if (seq_ && seq_->IsPlaying()) seq_->QueueLiveChord(a.notes, a.count, a.vel, ChordLaneOfTrack(a.track));
                     break;
                 case Kind::None: break;
             }
@@ -300,7 +305,7 @@ private:
     KeyTarget target_;
     Held held_[kMaxHeld];
     int heldN_ = 0;
-    int chordKey_ = -1;                       // the white key whose chord sounds now
+    int chordKey_[kNumChordTracks] = {-1, -1};   // the white key whose chord sounds now, per chord track (CHORD 2: [1])
     int soundNote_[kNumSynthTracks] = {-1, -1, -1};
     float lastVel_[kNumSynthTracks] = {0.8f, 0.8f, 0.8f};
 };

@@ -254,9 +254,12 @@ public:
             if (songFollowsEdit_) project_->currentPattern = songPlayPattern_;
             engine_->GetMixer().SyncFromPattern(project_->patterns[songPlayPattern_]);
             ApplySceneSound(songPlayPattern_);
-            if (project_->chordBankOn && step.chordScene >= 0 && step.chordScene < kNumChordScenes) {
-                pendingChordScene_.store(-1);
-                ApplyChordScene(step.chordScene, false);
+            for (int l = 0; l < kNumChordTracks; ++l) {   // CHORD 2: each chord lane has its own bank
+                const int cs = l == 1 ? step.chordScene2 : step.chordScene;
+                if (project_->ChordBankOn(l) && cs >= 0 && cs < kNumChordScenes) {
+                    cl_[static_cast<size_t>(l)].pendingScene.store(-1);
+                    ApplyChordScene(cs, false, l);
+                }
             }
             globalTick_ = 0;
             sceneBaseTick_ = 0;
@@ -293,7 +296,8 @@ public:
         const Pattern& pat = project_->patterns[static_cast<size_t>(p)];
         for (int i = 0; i < kNumSynthTracks; ++i)
             if (!SamePatch(engine_->Synth(i).Patch(), pat.synthPatches[static_cast<size_t>(i)])) engine_->Synth(i).SetPatch(pat.synthPatches[static_cast<size_t>(i)]);
-        if (!SamePatch(engine_->Chord().Patch(), pat.chordPatch)) engine_->Chord().SetPatch(pat.chordPatch);
+        for (int l = 0; l < kNumChordTracks; ++l)
+            if (!SamePatch(engine_->Chord(l).Patch(), ChordPatchOf(pat, l))) engine_->Chord(l).SetPatch(ChordPatchOf(pat, l));
         if (samplesManaged_) {   // v44.50: the sample of the scene (prepared on the UI thread, like the kit banks)
             const SamplePtr& sp = sceneSamples_[static_cast<size_t>(p)];
             const SamplerPatch cur = engine_->SamplerCurrentPatch();
@@ -307,9 +311,9 @@ public:
                 if (playing_ && pat.samplerPatch.mode == 2 && (newSound || cur.mode != 2)) { engine_->SamplerLoopRestart(); loopRestarted_ = true; }
             }
         }
-        if (samplesManaged_) {   // v44.53: the samples of the SAMPLE engines (synth slots 0..2, chord = 3), handed over the same way
-            for (int k = 0; k <= kNumSynthTracks; ++k) {
-                const SynthPatch& sp = k < kNumSynthTracks ? pat.synthPatches[static_cast<size_t>(k)] : pat.chordPatch;
+        if (samplesManaged_) {   // v44.53: the samples of the SAMPLE engines (synth slots 0..2, chord = 3, chord 2 = 4), handed over the same way
+            for (int k = 0; k < kNumSampleEngines; ++k) {
+                const SynthPatch& sp = k < kNumSynthTracks ? pat.synthPatches[static_cast<size_t>(k)] : ChordPatchOf(pat, k - kNumSynthTracks);
                 const SamplePtr want = sp.engineType == SynthEngineType::Sample ? sceneSynthSamples_[static_cast<size_t>(p)][static_cast<size_t>(k)] : SamplePtr();
                 if (want != engine_->SynthSampleCurrent(k)) engine_->SynthSampleSet(k, want);
             }
@@ -334,8 +338,9 @@ public:
         sceneSamples_ = samples; samplesManaged_ = true;
         if (project_ && engine_) ApplySceneSound(PlayPatternIndex());
     }
-    // v44.53: the samples of the SAMPLE engines per scene: [scene][0..2 = synths, 3 = chord] (null = none)
-    void SetSceneSynthSamples(const std::array<std::array<SamplePtr, kNumSynthTracks + 1>, kNumPatterns>& samples) {
+    // v44.53: the samples of the SAMPLE engines per scene: [scene][0..2 = synths, 3 = chord, 4 = chord 2] (null = none)
+    static constexpr int kNumSampleEngines = kNumSynthTracks + kNumChordTracks;
+    void SetSceneSynthSamples(const std::array<std::array<SamplePtr, kNumSampleEngines>, kNumPatterns>& samples) {
         SceneLock lock(patternMutex_, "Sequencer::SetSceneSynthSamples");
         sceneSynthSamples_ = samples;
         if (project_ && engine_) ApplySceneSound(PlayPatternIndex());
@@ -455,38 +460,41 @@ public:
     // same launch quantize as LaunchScene (NOW / BEAT / BAR / LOOP); the old chord is
     // released exactly on the boundary (or tied into the new one when both steps are
     // legato / full-length), so launching never cuts into the sound early.
-    void LaunchChordScene(int c) {
+    // CHORD 2: every chord call takes the chord lane (0 = CHORD, 1 = CHORD 2); each lane has its own bank, scene and launch.
+    void LaunchChordScene(int c, int lane = 0) {
         SceneLock lock(patternMutex_, "Sequencer::LaunchChordScene");
         if (!project_) return;
+        ChordLane& L = Lane(lane);
         c = std::clamp(c, 0, kNumChordScenes - 1);
         if (!playing_.load() || launchQuant_.load() == 0) {
-            pendingChordScene_.store(-1);
-            ApplyChordScene(c, false);
-        } else if (c == chordSceneCur_) {
-            pendingChordScene_.store(-1);   // already there: cancels a queued launch
+            L.pendingScene.store(-1);
+            ApplyChordScene(c, false, lane);
+        } else if (c == L.sceneCur) {
+            L.pendingScene.store(-1);   // already there: cancels a queued launch
         } else {
-            pendingChordScene_.store(c);
+            L.pendingScene.store(c);
         }
     }
     // Jump straight to a chord scene (bank switched on, project loaded, ...).
-    void SetChordSceneNow(int c) {
+    void SetChordSceneNow(int c, int lane = 0) {
         SceneLock lock(patternMutex_, "Sequencer::SetChordSceneNow");
-        pendingChordScene_.store(-1);
-        ApplyChordScene(std::clamp(c, 0, kNumChordScenes - 1), false);
+        Lane(lane).pendingScene.store(-1);
+        ApplyChordScene(std::clamp(c, 0, kNumChordScenes - 1), false, lane);
     }
-    int ChordSceneCur() const { return chordSceneCur_; }
-    int PendingChordScene() const { return pendingChordScene_.load(); }
-    void ClearPendingChordScene() { pendingChordScene_.store(-1); }
-    int TicksUntilChordLaunch() const {
-        if (pendingChordScene_.load() < 0 || !project_) return 0;
+    int ChordSceneCur(int lane = 0) const { return Lane(lane).sceneCur; }
+    int PendingChordScene(int lane = 0) const { return Lane(lane).pendingScene.load(); }
+    void ClearPendingChordScene(int lane = -1) { for (int l = 0; l < kNumChordTracks; ++l) if (lane < 0 || lane == l) cl_[static_cast<size_t>(l)].pendingScene.store(-1); }
+    int TicksUntilChordLaunch(int lane = 0) const {
+        if (Lane(lane).pendingScene.load() < 0 || !project_) return 0;
         const int q = LaunchQuantumTicks();
         return q - (globalTick_ % q);
     }
     // The track whose STEPS play for track `i` of pattern `p`: the chord scene's
-    // track for the chord track while the bank is on, the pattern's own otherwise.
+    // track for a chord track while its bank is on, the pattern's own otherwise.
     const Track& StepTrack(const Pattern& p, int i) const {
-        if (project_ && project_->chordBankOn && i == kNumDrumTracks + kNumSynthTracks)
-            return project_->chordScenes[std::clamp(chordSceneCur_, 0, kNumChordScenes - 1)].track;
+        const int lane = ChordLaneOfTrack(i);
+        if (lane >= 0 && project_ && project_->ChordBankOn(lane))
+            return project_->ChordScenes(lane)[static_cast<size_t>(std::clamp(Lane(lane).sceneCur, 0, kNumChordScenes - 1))].track;
         return p.tracks[i];
     }
 
@@ -495,28 +503,30 @@ public:
     // chord instead of the notes stored in the step -- so the chord can be
     // switched freely (1 of 4) while the rhythm programmed on the chord
     // track keeps running. slot < 0 = off. Caller holds PatternMutex().
-    void SetChordLive(int slot, const int8_t* notes, int count) {
-        chordLiveCount_ = static_cast<uint8_t>(std::clamp(count, 0, 6));
-        for (int i = 0; i < 6; ++i) chordLiveNotes_[i] = i < count ? notes[i] : 60;
-        chordLiveSlot_ = chordLiveCount_ > 0 ? slot : -1;
+    void SetChordLive(int slot, const int8_t* notes, int count, int lane = 0) {
+        ChordLane& L = Lane(lane);
+        L.liveCount = static_cast<uint8_t>(std::clamp(count, 0, 6));
+        for (int i = 0; i < 6; ++i) L.liveNotes[static_cast<size_t>(i)] = i < count ? notes[i] : 60;
+        L.liveSlot = L.liveCount > 0 ? slot : -1;
     }
-    void ClearChordLive() { chordLiveSlot_ = -1; chordLiveCount_ = 0; }
+    void ClearChordLive(int lane = -1) { for (int l = 0; l < kNumChordTracks; ++l) if (lane < 0 || lane == l) { cl_[static_cast<size_t>(l)].liveSlot = -1; cl_[static_cast<size_t>(l)].liveCount = 0; } }
     // C2: a chord played live from CHORD LAB while the loop plays: it starts on the next beat (LAUNCH NOW: the next step) through the
     // scene's PLAY layer and lasts until the next chord of the loop. Call under the scene lock. LiveChordSerial counts the chords that
     // started; LiveChordStart / Len say where in the chord loop the last one went (REC WHAT I PLAY writes it there).
-    void QueueLiveChord(const int8_t* notes, int count, float velocity) {
+    void QueueLiveChord(const int8_t* notes, int count, float velocity, int lane = 0) {
         CheckSceneLock("QueueLiveChord");
-        liveQCount_ = std::clamp(count, 0, 6);
-        for (int i = 0; i < 6; ++i) liveQNotes_[static_cast<size_t>(i)] = i < liveQCount_ ? notes[i] : 60;
-        liveQVel_ = velocity;
-        liveQ_.store(liveQCount_ > 0);
+        ChordLane& L = Lane(lane);
+        L.liveQCount = std::clamp(count, 0, 6);
+        for (int i = 0; i < 6; ++i) L.liveQNotes[static_cast<size_t>(i)] = i < L.liveQCount ? notes[i] : 60;
+        L.liveQVel = velocity;
+        L.liveQ.store(L.liveQCount > 0);
     }
-    bool LiveChordQueued() const { return liveQ_.load(); }
-    uint32_t LiveChordSerial() const { return liveSerial_.load(); }
-    int LiveChordStart() const { return liveStart_.load(); }
-    int LiveChordLen() const { return liveLen_.load(); }      // how long it sounds (it may hold over the loop restart)
-    int LiveChordRecLen() const { return liveRecLen_.load(); }   // what REC writes: up to the loop end, never past it
-    int ChordLiveSlot() const { return chordLiveSlot_; }
+    bool LiveChordQueued(int lane = 0) const { return Lane(lane).liveQ.load(); }
+    uint32_t LiveChordSerial(int lane = 0) const { return Lane(lane).liveSerial.load(); }
+    int LiveChordStart(int lane = 0) const { return Lane(lane).liveStart.load(); }
+    int LiveChordLen(int lane = 0) const { return Lane(lane).liveLen.load(); }      // how long it sounds (it may hold over the loop restart)
+    int LiveChordRecLen(int lane = 0) const { return Lane(lane).liveRecLen.load(); }   // what REC writes: up to the loop end, never past it
+    int ChordLiveSlot(int lane = 0) const { return Lane(lane).liveSlot; }
     bool IsSongModeActive() const { return songModeActive_; }
     int SongChainPos() const { return songChainPos_; }
     int SongChainRepeatsLeft() const { return songChainRepeatsLeft_; }
@@ -543,7 +553,7 @@ public:
 
     // For UI playhead display: which step index each track is currently on.
     int GlobalTick() const { return globalTick_; }
-    int ChordLoopPos(int len) const { return ChordStepIndex(globalTick_, std::max(1, len)); }   // v44.43: where the chord loop is, for the CHORD LAB playhead
+    int ChordLoopPos(int len, int lane = 0) const { return ChordStepIndex(globalTick_, std::max(1, len), lane); }   // v44.43: where the chord loop is, for the CHORD LAB playhead
     int StepForTrack(int trackIndex) const;
     // REC MIDI (app/NoteRec.h). Call under the scene lock (between two audio blocks): where the next block starts, in ticks of the
     // playing scene, with the part of the tick already rendered. A sound started now is heard from exactly there.
@@ -616,31 +626,44 @@ private:
     std::array<int, kNumSynthTracks> synthNoteOffTick_{};
     std::array<bool, kNumSynthTracks> synthNoteOffScheduled_{};
 
-    // Phase 6: same scheduled-note-off bookkeeping as the 3 synths above,
-    // but for the single dedicated Chord track (no array needed --
-    // kNumChordTracks is fixed at 1, see Types.h).
-    int chordNoteOffTick_ = 0;
-    bool chordNoteOffScheduled_ = false;
-    int chordHeldCount_ = 0;   // voices currently gated by the chord track (for tie detection)
-    // C2 (the PLAY layer): the chord the performer is playing while the scene's ChordPlay is not the default. Its events are asked for
-    // one tick at a time (see FireTick / PerfEmit), so nothing is queued ahead and a stop or a new chord simply drops the rest.
-    bool perfOn_ = false;
-    ChordPerf perf_;
-    int perfTick_ = 0;            // ticks since the tick the chord started in
-    double perfStart_ = 0.0;      // where in that tick it started (steps)
-    std::array<int8_t, kMaxChordVoices> perfPrev_{};   // the chord before, as voiced (SMOOTH VOICES)
-    int perfPrevCount_ = 0;
-    uint32_t perfStrikes_ = 0;
-    void StartChord(const Pattern& p, std::array<int8_t, 6> notes, int count, int lenSteps, float velocity, double off, int ratchet, bool slideFirst);
-    // C2: a chord queued from CHORD LAB (QueueLiveChord), and where the last one started
-    std::atomic<bool> liveQ_{false};
-    std::array<int8_t, 6> liveQNotes_{};
-    int liveQCount_ = 0;
-    float liveQVel_ = 0.85f;
-    std::atomic<uint32_t> liveSerial_{0};
-    std::atomic<int> liveStart_{0}, liveLen_{0}, liveRecLen_{0};
-    void PerfEmit();               // schedules the events of perf_ that fall in the tick perfTick_, then moves on one tick
-    void PerfStop(double at);      // ends the chord being performed: every voice lets go at `at` (steps into this tick)
+    // Phase 6: same scheduled-note-off bookkeeping as the 3 synths above, for a chord track. CHORD 2: everything a chord track needs
+    // on the audio thread lives in one ChordLane, one per chord track (lane 0 = CHORD, track 9; lane 1 = CHORD 2, track 11).
+    struct ChordLane {
+        int noteOffTick = 0;
+        bool noteOffScheduled = false;
+        int heldCount = 0;   // voices currently gated by the chord track (for tie detection)
+        // C2 (the PLAY layer): the chord the performer is playing while the scene's ChordPlay is not the default. Its events are asked
+        // for one tick at a time (see FireTick / PerfEmit), so nothing is queued ahead and a stop or a new chord simply drops the rest.
+        bool perfOn = false;
+        ChordPerf perf;
+        int perfTick = 0;            // ticks since the tick the chord started in
+        double perfStart = 0.0;      // where in that tick it started (steps)
+        std::array<int8_t, kMaxChordVoices> perfPrev{};   // the chord before, as voiced (SMOOTH VOICES)
+        int perfPrevCount = 0;
+        uint32_t perfStrikes = 0;
+        // C2: a chord queued from CHORD LAB (QueueLiveChord), and where the last one started
+        std::atomic<bool> liveQ{false};
+        std::array<int8_t, 6> liveQNotes{};
+        int liveQCount = 0;
+        float liveQVel = 0.85f;
+        std::atomic<uint32_t> liveSerial{0};
+        std::atomic<int> liveStart{0}, liveLen{0}, liveRecLen{0};
+        // the live chord override (SetChordLive)
+        int liveSlot = -1;
+        uint8_t liveCount = 0;
+        std::array<int8_t, 6> liveNotes{{60, 60, 60, 60, 60, 60}};
+        // Chord bank playback state (audio thread / under the pattern lock).
+        int sceneCur = 0;
+        int baseTick = 0;                  // tick at which the playing chord scene started (its step 0)
+        std::atomic<int> pendingScene{-1};
+        void ResetNotes() { noteOffScheduled = false; heldCount = 0; perfOn = false; }
+    };
+    std::array<ChordLane, kNumChordTracks> cl_;
+    ChordLane& Lane(int lane) { return cl_[lane == 1 ? 1u : 0u]; }
+    const ChordLane& Lane(int lane) const { return cl_[lane == 1 ? 1u : 0u]; }
+    void StartChord(const Pattern& p, int lane, std::array<int8_t, 6> notes, int count, int lenSteps, float velocity, double off, int ratchet, bool slideFirst);
+    void PerfEmit(int lane);               // schedules the events of the lane's perf that fall in its tick perfTick, then moves on one tick
+    void PerfStop(int lane, double at);    // ends the chord being performed: every voice lets go at `at` (steps into this tick)
 
     // A ratcheted step (Step::ratchet > 1) needs extra retriggers fired
     // partway through its own duration, not just at the step boundary.
@@ -675,6 +698,7 @@ private:
         bool isChordVoice = false;   // C2: one tone of the PLAY layer: voice >= 0 starts / releases it, voice -1 releases the whole pool
         int8_t chordVoice = -1;
         bool chordOn = false;
+        int8_t chordLane = 0;        // CHORD 2: which chord track a chord / chord tone event belongs to
     };
     std::vector<RatchetEvent> pendingRatchets_;
     static constexpr size_t kMaxPendingRatchets = 512;   // N1: reserved in Init (11 tracks x 4 ratchets per tick is far below)
@@ -700,9 +724,6 @@ private:
     std::atomic<bool> songRunOnce_{false};    // v44.10: stop after the last step instead of wrapping
     bool songEnded_ = false;                  // set by AdvanceSongChain when the track has just ended (audio thread)
     int songChainPos_ = 0;         // index into project_->songChain currently playing
-    int chordLiveSlot_ = -1;
-    uint8_t chordLiveCount_ = 0;
-    std::array<int8_t, 6> chordLiveNotes_{{60, 60, 60, 60, 60, 60}};
     bool songFollowsEdit_ = true;
     int songPlayPattern_ = 0;      // pattern the chain is currently playing (song mode only)
     std::atomic<int> launchQuant_{kLaunchBar};   // see LaunchScene (default: next bar)
@@ -723,21 +744,17 @@ private:
         const int d = globalTick_;
         if (d == 0) return;
         globalTick_ = 0;
-        chordBaseTick_ -= d;
+        for (ChordLane& L : cl_) L.baseTick -= d;
         sceneBaseTick_ -= d;
         liveBreakStartTick_ -= d;
     }
     std::atomic<int> pendingScene_{-1};
     std::function<void()> barHook_;               // v44.54: see SetBarHook (under the pattern lock)
     std::atomic<bool> barHookArmed_{false};
-    // Chord bank playback state (audio thread / under the pattern lock).
-    int chordSceneCur_ = 0;
-    int chordBaseTick_ = 0;                  // tick at which the playing chord scene started (its step 0)
-    std::atomic<int> pendingChordScene_{-1};
-    void ApplyChordScene(int c, bool onBoundary);
-    int ChordStepIndex(int tick, int len) const {
-        if (!project_ || !project_->chordBankOn) return tick % len;
-        int d = (tick - chordBaseTick_) % len;
+    void ApplyChordScene(int c, bool onBoundary, int lane);
+    int ChordStepIndex(int tick, int len, int lane) const {
+        if (!project_ || !project_->ChordBankOn(lane)) return tick % len;
+        int d = (tick - Lane(lane).baseTick) % len;
         return d < 0 ? d + len : d;
     }
     void ApplyRepeaterRequest(bool immediate, int tick = 0);   // stutter on / off / density on the grid, see Sequencer.cpp
@@ -780,7 +797,7 @@ private:
         }
     }
     std::array<SamplePtr, kNumPatterns> sceneSamples_{};
-    std::array<std::array<SamplePtr, kNumSynthTracks + 1>, kNumPatterns> sceneSynthSamples_{};   // v44.53
+    std::array<std::array<SamplePtr, kNumSampleEngines>, kNumPatterns> sceneSynthSamples_{};   // v44.53
     bool samplesManaged_ = false;
     std::array<DrumKit::BankPtr, kNumPatterns> sceneBanks_{};
     DrumKit::BankPtr defaultBank_;

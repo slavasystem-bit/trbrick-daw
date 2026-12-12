@@ -83,13 +83,14 @@ inline FillRule NormalizeFill(FillRule r) {
 // A chain step uses the fill of its scene, none at all, or a rule of its own.
 enum class FillMode : uint8_t { Scene = 0, Off = 1, Own = 2 };
 
-// ---- mute masks: bit i = track i (0 kick, 1 snare, 2 clap, 3 closed hat, 4 open hat, 5 perc, 6 bass, 7 synth 2, 8 synth 3, 9 chord, 10 sampler)
-constexpr uint16_t kMuteAllTracks = 0x07FF;
+// ---- mute masks: bit i = track i (0 kick, 1 snare, 2 clap, 3 closed hat, 4 open hat, 5 perc, 6 bass, 7 synth 2, 8 synth 3, 9 chord, 10 sampler,
+// 11 chord 2)
+constexpr uint16_t kMuteAllTracks = 0x0FFF;
 constexpr uint16_t kMuteKickBass = (1u << 0) | (1u << 6);
 constexpr uint16_t kMuteDrums = 0x003F;
 constexpr uint16_t kMuteBass = (1u << 6);
 constexpr uint16_t kMuteAllButKickBass = kMuteAllTracks & ~kMuteKickBass;
-constexpr uint16_t kMuteAllButChord = kMuteAllTracks & ~(1u << 9);
+constexpr uint16_t kMuteAllButChord = kMuteAllTracks & ~((1u << 9) | (1u << 11));   // both chord tracks
 
 // What a window of a fill looks like at one tick.
 struct FillState { bool active = false; int pos = 0; int total = 0; };
@@ -252,7 +253,7 @@ inline AutoValues StepAutoAt(const StepAuto& a, double progress) {
 // The dynamics above move the whole mix. These move the parts: every instrument has its own level lane (dB, the same range and the same
 // linear-in-dB line as the mix level; 0 = untouched, the lowest value = silent), the transition that leads INTO the step has one level,
 // and so do the hits of the step's fill. All 0 = nothing changes.
-constexpr int kArrTracks = 11;   // = kNumTracks (checked in Types.h)
+constexpr int kArrTracks = 12;   // = kNumTracks (checked in Types.h)
 struct StepLevels {
     Lane track[kArrTracks];
     int8_t transitionDb = 0;   // the riser / impact that lands on the first beat of this step
@@ -298,11 +299,11 @@ inline const char* AutoParamShort(int p) {
     static const char* const n[kNumAutoParams] = {"PAN", "REV", "DLY", "TUN", "DEC", "CUT", "RES"};
     return p >= 0 && p < kNumAutoParams ? n[p] : "-";
 }
-// Which parameters an instrument has: tracks 0..5 are the drums, 6..9 bass, synth 2, synth 3 and chord, 10 the sampler.
+// Which parameters an instrument has: tracks 0..5 are the drums, 6..9 bass, synth 2, synth 3 and chord, 10 the sampler, 11 chord 2.
 inline bool AutoParamValid(int track, int param) {
     if (track < 0 || track >= kArrTracks || param < 0 || param >= kNumAutoParams) return false;
     if (param <= static_cast<int>(AutoParam::Delay)) return true;
-    if (track == kArrTracks - 1) return param == static_cast<int>(AutoParam::Cutoff) || param == static_cast<int>(AutoParam::Resonance);   // the last track is the sampler: pan, the two sends and (format 15) its FILTER
+    if (track == 10) return param == static_cast<int>(AutoParam::Cutoff) || param == static_cast<int>(AutoParam::Resonance);   // track 10 is the sampler: pan, the two sends and (format 15) its FILTER
     return param <= static_cast<int>(AutoParam::Decay) ? track < 6 : track >= 6;
 }
 // What one lane value (-100..100) means in the unit of the parameter (see above).

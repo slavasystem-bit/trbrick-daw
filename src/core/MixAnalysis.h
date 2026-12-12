@@ -23,7 +23,7 @@ constexpr float kMixTypicalDb[kMixZones] = {2.0f, 4.0f, 1.0f, 0.0f, -3.0f, -9.0f
 constexpr float kMixToleranceDb = 3.0f;
 
 inline const char* MixTrackName(int t) {
-    static const char* k[kNumTracks] = {"Kick", "Snare", "Clap", "C.Hat", "O.Hat", "Perc", "Bass", "Synth2", "Synth3", "Chord", "Sampler"};
+    static const char* k[kNumTracks] = {"Kick", "Snare", "Clap", "C.Hat", "O.Hat", "Perc", "Bass", "Synth2", "Synth3", "Chord", "Sampler", "Chord2"};
     return (t >= 0 && t < kNumTracks) ? k[t] : "?";
 }
 

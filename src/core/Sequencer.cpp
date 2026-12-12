@@ -23,13 +23,10 @@ void Sequencer::Init(AudioEngine* engine, Project* project) {
     project_ = project;
     pendingRatchets_.reserve(kMaxPendingRatchets);   // N1 (LIVE-9): filled on the audio thread, so the room is made here
     globalTick_ = 0;
-    chordBaseTick_ = 0;
     sceneBaseTick_ = 0;
     samplesIntoStep_ = 0.0;
     synthNoteOffScheduled_.fill(false);
-    chordNoteOffScheduled_ = false;
-    chordHeldCount_ = 0;
-    perfOn_ = false; perfPrevCount_ = 0;
+    for (ChordLane& L : cl_) { L.baseTick = 0; L.ResetNotes(); L.perfPrevCount = 0; }
     pendingRatchets_.clear();
     prefire_.fill(Prefire{});
 }
@@ -38,7 +35,7 @@ void Sequencer::Play() {
     SceneLock lock(patternMutex_, "Sequencer::Play");
     playing_ = true;
     globalTick_ = 0;
-    chordBaseTick_ = 0;
+    for (ChordLane& L : cl_) L.baseTick = 0;
     sceneBaseTick_ = 0;
     samplesIntoStep_ = 0.0;
     pendingRatchets_.clear();
@@ -60,11 +57,11 @@ void Sequencer::Stop() {
     pendingScene_.store(-1);
     bpmOverride_.store(0.0f);
     rampActive_ = false; rampTarget_ = -1;
-    pendingChordScene_.store(-1);
+    for (ChordLane& L : cl_) L.pendingScene.store(-1);
     pendingRiserArmed_.store(false);
     riserTicksLeft_.store(-1);
     globalTick_ = 0;
-    chordBaseTick_ = 0;
+    for (ChordLane& L : cl_) L.baseTick = 0;
     sceneBaseTick_ = 0;
     samplesIntoStep_ = 0.0;
     pendingRatchets_.clear();
@@ -73,13 +70,10 @@ void Sequencer::Stop() {
         engine_->SynthNoteOff(s);
         synthNoteOffScheduled_[s] = false;
     }
-    engine_->ChordNoteOff();
+    for (int l = 0; l < kNumChordTracks; ++l) engine_->ChordNoteOff(l);
     engine_->ChordAuditionOff();
     engine_->SamplerFadeOut();
-    chordNoteOffScheduled_ = false;
-    chordHeldCount_ = 0;
-    perfOn_ = false; perfPrevCount_ = 0;
-    liveQ_.store(false);
+    for (ChordLane& L : cl_) { L.ResetNotes(); L.perfPrevCount = 0; L.liveQ.store(false); }
     fillWas_ = false; fillPosPrev_ = -1; fillLiveWas_ = false; fillActiveUi_.store(false); stepFillUi_.store(false);
     liveSmpPending_.store(false); liveSmpActive_.store(false);
     engine_->FillSampleStop();
@@ -93,11 +87,9 @@ void Sequencer::Panic() {
         engine_->SynthNoteOff(s);
         synthNoteOffScheduled_[s] = false;
     }
-    engine_->ChordNoteOff();
+    for (int l = 0; l < kNumChordTracks; ++l) engine_->ChordNoteOff(l);
     engine_->SamplerFadeOut();
-    chordNoteOffScheduled_ = false;
-    chordHeldCount_ = 0;
-    perfOn_ = false;
+    for (ChordLane& L : cl_) L.ResetNotes();
 }
 
 void Sequencer::PlayChainFrom(int pos, bool loopBrick) {
@@ -172,7 +164,7 @@ int Sequencer::StepPass(const Track& t, int tick, int len) const {
         // (rounded up, so a track whose length does not divide the brick never gets the same number twice)
         return songBrickPass_ * ((loopLen + len - 1) / len) + std::max(0, tick) / len;
     }
-    if (t.type == TrackType::Chord && project_ && project_->chordBankOn) return std::max(0, FloorDiv(tick - chordBaseTick_, len));   // the chord loop counts from its own launch
+    if (t.type == TrackType::Chord && project_ && project_->ChordBankOn(t.slotIndex)) return std::max(0, FloorDiv(tick - Lane(t.slotIndex).baseTick, len));   // the chord loop counts from its own launch
     return std::max(0, FloorDiv(tick, len) - FloorDiv(sceneBaseTick_, len));
 }
 
@@ -196,7 +188,7 @@ int Sequencer::StepForTrack(int trackIndex) const {
     }
     int len = t.useOwnLength ? t.length : p.masterLength;
     len = std::max(1, len);
-    if (t.type == TrackType::Chord) return ChordStepIndex(globalTick_, len);   // chord bank: counts from its own launch
+    if (t.type == TrackType::Chord) return ChordStepIndex(globalTick_, len, t.slotIndex);   // chord bank: counts from its own launch
     return globalTick_ % len;
 }
 
@@ -219,7 +211,7 @@ double Sequencer::TrackStepPos(int trackIndex, double tickPos, int* lenOut, doub
     }
     *lenOut = std::max(1, t.useOwnLength ? t.length : p.masterLength);
     *ratioOut = 1.0;
-    if (t.type == TrackType::Chord && project_->chordBankOn) return tickPos - chordBaseTick_;   // the chord loop counts from its own launch
+    if (t.type == TrackType::Chord && project_->ChordBankOn(t.slotIndex)) return tickPos - Lane(t.slotIndex).baseTick;   // the chord loop counts from its own launch
     return tickPos;
 }
 
@@ -242,92 +234,94 @@ void Sequencer::ApplyRepeaterRequest(bool immediate, int tick) {
 // Switches the playing chord scene. On a tick boundary the old chord is simply due for
 // its release right now (FireTick's note-off logic below decides between releasing and
 // tying it into the new scene's first step); outside a tick it is released at once.
-void Sequencer::ApplyChordScene(int c, bool onBoundary) {
-    chordSceneCur_ = c;
+void Sequencer::ApplyChordScene(int c, bool onBoundary, int lane) {
+    ChordLane& L = Lane(lane);
+    L.sceneCur = c;
     if (onBoundary) {
-        chordBaseTick_ = globalTick_;
-        if (chordNoteOffScheduled_) chordNoteOffTick_ = 0;
-        if (perfOn_) PerfStop(0.0);
+        L.baseTick = globalTick_;
+        if (L.noteOffScheduled) L.noteOffTick = 0;
+        if (L.perfOn) PerfStop(lane, 0.0);
     } else {
-        chordBaseTick_ = playing_.load() ? globalTick_ + 1 : 0;
-        if (chordNoteOffScheduled_ || chordHeldCount_ > 0 || perfOn_) {
-            engine_->ChordNoteOff();
-            chordNoteOffScheduled_ = false;
-            chordHeldCount_ = 0;
-            perfOn_ = false;
+        L.baseTick = playing_.load() ? globalTick_ + 1 : 0;
+        if (L.noteOffScheduled || L.heldCount > 0 || L.perfOn) {
+            engine_->ChordNoteOff(lane);
+            L.ResetNotes();
         }
     }
 }
 
-void Sequencer::PerfStop(double at) {
+void Sequencer::PerfStop(int lane, double at) {
     RatchetEvent ev;
-    ev.isDrum = false; ev.isChordVoice = true; ev.chordVoice = -1; ev.chordOn = false;
+    ev.isDrum = false; ev.isChordVoice = true; ev.chordVoice = -1; ev.chordOn = false; ev.chordLane = static_cast<int8_t>(lane);
     ScheduleHit(at, ev);
-    perfOn_ = false;
+    Lane(lane).perfOn = false;
 }
 
-void Sequencer::PerfEmit() {
-    if (!perfOn_) return;
-    // the chord started perfStart_ steps into its first tick: tick j covers the chord's times [j - perfStart_, j + 1 - perfStart_)
-    const double lo = static_cast<double>(perfTick_) - perfStart_, hi = lo + 1.0;
-    ChordPerfEvents(perf_, lo, hi, [&](const ChordPerfEvent& e) {
+void Sequencer::PerfEmit(int lane) {
+    ChordLane& L = Lane(lane);
+    if (!L.perfOn) return;
+    // the chord started perfStart steps into its first tick: tick j covers the chord's times [j - perfStart, j + 1 - perfStart)
+    const double lo = static_cast<double>(L.perfTick) - L.perfStart, hi = lo + 1.0;
+    ChordPerfEvents(L.perf, lo, hi, [&](const ChordPerfEvent& e) {
         RatchetEvent ev;
-        ev.isDrum = false; ev.isChordVoice = true;
-        ev.chordVoice = e.voice; ev.chordOn = e.on; ev.synthNote = e.note; ev.velocity = perf_.velocity;
+        ev.isDrum = false; ev.isChordVoice = true; ev.chordLane = static_cast<int8_t>(lane);
+        ev.chordVoice = e.voice; ev.chordOn = e.on; ev.synthNote = e.note; ev.velocity = L.perf.velocity;
         ScheduleHit(e.at - lo, ev);
     });
-    ++perfTick_;
-    if (lo > perf_.span + 1.0) perfOn_ = false;   // every release is out
+    ++L.perfTick;
+    if (lo > L.perf.span + 1.0) L.perfOn = false;   // every release is out
 }
 
 // One chord starts: the plain way (one stack, held for lenSteps, ratchets, ties), or performed through the scene's PLAY layer.
-void Sequencer::StartChord(const Pattern& p, std::array<int8_t, 6> cNotes, int cCount, int lenSteps, float velocity, double off, int ratchet, bool slideFirst) {
+void Sequencer::StartChord(const Pattern& p, int lane, std::array<int8_t, 6> cNotes, int cCount, int lenSteps, float velocity, double off, int ratchet, bool slideFirst) {
+    ChordLane& L = Lane(lane);
     ratchet = std::clamp(ratchet, 1, 4);
     auto hitPos = [&](int k) { return off + static_cast<double>(k) * (1.0 - off) / static_cast<double>(ratchet); };
-    const ChordPlay& cpl = p.chordPlay;
+    const ChordPlay& cpl = ChordPlayOf(p, lane);
     if (!cpl.IsDefault() && ChordPlayIsHeldStack(cpl)) {
         // C2 (review of PR 46): STACK at gate 100 % with OCTAVES / SMOOTH VOICES is still one held chord: it goes the plain way with
         // the voiced notes, so a pad that spans the loop or a SLIDE chord ties instead of re-attacking, and ratchets still work
         ChordPlay one = cpl; one.octaves = 1;
         int8_t base[kMaxChordVoices], voiced[kMaxChordVoices];
-        const int baseN = ChordPerfVoice(cNotes.data(), cCount, one, perfPrev_.data(), perfPrevCount_, base);
+        const int baseN = ChordPerfVoice(cNotes.data(), cCount, one, L.perfPrev.data(), L.perfPrevCount, base);
         ChordPlay dbl = cpl; dbl.smooth = false;
         const int vn = ChordPerfVoice(base, baseN, dbl, nullptr, 0, voiced);
-        perfPrevCount_ = baseN;
-        for (int k = 0; k < baseN; ++k) perfPrev_[static_cast<size_t>(k)] = base[k];
+        L.perfPrevCount = baseN;
+        for (int k = 0; k < baseN; ++k) L.perfPrev[static_cast<size_t>(k)] = base[k];
         for (int k = 0; k < kMaxChordVoices; ++k) cNotes[static_cast<size_t>(k)] = k < vn ? voiced[k] : 60;
         cCount = vn;
     } else if (!cpl.IsDefault()) {
         // C2: the PLAY layer performs the chord over its length (ratchets are not used: RHYTHM is the way to re-strike)
-        if (chordNoteOffScheduled_ || chordHeldCount_ > 0 || perfOn_) PerfStop(off);
-        chordNoteOffScheduled_ = false;
-        chordHeldCount_ = 0;
-        ChordPerf& c = perf_;
+        if (L.noteOffScheduled || L.heldCount > 0 || L.perfOn) PerfStop(lane, off);
+        L.noteOffScheduled = false;
+        L.heldCount = 0;
+        ChordPerf& c = L.perf;
         c.play = cpl;
         ChordPlay one = cpl; one.octaves = 1;   // the chord as voiced (SMOOTH VOICES), without the OCTAVES copies: the chord "before" next time
         int8_t base[kMaxChordVoices];
-        const int baseN = ChordPerfVoice(cNotes.data(), cCount, one, perfPrev_.data(), perfPrevCount_, base);
+        const int baseN = ChordPerfVoice(cNotes.data(), cCount, one, L.perfPrev.data(), L.perfPrevCount, base);
         ChordPlay dbl = cpl; dbl.smooth = false;
         c.count = ChordPerfVoice(base, baseN, dbl, nullptr, 0, c.notes.data());
-        perfPrevCount_ = baseN;
-        for (int k = 0; k < baseN; ++k) perfPrev_[static_cast<size_t>(k)] = base[k];
+        L.perfPrevCount = baseN;
+        for (int k = 0; k < baseN; ++k) L.perfPrev[static_cast<size_t>(k)] = base[k];
         c.span = std::max(1, lenSteps);
         c.rate = ChordPerfRateSteps(cpl, p.stepsPerBeat);
         c.velocity = velocity;
-        c.strike = perfStrikes_++;
-        perfOn_ = true;
-        perfTick_ = 0;
-        perfStart_ = std::clamp(off, 0.0, 0.999);
-        PerfEmit();
+        c.strike = L.perfStrikes++;
+        L.perfOn = true;
+        L.perfTick = 0;
+        L.perfStart = std::clamp(off, 0.0, 0.999);
+        PerfEmit(lane);
         return;
     }
-    if (perfOn_) PerfStop(off);   // back to the plain chord: the performed one lets go first
-    chordHeldCount_ = cCount;
-    chordNoteOffTick_ = std::max(1, lenSteps);   // steps left until the release
-    chordNoteOffScheduled_ = true;
+    if (L.perfOn) PerfStop(lane, off);   // back to the plain chord: the performed one lets go first
+    L.heldCount = cCount;
+    L.noteOffTick = std::max(1, lenSteps);   // steps left until the release
+    L.noteOffScheduled = true;
     RatchetEvent ev;
     ev.isDrum = false;
     ev.isChord = true;
+    ev.chordLane = static_cast<int8_t>(lane);
     ev.chordNotes = cNotes;
     ev.chordCount = cCount;
     ev.velocity = velocity;
@@ -391,14 +385,14 @@ double Sequencer::FramesAhead(int tick, int ticks, int sampleRate) const {
 void Sequencer::FireTick(int tick) {
     SceneLock lock(patternMutex_, "Sequencer::FireTick");
     ApplyRepeaterRequest(false, tick);
-    // Queued chord-scene launch (see LaunchChordScene)
-    {
-        int pc = pendingChordScene_.load();
+    // Queued chord-scene launch (see LaunchChordScene), per chord lane
+    for (int l = 0; l < kNumChordTracks; ++l) {
+        const int pc = cl_[static_cast<size_t>(l)].pendingScene.load();
         if (pc >= 0) {
             const int q = LaunchQuantumTicks();
             if (tick % q == 0) {
-                pendingChordScene_.store(-1);
-                ApplyChordScene(pc, true);
+                cl_[static_cast<size_t>(l)].pendingScene.store(-1);
+                ApplyChordScene(pc, true, l);
             }
         }
     }
@@ -448,7 +442,8 @@ void Sequencer::FireTick(int tick) {
             }
         }
     }
-    bool perfDue = perfOn_;   // C2: the chord being performed goes on in this tick unless a new chord starts (see the chord branch)
+    bool perfDue[kNumChordTracks];   // C2: the chord being performed goes on in this tick unless a new chord starts (see the chord branch)
+    for (int l = 0; l < kNumChordTracks; ++l) perfDue[l] = cl_[static_cast<size_t>(l)].perfOn;
 
     // TIE detection: a step that (a) has SLIDE set, or (b) is as long as its
     // whole track loop (the "endless pad" case: one chord/note spanning the
@@ -459,7 +454,7 @@ void Sequencer::FireTick(int tick) {
     // legato "slide" (engines keep their envelopes running when the gate is
     // still open, see SubtractiveSynth::NoteOn).
     bool synthTie[kNumSynthTracks] = {};
-    bool chordTie = false;
+    bool chordTie[kNumChordTracks] = {};
     for (int i = kNumDrumTracks; i < kNumTracks; ++i) {
         const Track& tt = StepTrack(p, i);
         if (tt.type == TrackType::Sampler) continue;   // v44.50: a one-shot has no gate to tie
@@ -468,16 +463,19 @@ void Sequencer::FireTick(int tick) {
             continue;
         }
         int tlen = std::max(1, tt.useOwnLength ? tt.length : p.masterLength);
-        const Step& st = tt.steps[tt.type == TrackType::Chord ? ChordStepIndex(tick, tlen) : tick % tlen];
+        const Step& st = tt.steps[tt.type == TrackType::Chord ? ChordStepIndex(tick, tlen, tt.slotIndex) : tick % tlen];
         if (!st.active || st.probability < 100) continue;
         if (StepHasCond(st) && (StepCondUsesFill(st) || !StepCondPasses(st, StepPass(tt, tick, tlen), false))) continue;   // a step that sits this pass out ties nothing
         bool full = static_cast<int>(st.lengthSteps) >= tlen;
         if (!(st.slide || full)) continue;
         if (tt.type == TrackType::Chord) {
+            const int lane = tt.slotIndex == 1 ? 1 : 0;
+            const ChordLane& L = cl_[static_cast<size_t>(lane)];
+            const ChordPlay& cpl = ChordPlayOf(p, lane);
             int cc = st.chordSize;
-            if (chordLiveSlot_ >= 0 && chordLiveCount_ > 0) cc = chordLiveCount_;
-            if (!p.chordPlay.IsDefault()) cc = ChordPlayIsHeldStack(p.chordPlay) ? std::min(kMaxChordVoices, cc * std::clamp<int>(p.chordPlay.octaves, 1, 3)) : 0;   // C2: performed chords never tie
-            if (cc > 0 && cc == chordHeldCount_ && st.ratchet <= 1) chordTie = true;
+            if (L.liveSlot >= 0 && L.liveCount > 0) cc = L.liveCount;
+            if (!cpl.IsDefault()) cc = ChordPlayIsHeldStack(cpl) ? std::min(kMaxChordVoices, cc * std::clamp<int>(cpl.octaves, 1, 3)) : 0;   // C2: performed chords never tie
+            if (cc > 0 && cc == L.heldCount && st.ratchet <= 1) chordTie[lane] = true;
         } else if (tt.type != TrackType::Drum && st.ratchet <= 1) {
             if (tt.slotIndex >= 0 && tt.slotIndex < kNumSynthTracks) synthTie[tt.slotIndex] = true;
         }
@@ -488,7 +486,7 @@ void Sequencer::FireTick(int tick) {
     // whose off time "was in the past" hanging forever.
     for (int s = 0; s < kNumSynthTracks; ++s)
         if (synthNoteOffScheduled_[s] && synthNoteOffTick_[s] > 0) --synthNoteOffTick_[s];
-    if (chordNoteOffScheduled_ && chordNoteOffTick_ > 0) --chordNoteOffTick_;
+    for (ChordLane& L : cl_) if (L.noteOffScheduled && L.noteOffTick > 0) --L.noteOffTick;
 
     // Fire any scheduled synth note-offs first so a note-on landing on the
     // same tick (from a new step) takes over cleanly.
@@ -499,11 +497,12 @@ void Sequencer::FireTick(int tick) {
             synthNoteOffScheduled_[s] = false;
         }
     }
-    if (chordNoteOffScheduled_ && chordNoteOffTick_ <= 0) {
-        if (!chordTie) {
-            engine_->ChordNoteOff();
-            chordNoteOffScheduled_ = false;
-            chordHeldCount_ = 0;
+    for (int l = 0; l < kNumChordTracks; ++l) {
+        ChordLane& L = cl_[static_cast<size_t>(l)];
+        if (L.noteOffScheduled && L.noteOffTick <= 0 && !chordTie[l]) {
+            engine_->ChordNoteOff(l);
+            L.noteOffScheduled = false;
+            L.heldCount = 0;
         }
     }
 
@@ -675,24 +674,26 @@ void Sequencer::FireTick(int tick) {
 
     // C2: a chord clicked in CHORD LAB while the loop plays starts on the next beat (LAUNCH NOW: the next step) through the same performer,
     // and holds until the next chord of the loop: it stands in for the rest of the block it lands in.
-    bool liveNow = false;
-    if (liveQ_.load()) {
+    bool liveNow[kNumChordTracks] = {};
+    for (int l = 0; l < kNumChordTracks; ++l) {
+        ChordLane& L = cl_[static_cast<size_t>(l)];
+        if (!L.liveQ.load()) continue;
         const int q = launchQuant_.load() == 0 ? 1 : std::max(1, StepsPerBeat());
         if (tick % q == 0) {
-            liveQ_.store(false);
-            liveNow = true;
-            const Track& ct = StepTrack(p, kChordTrackIndex);
+            L.liveQ.store(false);
+            liveNow[l] = true;
+            const Track& ct = StepTrack(p, ChordTrackOfLane(l));
             const int len = std::max(1, ct.useOwnLength ? ct.length : p.masterLength);
-            const int idx = ChordStepIndex(tick, len);
+            const int idx = ChordStepIndex(tick, len, l);
             int span = len;
             for (int d = 1; d < len; ++d) {
                 const Step& st = ct.steps[static_cast<size_t>((idx + d) % len)];
                 if (st.active && st.chordSize > 0) { span = d; break; }
             }
-            perfDue = false;
-            StartChord(p, liveQNotes_, liveQCount_, span, liveQVel_, 0.0, 1, false);
-            liveStart_.store(idx); liveLen_.store(span); liveRecLen_.store(std::max(1, std::min(span, len - idx)));   // REC never writes past the loop end
-            liveSerial_.fetch_add(1);
+            perfDue[l] = false;
+            StartChord(p, l, L.liveQNotes, L.liveQCount, span, L.liveQVel, 0.0, 1, false);
+            L.liveStart.store(idx); L.liveLen.store(span); L.liveRecLen.store(std::max(1, std::min(span, len - idx)));   // REC never writes past the loop end
+            L.liveSerial.fetch_add(1);
         }
     }
 
@@ -748,7 +749,7 @@ void Sequencer::FireTick(int tick) {
 
         int len = t.useOwnLength ? t.length : p.masterLength;
         len = std::max(1, len);
-        int idx = t.type == TrackType::Chord ? ChordStepIndex(tick, len) : tick % len;
+        int idx = t.type == TrackType::Chord ? ChordStepIndex(tick, len, t.slotIndex) : tick % len;
         Step& step = t.steps[idx];
 
         // A drum hit that sits ahead of its own tick (negative nudge) was already handled by the lookahead at the end
@@ -795,12 +796,14 @@ void Sequencer::FireTick(int tick) {
             // chordSize==0 means "nothing to play" even though `active` is
             // true (see Step::chordSize's comment in Types.h) -- an empty
             // chord step stays silent rather than firing a phantom NoteOn.
+            const int lane = t.slotIndex == 1 ? 1 : 0;
+            const ChordLane& L = cl_[static_cast<size_t>(lane)];
             std::array<int8_t, 6> cNotes = step.chordNotes;
             int cCount = step.chordSize;
-            if (chordLiveSlot_ >= 0 && chordLiveCount_ > 0) { cNotes = chordLiveNotes_; cCount = chordLiveCount_; }
-            if (cCount == 0 || liveNow) continue;   // C2: a chord played live from CHORD LAB took this tick
-            perfDue = false;   // a new chord: the one being performed stops here
-            StartChord(p, cNotes, cCount, std::max(1, static_cast<int>(step.lengthSteps)), velocity, off, ratchet, step.slide || chordTie);
+            if (L.liveSlot >= 0 && L.liveCount > 0) { cNotes = L.liveNotes; cCount = L.liveCount; }
+            if (cCount == 0 || liveNow[lane]) continue;   // C2: a chord played live from CHORD LAB took this tick
+            perfDue[lane] = false;   // a new chord: the one being performed stops here
+            StartChord(p, lane, cNotes, cCount, std::max(1, static_cast<int>(step.lengthSteps)), velocity, off, ratchet, step.slide || chordTie[lane]);
         } else if (t.type == TrackType::Sampler) {
             // v44.50: ONE-SHOT: the note picks the pitch; a ratchet re-strikes it. Format 16: the step's length is the gate of the sampler's
             // ENV (SUSTAIN while it lasts, then RELEASE), counted from each hit to the end of the step's length; RELEASE END ignores it.
@@ -830,7 +833,7 @@ void Sequencer::FireTick(int tick) {
         }
     }
 
-    if (perfDue) PerfEmit();
+    for (int l = 0; l < kNumChordTracks; ++l) if (perfDue[l]) PerfEmit(l);
     LookaheadEarlyHits(tick);
 }
 
@@ -1179,9 +1182,12 @@ void Sequencer::AdvanceSongChain() {
     engine_->GetMixer().SyncFromPattern(project_->patterns[songPlayPattern_]);
     ApplySceneSound(songPlayPattern_);
     // The chain slot can carry a chord scene: the chords move with the arrangement.
-    if (project_->chordBankOn && step.chordScene >= 0 && step.chordScene < kNumChordScenes && step.chordScene != chordSceneCur_) {
-        pendingChordScene_.store(-1);
-        ApplyChordScene(step.chordScene, true);
+    for (int l = 0; l < kNumChordTracks; ++l) {   // CHORD 2: each chord lane follows its own field of the chain slot
+        const int cs = l == 1 ? step.chordScene2 : step.chordScene;
+        if (project_->ChordBankOn(l) && cs >= 0 && cs < kNumChordScenes && cs != cl_[static_cast<size_t>(l)].sceneCur) {
+            cl_[static_cast<size_t>(l)].pendingScene.store(-1);
+            ApplyChordScene(cs, true, l);
+        }
     }
 }
 
@@ -1194,14 +1200,14 @@ void Sequencer::FireRatchetEvent(const RatchetEvent& ev) {
     } else if (ev.isSampler) {
         engine_->SamplerNoteOn(ev.synthNote, ev.velocity, ev.gateFrames);
     } else if (ev.isChordVoice) {
-        if (ev.chordVoice < 0) engine_->ChordNoteOff();
-        else if (ev.chordOn) engine_->ChordVoiceOn(ev.chordVoice, ev.synthNote, ev.velocity, false);
-        else engine_->ChordVoiceOff(ev.chordVoice);
+        if (ev.chordVoice < 0) engine_->ChordNoteOff(ev.chordLane);
+        else if (ev.chordOn) engine_->ChordVoiceOn(ev.chordVoice, ev.synthNote, ev.velocity, false, ev.chordLane);
+        else engine_->ChordVoiceOff(ev.chordVoice, ev.chordLane);
     } else if (ev.isChord) {
         // Re-strike the same chord tones -- retriggers all voices' envelopes
         // together, same "audibly distinct hits, not one sustained note"
         // reasoning as the synth branch below.
-        engine_->ChordNoteOn(ev.chordNotes.data(), ev.chordCount, ev.velocity, ev.slide);
+        engine_->ChordNoteOn(ev.chordNotes.data(), ev.chordCount, ev.velocity, ev.slide, ev.chordLane);
     } else {
         // Re-strike the same note -- retriggers the voice's envelope, which
         // is what makes consecutive hits from the same mono synth voice
@@ -1333,7 +1339,7 @@ void Sequencer::RenderAndAdvance(float* out, int numFrames, int sampleRate) {
                 // manual mid-bar scene switch which deliberately keeps
                 // playing from wherever the tick counter already was.
                 globalTick_ = 0;
-                chordBaseTick_ = 0;
+                for (ChordLane& L : cl_) L.baseTick = 0;
                 sceneBaseTick_ = 0;
             }
             FireTick(globalTick_);

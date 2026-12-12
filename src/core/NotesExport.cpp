@@ -202,6 +202,13 @@ bool ExportPatternNotesText(const Pattern& pattern, const std::string& path) {
         AppendSingleTrackGrid(out, "CHORD     ", EffectiveLength(*t, pattern), t->useOwnLength,
                                [t](int idx) { return CellFor(*t, idx); }, 15);
     }
+    {   // CHORD 2: only when it has notes, so an export without it stays as it was
+        const Track* t = &pattern.tracks[kChord2TrackIndex];
+        bool any = false;
+        for (const Step& st : t->steps) if (st.active && st.chordSize > 0) { any = true; break; }
+        if (any) AppendSingleTrackGrid(out, "CHORD 2   ", EffectiveLength(*t, pattern), t->useOwnLength,
+                                       [t](int idx) { return CellFor(*t, idx); }, 15);
+    }
 
     std::ofstream f(path, std::ios::trunc);
     if (!f.is_open()) return false;
@@ -235,10 +242,12 @@ bool ExportMidiCaptureText(const MidiCapture& capture, float bpm, const std::str
 
     std::vector<std::string> drumCells[kNumDrumTracks];
     std::vector<std::string> synthCells[kNumSynthTracks];
-    std::vector<std::string> chordCells;
+    std::vector<std::string> chordCells, chord2Cells;
+    bool anyChord2 = false;
     for (int i = 0; i < kNumDrumTracks; ++i) drumCells[i].assign(static_cast<size_t>(totalSteps), "---");
     for (int i = 0; i < kNumSynthTracks; ++i) synthCells[i].assign(static_cast<size_t>(totalSteps), "---");
     chordCells.assign(static_cast<size_t>(totalSteps), "---");
+    chord2Cells.assign(static_cast<size_t>(totalSteps), "---");
 
     for (const auto& e : events) {
         int idx = static_cast<int>(std::lround(e.timeSeconds / secondsPerStep));
@@ -252,7 +261,7 @@ bool ExportMidiCaptureText(const MidiCapture& capture, float bpm, const std::str
                 if (i > 0) cell += "+";
                 cell += TrackerNoteName(e.notes[i]);
             }
-            if (!cell.empty()) chordCells[sidx] = cell;
+            if (!cell.empty()) { (e.chordLane == 1 ? chord2Cells : chordCells)[sidx] = cell; if (e.chordLane == 1) anyChord2 = true; }
         } else if (e.synthIndex >= 0 && e.synthIndex < kNumSynthTracks && e.noteCount > 0) {
             synthCells[e.synthIndex][sidx] = TrackerNoteName(e.notes[0]);
         }
@@ -284,6 +293,8 @@ bool ExportMidiCaptureText(const MidiCapture& capture, float bpm, const std::str
     }
     AppendSingleTrackGrid(out, "CHORD     ", totalSteps, false,
                            [&chordCells](int idx) { return chordCells[static_cast<size_t>(idx)]; }, 15);
+    if (anyChord2) AppendSingleTrackGrid(out, "CHORD 2   ", totalSteps, false,
+                                         [&chord2Cells](int idx) { return chord2Cells[static_cast<size_t>(idx)]; }, 15);
 
     std::ofstream f(path, std::ios::trunc);
     if (!f.is_open()) return false;
@@ -359,7 +370,7 @@ bool ExportMidiCaptureSmf(const MidiCapture& capture, float bpm, const std::stri
     const uint32_t noteLen = kPpq / 4; // one 16th-note step
 
     static const uint8_t kDrumNote[kNumDrumTracks] = {36, 38, 39, 42, 46, 56};
-    std::vector<MidiEv> drums, synths[kNumSynthTracks], chord;
+    std::vector<MidiEv> drums, synths[kNumSynthTracks], chord, chord2;
     for (const auto& e : events) {
         uint32_t on = toTick(e.timeSeconds);
         if (e.isDrum) {
@@ -369,8 +380,13 @@ bool ExportMidiCaptureSmf(const MidiCapture& capture, float bpm, const std::stri
         } else if (e.isChord) {
             for (int i = 0; i < e.noteCount && i < kMaxChordVoices; ++i) {
                 uint8_t n = static_cast<uint8_t>(std::clamp<int>(e.notes[i], 0, 127));
-                chord.push_back({on, 1, 0x94, n, 90});
-                chord.push_back({on + noteLen, 0, 0x84, n, 0});
+                if (e.chordLane == 1) {   // CHORD 2 on MIDI channel 6
+                    chord2.push_back({on, 1, 0x95, n, 90});
+                    chord2.push_back({on + noteLen, 0, 0x85, n, 0});
+                } else {
+                    chord.push_back({on, 1, 0x94, n, 90});
+                    chord.push_back({on + noteLen, 0, 0x84, n, 0});
+                }
             }
         } else if (e.synthIndex >= 0 && e.synthIndex < kNumSynthTracks && e.noteCount > 0) {
             uint8_t ch = static_cast<uint8_t>(e.synthIndex);
@@ -384,13 +400,14 @@ bool ExportMidiCaptureSmf(const MidiCapture& capture, float bpm, const std::stri
     file.push_back('M'); file.push_back('T'); file.push_back('h'); file.push_back('d');
     Put32(file, 6);
     Put16(file, 1);
-    Put16(file, static_cast<uint16_t>(3 + kNumSynthTracks)); // tempo + drums + synths + chord
+    Put16(file, static_cast<uint16_t>(3 + kNumSynthTracks + (chord2.empty() ? 0 : 1))); // tempo + drums + synths + chord (+ chord 2 when it played)
     Put16(file, kPpq);
     AppendTrack(file, {}, "TR-Brick capture", true, static_cast<uint32_t>(60000000.0 / safeBpm));
     AppendTrack(file, drums, "Drums", false, 0);
     static const char* kSynthTrackNames[kNumSynthTracks] = {"Bass", "Synth 2", "Synth 3"};
     for (int i = 0; i < kNumSynthTracks; ++i) AppendTrack(file, synths[i], kSynthTrackNames[i], false, 0);
     AppendTrack(file, chord, "Chord", false, 0);
+    if (!chord2.empty()) AppendTrack(file, chord2, "Chord 2", false, 0);
 
     std::ofstream f(path, std::ios::binary);
     if (!f) return false;

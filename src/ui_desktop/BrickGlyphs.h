@@ -117,7 +117,7 @@ inline void DrawGlyph(ImDrawList* dl, Glyph g, ImVec2 centre, float size, ImU32 
 
 // The eleven instruments (global track index: Kick, Snare, Clap, C.Hat, O.Hat, Perc, Bass, Syn 2, Syn 3, Chord, Sampler), same 24 x 24 box.
 inline const char* InstrumentName(int t) {
-    static const char* k[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL"};
+    static const char* k[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL", "CHRD2"};
     return k[std::clamp(t, 0, kNumTracks - 1)];
 }
 inline void DrawInstrumentGlyph(ImDrawList* dl, int track, ImVec2 centre, float size, ImU32 col) {

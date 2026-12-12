@@ -8,7 +8,7 @@
 namespace t8 {
 
 inline float SceneEnergy(const Pattern& p, uint16_t muteMask) {
-    static const float kWeight[kNumTracks] = {3.0f, 1.5f, 1.2f, 1.5f, 0.8f, 1.0f, 3.0f, 1.5f, 1.5f, 1.5f, 1.2f};
+    static const float kWeight[kNumTracks] = {3.0f, 1.5f, 1.2f, 1.5f, 0.8f, 1.0f, 3.0f, 1.5f, 1.5f, 1.5f, 1.2f, 1.5f};
     float sum = 0.0f, tot = 0.0f;
     for (int i = 0; i < kNumTracks; ++i) {
         tot += kWeight[i];

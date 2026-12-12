@@ -28,12 +28,24 @@ constexpr int kNumSynthTracks  = 3;
 // chord/pad voice covers the overwhelming majority of groovebox use, and
 // keeping this a single fixed slot (like the drum slots) avoids a second
 // dynamic-count UI surface on top of the 3 synth tracks'.
-constexpr int kNumChordTracks  = 1;
-// v44.50: the SAMPLER is the 11th track, placed LAST so every older index (0..9) and every older project stays as it was.
+// CHORD 2 (2026-12): a second chord track, a full copy of the first (own sound, PLAY layer, chord loop and chord bank). It is the
+// 12th track, stored AFTER the sampler (index 11) so every older index (0..10) and every older project stays as it was; the UI
+// shows it right after CHORD (see kTrackOrder).
+constexpr int kNumChordTracks  = 2;
+// v44.50: the SAMPLER is the 11th track, placed after the first chord so every older index (0..9) and every older project stays as it was.
 constexpr int kNumSamplerTracks = 1;
-constexpr int kNumTracks       = kNumDrumTracks + kNumSynthTracks + kNumChordTracks + kNumSamplerTracks; // 11
+constexpr int kNumTracks       = kNumDrumTracks + kNumSynthTracks + kNumChordTracks + kNumSamplerTracks; // 12
 constexpr int kChordTrackIndex = kNumDrumTracks + kNumSynthTracks;   // 9
 constexpr int kSamplerTrackIndex = kChordTrackIndex + 1;             // 10
+constexpr int kChord2TrackIndex = kSamplerTrackIndex + 1;            // 11
+// Chord tracks by "lane": lane 0 = CHORD (track 9), lane 1 = CHORD 2 (track 11). -1 / track -1 for anything else.
+inline constexpr int ChordTrackOfLane(int lane) { return lane == 1 ? kChord2TrackIndex : kChordTrackIndex; }
+inline constexpr int ChordLaneOfTrack(int track) { return track == kChordTrackIndex ? 0 : track == kChord2TrackIndex ? 1 : -1; }
+inline constexpr bool IsChordTrackIndex(int track) { return ChordLaneOfTrack(track) >= 0; }
+// The order the instruments are shown in (lists, mixer, menus): CHORD 2 right after CHORD, the sampler last.
+constexpr int kTrackOrder[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10};
+// Where track `t` sits in kTrackOrder (its place on screen).
+inline constexpr int TrackDisplayPos(int t) { return t == kChord2TrackIndex ? 10 : t == kSamplerTrackIndex ? 11 : t; }
 // v44.22 (S1a): two kinds of scene slots share one array. The first kNumLiveScenes are the LIVE scenes (the jam sketch pad,
 // like a TR-8 pattern bank). The next kNumBrickSlots are hidden slots, one per brick of the track: THROW copies the scene
 // into a free brick slot, so a brick keeps its own notes and later edits of the LIVE scene do not change it.
@@ -804,6 +816,10 @@ struct Pattern {
     int8_t chordsKey = -1;
     int8_t chordsScale = -1;
     ChordPlay chordPlay;         // C2: how the chord track of this scene is played (the PLAY layer)
+    // CHORD 2: the same three for the second chord track (format 24)
+    int8_t chords2Key = -1;
+    int8_t chords2Scale = -1;
+    ChordPlay chord2Play;
     // v44.5 arrangement habits of the scene: its role (a tag) and the fill it usually ends with.
     SceneRole role = SceneRole::None;
     FillRule fill;
@@ -816,6 +832,7 @@ struct Pattern {
     // (kitFolder empty = the project's kit, Project::kitFolder). Drum tune / decay already live in the tracks.
     std::array<SynthPatch, kNumSynthTracks> synthPatches{};
     SynthPatch chordPatch;
+    SynthPatch chord2Patch;      // CHORD 2 (format 24)
     SamplerPatch samplerPatch;   // v44.50: the sample of the sampler track and how it plays
     KickSynthSettings kick;
     std::string kitFolder;
@@ -826,6 +843,15 @@ struct Pattern {
 
     Pattern();
 };
+// The per-scene chord data of chord lane 0 (CHORD) or 1 (CHORD 2).
+inline SynthPatch& ChordPatchOf(Pattern& p, int lane) { return lane == 1 ? p.chord2Patch : p.chordPatch; }
+inline const SynthPatch& ChordPatchOf(const Pattern& p, int lane) { return lane == 1 ? p.chord2Patch : p.chordPatch; }
+inline ChordPlay& ChordPlayOf(Pattern& p, int lane) { return lane == 1 ? p.chord2Play : p.chordPlay; }
+inline const ChordPlay& ChordPlayOf(const Pattern& p, int lane) { return lane == 1 ? p.chord2Play : p.chordPlay; }
+inline int8_t& ChordsKeyOf(Pattern& p, int lane) { return lane == 1 ? p.chords2Key : p.chordsKey; }
+inline int8_t& ChordsScaleOf(Pattern& p, int lane) { return lane == 1 ? p.chords2Scale : p.chordsScale; }
+inline int ChordsKeyOf(const Pattern& p, int lane) { return lane == 1 ? p.chords2Key : p.chordsKey; }
+inline int ChordsScaleOf(const Pattern& p, int lane) { return lane == 1 ? p.chords2Scale : p.chordsScale; }
 
 // Which of the 16 groove positions (sixteenth notes of the bar) a tick belongs to.
 // ---- Lengths in musical time (v44.4) -------------------------------------------------------------------------------------
@@ -935,6 +961,7 @@ struct ChordScene {
     int8_t key = -1;             // key / scale this progression was written in (-1 unknown)
     int8_t scale = -1;
     ChordScene();
+    explicit ChordScene(int lane);   // lane 1 = a scene of the CHORD 2 bank (its track's slotIndex is 1)
 };
 
 // ---- Song/chain mode ------------------------------------------------------
@@ -959,6 +986,7 @@ struct ChainStep {
     int patternIndex = 0; // 0..kNumPatterns-1, which pattern bank to play
     int repeats = 1;      // 1..99, how many full loops of it before advancing
     int chordScene = -1;  // -1 = leave the chord bank alone, 0..7 = switch the chord bank to this scene when this step starts
+    int chordScene2 = -1; // CHORD 2: the same for the bank of the second chord track (format 24)
     // v44.5: overlays on the scene, none of them changes its steps.
     uint16_t muteMask = 0;                  // bit i = track i is silent while this step plays (see ArrangeTypes.h)
     FillMode fillMode = FillMode::Scene;    // the scene's own fill / no fill / the rule below

@@ -87,6 +87,22 @@ struct ProjectHead {
     bool chordBankOn = false;
     int chordSceneEdit = 0;
     std::array<ChordScene, kNumChordScenes> chordScenes{};
+    // CHORD 2 (format 24): the same bank for the second chord track, its own on / off and its own scene being edited.
+    bool chordBankOn2 = false;
+    int chordSceneEdit2 = 0;
+    std::array<ChordScene, kNumChordScenes> chordScenes2 = MakeChordScenes(1);
+    static std::array<ChordScene, kNumChordScenes> MakeChordScenes(int lane) {
+        std::array<ChordScene, kNumChordScenes> a;
+        for (ChordScene& c : a) c = ChordScene(lane);
+        return a;
+    }
+    // The bank of chord lane 0 (CHORD) or 1 (CHORD 2).
+    bool& ChordBankOn(int lane) { return lane == 1 ? chordBankOn2 : chordBankOn; }
+    bool ChordBankOn(int lane) const { return lane == 1 ? chordBankOn2 : chordBankOn; }
+    int& ChordSceneEdit(int lane) { return lane == 1 ? chordSceneEdit2 : chordSceneEdit; }
+    int ChordSceneEdit(int lane) const { return lane == 1 ? chordSceneEdit2 : chordSceneEdit; }
+    std::array<ChordScene, kNumChordScenes>& ChordScenes(int lane) { return lane == 1 ? chordScenes2 : chordScenes; }
+    const std::array<ChordScene, kNumChordScenes>& ChordScenes(int lane) const { return lane == 1 ? chordScenes2 : chordScenes; }
     int randomizerKeyRoot = 0;
     int randomizerScale = 1;
     // v44.3: which octaves the melodic randomizers may use, per part (BASS, SYNTH 2, SYNTH 3): bit n = octave n (C0..B7).
