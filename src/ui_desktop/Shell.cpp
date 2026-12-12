@@ -43,6 +43,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
     HandleShortcuts(app);
     app.RunPasteRequest();   // C4b (e): a paste from the track menu, outside the scene lock
     app.TickKeyFollow();
+    app.SetChordLaneFromTrack(app.seqCursorTrack);   // CHORD 2: the chord tools (CHORD LAB, the bank, ...) follow the chord track you picked
     app.DeckSync();   // LIVE decks: deck A follows the player, deck B moves on after GO
     app.TickTransport();
     app.RefreshChordLive();

@@ -37,6 +37,7 @@ inline ImU32 TrackColor(int trackIndex) {
         IM_COL32(196, 232, 104, 255),   // Synth3    lime
         IM_COL32(178, 140, 242, 255),   // Chord     violet
         IM_COL32(252, 150, 70, 255),    // Sampler   orange (a recording, warmer than the greens)
+        IM_COL32(226, 120, 222, 255),   // Chord2    magenta (the second chord, next to the violet one)
     };
     if (trackIndex < 0 || trackIndex >= kNumTracks) return vis::kAccent;
     return kCols[trackIndex];

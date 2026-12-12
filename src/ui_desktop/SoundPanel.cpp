@@ -17,7 +17,7 @@ int EditedBrickSlot(const AppState& app) {
     const int s = app.project.currentPattern;
     return AppState::IsBrickSlot(s) && app.SlotInUse(s) ? s : -1;
 }
-const char* const kPartLong[kNumTracks] = {"KICK", "SNARE", "CLAP", "CLOSED HAT", "OPEN HAT", "PERC", "BASS", "SYNTH 2", "SYNTH 3", "CHORD", "SAMPLER"};
+const char* const kPartLong[kNumTracks] = {"KICK", "SNARE", "CLAP", "CLOSED HAT", "OPEN HAT", "PERC", "BASS", "SYNTH 2", "SYNTH 3", "CHORD", "SAMPLER", "CHORD 2"};
 }
 
 void SoundPanel::DrawModeRow(AppState& app) {

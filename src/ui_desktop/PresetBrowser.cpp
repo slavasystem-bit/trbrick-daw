@@ -143,7 +143,8 @@ void PresetBrowser::Audition(AppState& app, const Item& it) {
     const bool chord = IsChordTrack(ti_);
     if (chord) {
         const int8_t notes[3] = {static_cast<int8_t>(it.category == "BASS" ? 36 : 57), static_cast<int8_t>(it.category == "BASS" ? 43 : 60), static_cast<int8_t>(it.category == "BASS" ? 48 : 64)};
-        app.engine.ChordNoteOn(notes, 3, 0.85f, false);
+        auditionLane_ = ChordLaneOfTrack(ti_);
+        app.engine.ChordNoteOn(notes, 3, 0.85f, false, auditionLane_);
         auditionChord_ = true;
     } else {
         const int slot = SynthSlotForTrack(ti_);
@@ -155,7 +156,7 @@ void PresetBrowser::Audition(AppState& app, const Item& it) {
 
 void PresetBrowser::StopAudition(AppState& app) {
     if (offAt_ <= 0.0) return;
-    if (auditionChord_) app.engine.ChordNoteOff(); else app.engine.SynthNoteOff(auditionSlot_);
+    if (auditionChord_) app.engine.ChordNoteOff(auditionLane_); else app.engine.SynthNoteOff(auditionSlot_);
     offAt_ = 0.0;
 }
 
@@ -179,7 +180,7 @@ void PresetBrowser::Draw(AppState& app, int curIdx, const ApplyFn& apply) {
     ImGui::PopStyleVar();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool chord = IsChordTrack(ti_);
-    std::string title = chord ? "CHORD SOUND PRESETS" : ("SYNTH " + std::to_string(SynthSlotForTrack(ti_) + 1) + " PRESETS");
+    std::string title = chord ? (ChordLaneOfTrack(ti_) == 1 ? "CHORD 2 SOUND PRESETS" : "CHORD SOUND PRESETS") : ("SYNTH " + std::to_string(SynthSlotForTrack(ti_) + 1) + " PRESETS");
 
     // ---- top bar: title, search, tag chips ----
     ImGui::TextColored(vis::kHeadingV, "%s", title.c_str());

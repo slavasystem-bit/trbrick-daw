@@ -41,10 +41,10 @@ Pattern::Pattern() {
         // give the synth tracks a sparse default so a fresh project isn't silent noise
     }
     for (int i = 0; i < kNumChordTracks; ++i) {
-        int idx = kNumDrumTracks + kNumSynthTracks + i;
+        const int idx = ChordTrackOfLane(i);   // CHORD 2 sits after the sampler (index 11)
         tracks[idx].type = TrackType::Chord;
         tracks[idx].slotIndex = i;
-        tracks[idx].name = "Chord";
+        tracks[idx].name = i == 0 ? "Chord" : "Chord2";
         tracks[idx].volume = 0.60f;
         // starts empty (no steps active) -- the Chords tab is how you
         // actually put a progression here, same "starts silent, tab fills
@@ -59,10 +59,11 @@ Pattern::Pattern() {
     }
 }
 
-ChordScene::ChordScene() {
+ChordScene::ChordScene() : ChordScene(0) {}
+ChordScene::ChordScene(int lane) {
     track.type = TrackType::Chord;
-    track.slotIndex = 0;
-    track.name = "Chord";
+    track.slotIndex = lane == 1 ? 1 : 0;
+    track.name = lane == 1 ? "Chord2" : "Chord";
 }
 
 } // namespace t8

@@ -177,25 +177,28 @@ void AudioEngine::SamplerSetTempo(double bpm) {   // v44.53: also the tempo of t
     std::lock_guard<std::mutex> lock(mutex_);
     sampler_.SetTempo(bpm);
     for (SynthVoice& v : synths_) v.SetTempo(bpm);
-    chordVoice_.SetTempo(bpm);
-    auditionVoice_.SetTempo(bpm);   // review of #105: a chord held on the keys follows a tempo change too
+    for (ChordVoice& v : chordVoices_) v.SetTempo(bpm);
+    for (ChordVoice& v : auditionVoices_) v.SetTempo(bpm);   // review of #105: a chord held on the keys follows a tempo change too
     sampleTempo_ = bpm;
 }
 void AudioEngine::SynthSampleSet(int slot, const SamplePtr& sample) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (slot >= 0 && slot < kNumSynthTracks) { synths_[static_cast<size_t>(slot)].SetSample(sample); synths_[static_cast<size_t>(slot)].SetTempo(sampleTempo_); }
-    else if (slot == kNumSynthTracks) { chordVoice_.SetSample(sample); chordVoice_.SetTempo(sampleTempo_); }
+    else if (slot >= kNumSynthTracks && slot < kNumSynthTracks + kNumChordTracks) {   // the chord lanes
+        ChordVoice& cv = chordVoices_[static_cast<size_t>(slot - kNumSynthTracks)];
+        cv.SetSample(sample); cv.SetTempo(sampleTempo_);
+    }
 }
 SamplePtr AudioEngine::SynthSampleCurrent(int slot) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (slot >= 0 && slot < kNumSynthTracks) return synths_[static_cast<size_t>(slot)].Sample();
-    if (slot == kNumSynthTracks) return chordVoice_.Sample();
+    if (slot >= kNumSynthTracks && slot < kNumSynthTracks + kNumChordTracks) return chordVoices_[static_cast<size_t>(slot - kNumSynthTracks)].Sample();
     return nullptr;
 }
 void AudioEngine::SynthPatchSet(int slot, const SynthPatch& patch) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (slot >= 0 && slot < kNumSynthTracks) synths_[static_cast<size_t>(slot)].SetPatch(patch);
-    else if (slot == kNumSynthTracks) chordVoice_.SetPatch(patch);
+    else if (slot >= kNumSynthTracks && slot < kNumSynthTracks + kNumChordTracks) chordVoices_[static_cast<size_t>(slot - kNumSynthTracks)].SetPatch(patch);
 }
 void AudioEngine::SamplerLoopRestart() { std::lock_guard<std::mutex> lock(mutex_); sampler_.LoopRestart(sampleRate_); }
 void AudioEngine::SamplerLoopPreview() { std::lock_guard<std::mutex> lock(mutex_); sampler_.LoopPreview(sampleRate_); }
@@ -232,45 +235,49 @@ void AudioEngine::SynthNoteOff(int synthIndex) {
     synths_[synthIndex].NoteOff();
 }
 
-void AudioEngine::ChordNoteOn(const int8_t* notes, int count, float velocity, bool slide) {
+namespace { inline size_t LaneIx(int lane) { return lane == 1 ? 1u : 0u; } }
+
+void AudioEngine::ChordNoteOn(const int8_t* notes, int count, float velocity, bool slide, int lane) {
     std::lock_guard<std::mutex> lock(mutex_);
-    chordVoice_.NoteOn(notes, count, velocity, slide);
-    capture_.LogChord(notes, count);
-    if (!slide && count > 0) PumpSourceHit(kChordTrackIndex);
+    chordVoices_[LaneIx(lane)].NoteOn(notes, count, velocity, slide);
+    capture_.LogChord(notes, count, lane);
+    if (!slide && count > 0) PumpSourceHit(ChordTrackOfLane(lane));
 }
 
-void AudioEngine::ChordNoteOff() {
+void AudioEngine::ChordNoteOff(int lane) {
     std::lock_guard<std::mutex> lock(mutex_);
-    chordVoice_.NoteOff();
+    chordVoices_[LaneIx(lane)].NoteOff();
 }
 
-void AudioEngine::ChordVoiceOn(int v, int8_t note, float velocity, bool slide) {
+void AudioEngine::ChordVoiceOn(int v, int8_t note, float velocity, bool slide, int lane) {
     std::lock_guard<std::mutex> lock(mutex_);
-    chordVoice_.NoteOnVoice(v, note, velocity, slide);
-    capture_.LogChord(&note, 1);
-    if (!slide) PumpSourceHit(kChordTrackIndex);
+    chordVoices_[LaneIx(lane)].NoteOnVoice(v, note, velocity, slide);
+    capture_.LogChord(&note, 1, lane);
+    if (!slide) PumpSourceHit(ChordTrackOfLane(lane));
 }
 
-void AudioEngine::ChordVoiceOff(int v) {
+void AudioEngine::ChordVoiceOff(int v, int lane) {
     std::lock_guard<std::mutex> lock(mutex_);
-    chordVoice_.NoteOffVoice(v);
+    chordVoices_[LaneIx(lane)].NoteOffVoice(v);
 }
 
-void AudioEngine::ChordAuditionOn(const int8_t* notes, int count, float velocity) {
+void AudioEngine::ChordAuditionOn(const int8_t* notes, int count, float velocity, int lane) {
     // Review of #105: the audition voice can hold the last reference to its old sample (a retired KEY copy, the chord left SAMPLE or
     // switched files). `old` keeps it alive until after the unlock, so a large sample is never freed while Render waits for mutex_.
     SamplePtr old;
     std::lock_guard<std::mutex> lock(mutex_);
-    auditionVoice_.SetPatch(chordVoice_.Patch());   // the sound of the chord track as it is now
+    ChordVoice& au = auditionVoices_[LaneIx(lane)];
+    const ChordVoice& cv = chordVoices_[LaneIx(lane)];
+    au.SetPatch(cv.Patch());   // the sound of the chord track as it is now
     // review of #103: also its SAMPLE engine's sample and tempo (else a chord from the keys on SAMPLE had no sample: silent).
-    if (auditionVoice_.Sample() != chordVoice_.Sample()) { old = auditionVoice_.Sample(); auditionVoice_.SetSample(chordVoice_.Sample()); }
-    auditionVoice_.SetTempo(sampleTempo_);
-    auditionVoice_.NoteOn(notes, count, velocity, false);
+    if (au.Sample() != cv.Sample()) { old = au.Sample(); au.SetSample(cv.Sample()); }
+    au.SetTempo(sampleTempo_);
+    au.NoteOn(notes, count, velocity, false);
 }   // the lock goes first (declared last), then `old`
 
-void AudioEngine::ChordAuditionOff() {
+void AudioEngine::ChordAuditionOff(int lane) {
     std::lock_guard<std::mutex> lock(mutex_);
-    auditionVoice_.NoteOff();
+    for (int l = 0; l < kNumChordTracks; ++l) if (lane < 0 || lane == l) auditionVoices_[static_cast<size_t>(l)].NoteOff();
 }
 
 static_assert(std::is_trivially_copyable<SynthPatch>::value, "the audition voice copies SynthPatch on the audio thread");
@@ -279,8 +286,11 @@ void AudioEngine::Render(float* out, int numFrames, double samplesPerStep) {
     // A chord played on the keys (the audition voice) follows the chord track's sound while it holds: a knob turned during the
     // chord is heard at once, not only from the next chord (Mac test with the Launchkey, 2026-12-07). SynthPatch is plain data:
     // the compare and the copy allocate nothing.
-    if (auditionVoice_.IsActive() && std::memcmp(&auditionVoice_.Patch(), &chordVoice_.Patch(), sizeof(SynthPatch)) != 0)
-        auditionVoice_.SetPatch(chordVoice_.Patch());
+    for (int l = 0; l < kNumChordTracks; ++l) {
+        ChordVoice& au = auditionVoices_[static_cast<size_t>(l)];
+        const ChordVoice& cv = chordVoices_[static_cast<size_t>(l)];
+        if (au.IsActive() && std::memcmp(&au.Patch(), &cv.Patch(), sizeof(SynthPatch)) != 0) au.SetPatch(cv.Patch());
+    }
     // Advance the capture clock by exactly this block's frame count BEFORE
     // returning -- Sequencer::RenderAndAdvance renders each chunk up to the
     // next trigger boundary and only THEN fires the tick/ratchet that
@@ -371,19 +381,22 @@ void AudioEngine::Render(float* out, int numFrames, double samplesPerStep) {
 
     // 1 dedicated Chord track (Phase 6) -- same IsActive()-gated pattern as
     // the synth loop just above, one slot past the 3 synth tracks.
-    {
-        int trackIndex = kNumDrumTracks + kNumSynthTracks;
-        const bool audition = auditionVoice_.IsActive();
-        if (!chordVoice_.IsActive() && !audition) {
+    // CHORD 2: the same for the second chord track (track 11), rendered here too so both chords sit together before the sampler.
+    for (int lane = 0; lane < kNumChordTracks; ++lane) {
+        const int trackIndex = ChordTrackOfLane(lane);
+        ChordVoice& chordVoice = chordVoices_[static_cast<size_t>(lane)];
+        ChordVoice& auditionVoice = auditionVoices_[static_cast<size_t>(lane)];
+        const bool audition = auditionVoice.IsActive();
+        if (!chordVoice.IsActive() && !audition) {
             mixer_.tracks[trackIndex].peak.store(mixer_.tracks[trackIndex].peak.load() * 0.9f);
             PumpSkip(trackIndex, numFrames);
         } else {
             std::memset(dry, 0, sizeof(float) * needed);
-            chordVoice_.SetMod(mixer_.ParamOff(trackIndex, AutoParam::Cutoff) * AutoParamScale(5), mixer_.ParamOff(trackIndex, AutoParam::Resonance) * AutoParamScale(6));   // v44.38
-            chordVoice_.Render(dry, numFrames, sampleRate_);
+            chordVoice.SetMod(mixer_.ParamOff(trackIndex, AutoParam::Cutoff) * AutoParamScale(5), mixer_.ParamOff(trackIndex, AutoParam::Resonance) * AutoParamScale(6));   // v44.38
+            chordVoice.Render(dry, numFrames, sampleRate_);
             if (audition) {   // review of #103: the LIVE parameter rows (filter offsets) reach the chord from the keys too
-                auditionVoice_.SetMod(mixer_.ParamOff(trackIndex, AutoParam::Cutoff) * AutoParamScale(5), mixer_.ParamOff(trackIndex, AutoParam::Resonance) * AutoParamScale(6));
-                auditionVoice_.Render(dry, numFrames, sampleRate_);
+                auditionVoice.SetMod(mixer_.ParamOff(trackIndex, AutoParam::Cutoff) * AutoParamScale(5), mixer_.ParamOff(trackIndex, AutoParam::Resonance) * AutoParamScale(6));
+                auditionVoice.Render(dry, numFrames, sampleRate_);
             }
             PumpApply(trackIndex, dry, numFrames);
             auto& ts = mixer_.tracks[trackIndex];

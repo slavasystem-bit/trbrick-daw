@@ -32,6 +32,7 @@ struct CapturedEvent {
     DrumSlot drumSlot = DrumSlot::Kick;
     bool isChord = false;
     int synthIndex = -1;      // 0..kNumSynthTracks-1 for a synth note
+    int chordLane = 0;        // for a chord: 0 = CHORD, 1 = CHORD 2
     int8_t notes[kMaxChordVoices] = {};
     int noteCount = 0;        // 1 for a synth note, up to kMaxChordVoices for a chord voicing
 };
@@ -80,11 +81,12 @@ public:
         Add(e);
     }
 
-    void LogChord(const int8_t* notes, int count) {
+    void LogChord(const int8_t* notes, int count, int lane = 0) {
         if (!IsActive()) return;
         CapturedEvent e;
         e.timeSeconds = elapsedSeconds_;
         e.isChord = true;
+        e.chordLane = lane == 1 ? 1 : 0;
         e.noteCount = count < 0 ? 0 : (count > kMaxChordVoices ? kMaxChordVoices : count);   // v44.44: was 4, a six-note chord lost two notes
         for (int i = 0; i < e.noteCount; ++i) e.notes[i] = notes[i];
         Add(e);

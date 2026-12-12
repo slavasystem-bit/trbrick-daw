@@ -67,6 +67,7 @@ private:
     double offAt_ = 0.0;
     bool auditionChord_ = false;
     int auditionSlot_ = 0;
+    int auditionLane_ = 0;   // CHORD 2: which chord pool the audition plays on
 };
 
 } // namespace t8::desktop

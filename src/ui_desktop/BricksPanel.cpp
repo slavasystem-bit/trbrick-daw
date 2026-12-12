@@ -70,7 +70,7 @@ struct Geo { float x0 = 0, x1 = 0; };
 // How tall / opaque something at `db` is drawn: 0 dB = full, the lowest level = a sliver.
 float LevelFrac(int db) { return db <= kAutoMinDb ? 0.08f : std::clamp(1.0f + static_cast<float>(std::min(db, 0)) / 36.0f, 0.2f, 1.0f); }
 const char* TrackNameShort(int t) {
-    static const char* k[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL"};
+    static const char* k[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL", "CHRD2"};
     return k[std::clamp(t, 0, kNumTracks - 1)];
 }
 std::string DbText(int db) { return db <= kAutoMinDb ? std::string("off") : (std::to_string(db) + " dB"); }
@@ -232,7 +232,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
     const float contentBottom = det ? yDyn + dynH : yLane + laneH;
 
     // ---- labels (fixed on the left) ---------------------------------------------------------------------------------
-    static const char* kTrk[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL"};
+    static const char* kTrk[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL", "CHRD2"};
     ImGui::BeginChild("##BrickLabels", ImVec2(labelW, H), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs);
     {   // v44.36: the rows are named by pictograms (the name and what the row does are in the info line)
         ImDrawList* dl = ImGui::GetWindowDrawList();

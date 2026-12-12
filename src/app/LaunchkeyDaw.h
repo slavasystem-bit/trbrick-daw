@@ -103,7 +103,7 @@ constexpr int kOff = 0, kDimWhite = 1, kWhite = 3, kAmber = 9, kAmberDim = 11, k
 // Mac test of 2026-12-07: the RGB message did not change the pads (the pads showed these palette colours), and bass / synth 2 /
 // synth 3 looked blue / green / lime instead of the person's green / light green / yellow. Now the palette entries the person named
 // for each instrument: top red, yellow, pink, light blue, blue, white; bottom green, light green, yellow, purple, orange.
-constexpr int kTrackColour[kNumTracks] = {5, 13, 57, 37, 41, 3, 21, 17, 13, 49, 9};
+constexpr int kTrackColour[kNumTracks] = {5, 13, 57, 37, 41, 3, 21, 17, 13, 49, 9, 53};   // CHORD 2: magenta
 inline int TrackPadColour(int track, bool selected) {
     const int c = kTrackColour[std::clamp(track, 0, kNumTracks - 1)];
     return c == kWhite ? (selected ? kWhite : kDimWhite) : (selected ? c : c + 2);
@@ -236,7 +236,7 @@ inline int SampleTgtOf(AppState& app, int track) {
     track = std::clamp(track, 0, kNumTracks - 1);
     if (track < kNumDrumTracks) return -3;
     if (track == kSamplerTrackIndex) return AppState::kTargetSampler;
-    if (app.EditedPatch(track == kChordTrackIndex, track - kNumDrumTracks).engineType != SynthEngineType::Sample) return -2;
+    if (app.EditedPatch(IsChordTrackIndex(track), track - kNumDrumTracks).engineType != SynthEngineType::Sample) return -2;
     return AppState::SampleTargetOfTrack(track);
 }
 struct SceneLenWish { int scene = -1, len = 16; bool pending = false; };
@@ -256,7 +256,7 @@ inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f 
 enum class KnobOwner { Drum, Synth, Chord, Sampler };
 inline KnobOwner OwnerOf(int track) {
     if (track < kNumDrumTracks) return KnobOwner::Drum;
-    if (track == kChordTrackIndex) return KnobOwner::Chord;
+    if (IsChordTrackIndex(track)) return KnobOwner::Chord;   // CHORD and CHORD 2 (EditedPatch(true, track - 6) picks the lane)
     if (track == kSamplerTrackIndex) return KnobOwner::Sampler;
     return KnobOwner::Synth;
 }
@@ -1227,7 +1227,7 @@ inline const char* PadKindName(lklayout::PadKind k) {
 inline void PadShort(const lklayout::Pad& p, std::string& top, std::string& bot) {
     using K = lklayout::PadKind;
     if (!p.name.empty()) { top = p.name.substr(0, 2); bot = p.name.size() > 2 ? p.name.substr(2, 2) : std::string(); return; }
-    static const char* kTr[kNumTracks] = {"KI", "SN", "CL", "CH", "OH", "PR", "BA", "S2", "S3", "CD", "SM"};
+    static const char* kTr[kNumTracks] = {"KI", "SN", "CL", "CH", "OH", "PR", "BA", "S2", "S3", "CD", "SM", "C2"};
     const int a = p.arg;
     bot.clear();
     switch (p.kind) {
@@ -2198,7 +2198,7 @@ public:
     }
     // Under the scene lock.
     void DrawLiveFor(AppState& app, lk::Bitmap& bm) const {
-        static const char* kShort[kNumTracks] = {"KIK", "SNR", "CLP", "CHH", "OHH", "PRC", "BAS", "SY2", "SY3", "CHD", "SMP"};
+        static const char* kShort[kNumTracks] = {"KIK", "SNR", "CLP", "CHH", "OHH", "PRC", "BAS", "SY2", "SY3", "CHD", "SMP", "CD2"};
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         AppState::ArmScope arm(app, app.ArmedScene());   // like the LIVE pads: a coming scene's own mutes
@@ -2677,7 +2677,7 @@ public:
             if (c.item < 0 || c.item >= static_cast<int>(list.size())) return;
             const SynthPresetData& pr = AllSynthPresets()[static_cast<size_t>(list[static_cast<size_t>(c.item)])];
             const bool chord = o == lk::KnobOwner::Chord;
-            const int idx = chord ? 0 : c.track - kNumDrumTracks;
+            const int idx = chord ? AppState::ChordPatchIdx(ChordLaneOfTrack(c.track)) : c.track - kNumDrumTracks;
             app.PushSoundUndo();
             app.EditedPatch(chord, idx) = pr.patch;
             app.PushEditedPatchToEngine(chord, idx);

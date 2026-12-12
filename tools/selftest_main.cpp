@@ -2698,6 +2698,123 @@ int main(int argc, char** argv) {
         check(ownBack, "chord bank off: the scene's own chords play again");
     }
 
+    // ---- CHORD 2: a second chord track, a full copy of the first (own sound, PLAY layer, chord loop, chord bank) ------------
+    {
+        static Project c2;
+        c2 = Project{};
+        Pattern& p0 = c2.patterns[0];
+        check(p0.tracks[kChord2TrackIndex].type == TrackType::Chord && p0.tracks[kChord2TrackIndex].slotIndex == 1 && p0.tracks[kChord2TrackIndex].name == "Chord2" &&
+              p0.tracks[kChordTrackIndex].slotIndex == 0 && p0.tracks[kSamplerTrackIndex].type == TrackType::Sampler,
+              "chord 2: track 11 is a chord track (lane 1), CHORD stays track 9 and the sampler track 10");
+        check(ChordLaneOfTrack(9) == 0 && ChordLaneOfTrack(11) == 1 && ChordLaneOfTrack(10) == -1 && ChordTrackOfLane(1) == 11 && kTrackOrder[10] == 11 && kTrackOrder[11] == 10 && TrackDisplayPos(11) == 10,
+              "chord 2: lanes, tracks and the on-screen order (CHORD 2 right after CHORD)");
+        check(c2.chordScenes2[3].track.slotIndex == 1 && c2.chordScenes[3].track.slotIndex == 0, "chord 2: its bank's scenes belong to lane 1");
+        p0.bpm = 120; p0.masterLength = 16;
+        Step& a1 = p0.tracks[kChordTrackIndex].steps[0];
+        a1.active = true; a1.chordSize = 3; a1.chordNotes = {60, 64, 67, 0, 0, 0}; a1.lengthSteps = 16;
+        Step& a2 = p0.tracks[kChord2TrackIndex].steps[4];
+        a2.active = true; a2.chordSize = 4; a2.chordNotes = {48, 55, 59, 62, 0, 0}; a2.lengthSteps = 8;
+        p0.chord2Patch.cutoffHz = 777.0f; p0.chordPatch.cutoffHz = 3333.0f;
+        p0.chord2Play.mode = 1; p0.chord2Play.rate = 2;
+        p0.chords2Key = 7; p0.chords2Scale = 1;
+        Step& bs = c2.chordScenes2[2].track.steps[0];
+        bs.active = true; bs.chordSize = 3; bs.chordNotes = {50, 53, 57, 0, 0, 0}; bs.lengthSteps = 16;
+        c2.chordScenes2[2].name = "DM"; c2.chordBankOn2 = true; c2.chordSceneEdit2 = 2;
+        c2.songChainLength = 1; c2.songChain[0] = ChainStep{0, 1, -1}; c2.songChain[0].chordScene2 = 2;
+        c2.patterns[0].ownSound = static_cast<uint16_t>((1u << kPartKit) | (1u << kChord2TrackIndex));
+        check(SaveProject(c2, "selftest_tmp_safety/chord2.t8proj"), "chord 2: save");
+        Project l2;
+        check(LoadProject(l2, "selftest_tmp_safety/chord2.t8proj"), "chord 2: load");
+        const Pattern& q0 = l2.patterns[0];
+        check(q0.tracks[kChord2TrackIndex].steps[4].active && q0.tracks[kChord2TrackIndex].steps[4].chordSize == 4 && q0.tracks[kChord2TrackIndex].steps[4].chordNotes[3] == 62 &&
+              q0.tracks[kChordTrackIndex].steps[0].chordNotes[0] == 60 && !q0.tracks[kChordTrackIndex].steps[4].active,
+              "chord 2: its chords survive a reload, apart from CHORD's");
+        check(q0.chord2Patch.cutoffHz == 777.0f && q0.chordPatch.cutoffHz == 3333.0f && q0.chord2Play.mode == 1 && q0.chord2Play.rate == 2 && q0.chordPlay == ChordPlay{} &&
+              q0.chords2Key == 7 && q0.chords2Scale == 1, "chord 2: its own sound, PLAY layer and key survive a reload");
+        check(l2.chordBankOn2 && !l2.chordBankOn && l2.chordSceneEdit2 == 2 && l2.chordScenes2[2].name == "DM" && l2.chordScenes2[2].track.steps[0].chordNotes[0] == 50 &&
+              l2.chordScenes2[2].track.slotIndex == 1 && !l2.chordScenes[2].track.steps[0].active, "chord 2: its own chord bank survives a reload");
+        check(l2.songChain[0].chordScene2 == 2 && l2.songChain[0].chordScene == -1, "chord 2: a brick keeps the chord 2 scene it launches");
+        check(l2.patterns[0].ownSound == c2.patterns[0].ownSound, "chord 2: the own-sound bits (kit at bit 12, chord 2 at bit 11) survive a reload");
+        {   // an older file (format 23): the kit was bit 11 of ownSound; it moves to bit 12, CHORD 2 starts empty
+            std::ifstream in("selftest_tmp_safety/chord2.t8proj"); std::string ln, old;
+            bool chainSeen = false;   // the first step0= is the chain's (later ones are notes of a scene)
+            while (std::getline(in, ln)) {
+                if (ln.rfind("format=", 0) == 0) ln = "format=23";
+                if (ln.rfind("ownSound=", 0) == 0) ln = "ownSound=" + std::to_string(1u << 11);
+                if (ln.rfind("arr0=", 0) == 0 || ln.rfind("liveGroup0=", 0) == 0 || ln.rfind("liveGroup1=", 0) == 0) continue;
+                old += ln + "\n";
+                if (ln == "format=23")   // 11-bit masks: LIVE groups MUTE ALL and DROP (all but kick + bass); brick 1 = SOLO of the snare
+                    old += "liveGroup0=" + std::to_string(0x7FFu) + ",ALL\nliveGroup1=" + std::to_string(0x7BEu) + ",DROP\n";
+                if (!chainSeen && ln.rfind("step0=", 0) == 0 && (chainSeen = true)) old += "arr0=" + std::to_string(0x7FFu & ~2u) + ",0,0,0,1,1,0,-1,1,0\n";
+            }
+            { std::ofstream o("selftest_tmp_safety/chord2_old.t8proj", std::ios::trunc); o << old; }
+            Project o2;
+            check(LoadProject(o2, "selftest_tmp_safety/chord2_old.t8proj") && o2.patterns[0].ownSound == (1u << kPartKit), "chord 2: an older file's kit bit (11) moves to bit 12");
+            check(o2.songChainLength > 0 && o2.songChain[0].muteMask == (kMuteAllTracks & ~2u), "chord 2: an older brick's SOLO mask (11 bits) is still SOLO with 12 tracks");
+            check(o2.liveGroups[0].bits == kMuteAllTracks && o2.liveGroups[1].bits == kMuteAllButKickBass, "chord 2: an older LIVE group's MUTE ALL / DROP masks still mean MUTE ALL / DROP");
+            std::remove("selftest_tmp_safety/chord2_old.t8proj");
+        }
+        // playback: each chord track sounds through its own voice pool, with its own sound
+        static Project pl; pl = c2; pl.chordBankOn2 = false; pl.songChainLength = 0;
+        AudioEngine e2; e2.Init(kSampleRate);
+        e2.GetMixer().SyncFromPattern(pl.patterns[0]);
+        Sequencer s2; s2.Init(&e2, &pl);
+        s2.ApplySceneSound(0);
+        check(std::fabs(e2.Chord(1).Patch().cutoffHz - 777.0f) < 0.01f && std::fabs(e2.Chord(0).Patch().cutoffHz - 3333.0f) < 0.01f, "chord 2: the scene's chord 2 sound reaches its own voice");
+        pl.patterns[0].chord2Play = ChordPlay{};   // plain held chords for the timing checks below
+        e2.Capture().Start();
+        s2.Play();
+        std::vector<float> ob(256 * 2);
+        auto render = [&](double secs) { int n = static_cast<int>(secs * kSampleRate); for (int d = 0; d < n; d += 256) s2.RenderAndAdvance(ob.data(), std::min(256, n - d), kSampleRate); };
+        render(0.2);
+        check(e2.Chord(0).IsActive() && !e2.Chord(1).IsActive(), "chord 2: step 1 plays CHORD only");
+        render(0.4);   // past step 5 (0.5 s at 120 BPM)
+        check(e2.Chord(0).IsActive() && e2.Chord(1).IsActive(), "chord 2: step 5 starts CHORD 2 while CHORD holds on");
+        int n1 = 0, n2 = 0; double t2 = -1;
+        for (const auto& ev : e2.Capture().Events()) if (ev.isChord) { if (ev.chordLane == 1) { if (n2++ == 0) t2 = ev.timeSeconds; } else ++n1; }
+        check(n1 == 1 && n2 == 1 && std::fabs(t2 - 0.5) < 0.03, "chord 2: the capture keeps the two chord tracks apart");
+        // its own bank: launched on its own, CHORD's bank stays off
+        pl.chordBankOn2 = true;
+        s2.LaunchChordScene(2, 1);
+        check(s2.PendingChordScene(1) == 2 && s2.PendingChordScene(0) == -1, "chord 2: a launch of its bank waits for the bar, CHORD's bank is untouched");
+        render(2.0);
+        check(s2.ChordSceneCur(1) == 2 && s2.PendingChordScene(1) == -1 && s2.ChordSceneCur(0) == 0, "chord 2: its scene starts on the bar");
+        bool dm = false; for (const auto& ev : e2.Capture().Events()) if (ev.isChord && ev.chordLane == 1 && ev.notes[0] == 50) dm = true;
+        check(dm, "chord 2: its bank's chord plays");
+        // mute of chord 2 alone
+        e2.GetMixer().tracks[kChord2TrackIndex].mute = true;
+        check(!e2.GetMixer().tracks[kChordTrackIndex].mute, "chord 2: muting it leaves CHORD playing");
+        s2.Stop();
+        render(2.0);
+        check(!e2.Chord(0).IsActive() && !e2.Chord(1).IsActive(), "chord 2: stop ends both chord tracks");
+        std::remove("selftest_tmp_safety/chord2.t8proj");
+    }
+    check(lk::OwnerOf(kChord2TrackIndex) == lk::KnobOwner::Chord && lk::OwnerOf(kChordTrackIndex) == lk::KnobOwner::Chord && lk::OwnerOf(kSamplerTrackIndex) == lk::KnobOwner::Sampler,
+          "chord 2: the Launchkey knobs treat CHORD 2 as a chord track (not as SYNTH 3)");
+    {   // CHORD 2 in the app: the chord tools follow the chord track you pick
+        AppState a; a.engine.Init(44100); a.sequencer.Init(&a.engine, &a.project);
+        a.chordLane = 1;
+        a.SetChordBank(true);
+        check(a.project.chordBankOn2 && !a.project.chordBankOn, "chord 2: BANK ON with CHORD 2 picked switches on its own bank");
+        Step& st = a.project.chordScenes2[0].track.steps[0];
+        st.active = true; st.chordSize = 3; st.chordNotes = {57, 60, 64, 0, 0, 0}; st.lengthSteps = 16;
+        check(a.StepTrack(a.CurrentPattern(), kChord2TrackIndex).steps[0].chordNotes[0] == 57 && !a.StepTrack(a.CurrentPattern(), kChordTrackIndex).steps[0].active,
+              "chord 2: its steps come from its bank, CHORD's from the scene");
+        check(a.Undo() && !a.project.chordBankOn2, "chord 2: undo takes its BANK ON back");
+        a.SetChordLaneFromTrack(kChordTrackIndex);
+        check(a.chordLane == 0 && a.ChordTi() == kChordTrackIndex, "chord 2: picking CHORD points the chord tools back at it");
+        a.SetChordLaneFromTrack(kSamplerTrackIndex);
+        check(a.chordLane == 0, "chord 2: picking another instrument leaves the chord tools as they are");
+        a.chordLane = 1;
+        a.EditedPatch(true, AppState::ChordPatchIdx(1)).cutoffHz = 555.0f;
+        check(a.CurrentPattern().chord2Patch.cutoffHz == 555.0f && a.CurrentPattern().chordPatch.cutoffHz != 555.0f, "chord 2: its sound is edited apart from CHORD's");
+        check(AppState::SampleTargetOfTrack(kChord2TrackIndex) == kNumSynthTracks + 1 && AppState::ChordLaneOfPatchIdx(kChord2TrackIndex - kNumDrumTracks) == 1, "chord 2: its SAMPLE engine has its own target");
+        a.ApplyDegreeSequence({1, 4, 5, 1}, "TEST");
+        bool c2w = false; for (const Step& s : a.StepTrack(a.CurrentPattern(), kChord2TrackIndex).steps) if (s.active && s.chordSize > 0) c2w = true;
+        bool c1w = false; for (const Step& s : a.CurrentPattern().tracks[kChordTrackIndex].steps) if (s.active && s.chordSize > 0) c1w = true;
+        check(c2w && !c1w, "chord 2: a chord progression goes into CHORD 2 when it is picked");
+    }
+
     // ---- C2: the PLAY layer (core/ChordPerform.h and the sequencer) -----
     {
         // the events, whole and tick by tick, are the same
@@ -5265,9 +5382,9 @@ int main(int argc, char** argv) {
             const std::string path = "selftest_s1b.t8proj";
             check(SaveProject(pj, path), "s1b: save");
             const std::string txt = slurp(path);
-            check(count(txt, "trackSound=255") == 1 && count(txt, "[pattern80]") == 1, "s1b: the file carries the track's sound");
+            check(count(txt, "trackSound=511") == 1 && count(txt, "[pattern80]") == 1, "s1b: the file carries the track's sound");
             Project lp;
-            check(LoadProject(lp, path) && lp.trackSoundMask == 255 && lp.patterns[static_cast<size_t>(kTrackSoundSlot)].synthPatches[0].cutoffHz == 3333.0f, "s1b: the track's sound survives save / load");
+            check(LoadProject(lp, path) && lp.trackSoundMask == 511 && lp.patterns[static_cast<size_t>(kTrackSoundSlot)].synthPatches[0].cutoffHz == 3333.0f, "s1b: the track's sound survives save / load");
             // a file from before v44.23: no track sound in it -> the first brick's sound becomes the track's
             std::string old; { std::istringstream in(txt); std::string line; while (std::getline(in, line)) { if (line.rfind("trackSound=", 0) == 0) continue; if (line == "format=" + std::to_string(kProjectFormatVersion)) line = "format=5"; old += line + "\n"; } }
             { std::ofstream o(path, std::ios::trunc); o << old; }
@@ -5287,7 +5404,7 @@ int main(int argc, char** argv) {
     {
         auto slurp = [](const std::string& path) { std::ifstream in(path); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); };
         auto count = [](const std::string& hay, const std::string& needle) { int n = 0; for (size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + 1)) ++n; return n; };
-        check(kNumParts == 12 && kPartKit == 11 && kAllPartsMask == 0xFFF, "s2: eleven instruments and the kit are the twelve parts of a sound");
+        check(kNumParts == 13 && kPartKit == 12 && kAllPartsMask == 0x1FFF, "s2: twelve instruments and the kit are the thirteen parts of a sound (CHORD 2)");
         {   // parts: the channel, the patch / kick, never the notes
             Pattern a, b;
             a.tracks[6].steps[3].active = true; a.tracks[6].volume = 0.2f; a.tracks[6].mute = true; a.tracks[6].length = 7; a.synthPatches[0].cutoffHz = 1234.0f;
@@ -7269,7 +7386,7 @@ int main(int argc, char** argv) {
                 const std::string col = f == std::string::npos ? std::string() : cx.substr(f, 9000);
                 check(!col.empty() && col.find("SceneLock lock(app.sequencer.PatternMutex(), \"CHORD LAB SOUND\");") != std::string::npos &&
                       col.find("\"CUTOFF\", \"ATTACK\", \"RELEASE\", \"WIDTH\", \"REVERB\", \"LEVEL\"") != std::string::npos &&
-                      col.find("app.EditedPatch(true, 0)") != std::string::npos && col.find("app.PushEditedPatchToEngine(true, 0)") != std::string::npos &&
+                      col.find("app.EditedPatch(true, PatchIdxForTrack(ti))") != std::string::npos && col.find("app.PushEditedPatchToEngine(true, PatchIdxForTrack(ti))") != std::string::npos &&
                       col.find("&ChannelMix::reverbSend") != std::string::npos && col.find("&ChannelMix::volume") != std::string::npos &&
                       col.find("if (r.started) app.PushUndo();") != std::string::npos && col.find("if (r.cancelled) app.DropLastUndo();") != std::string::npos &&
                       col.find("ApplyPresetToTrack(app, ti, n)") != std::string::npos && col.find("ALL KNOBS...") != std::string::npos &&
@@ -7538,8 +7655,8 @@ int main(int argc, char** argv) {
     {   // v44.50: the SAMPLER, the 11th instrument (ONE-SHOT)
         namespace fs = std::filesystem;
         auto slurp = [](const std::string& path) { std::ifstream in(path); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); };
-        check(kNumTracks == 11 && kSamplerTrackIndex == 10 && kChordTrackIndex == 9 && kNumParts == 12 && kMuteAllTracks == 0x07FF && kArrTracks == 11,
-              "v44.50: eleven tracks, the sampler is the last (index 10), the older indices are unchanged");
+        check(kNumTracks == 12 && kSamplerTrackIndex == 10 && kChordTrackIndex == 9 && kChord2TrackIndex == 11 && kNumParts == 13 && kMuteAllTracks == 0x0FFF && kArrTracks == 12,
+              "v44.50 / CHORD 2: twelve tracks, the sampler keeps index 10, CHORD 2 is stored after it (11), the older indices are unchanged");
         {
             Pattern pat;
             check(pat.tracks[kSamplerTrackIndex].type == TrackType::Sampler && pat.tracks[kChordTrackIndex].type == TrackType::Chord && pat.tracks[6].type == TrackType::Synth,
@@ -8778,7 +8895,7 @@ int main(int argc, char** argv) {
             mt.WaitIdleForTest();
             std::string msg, outPath;
             const bool gotStems = mt.TakeResult(msg, outPath);
-            check(gotStems && msg.rfind("SAVED 8 STEMS", 0) == 0 && outPath == folder, "stems: the result arrives once the files are closed: " + msg);
+            check(gotStems && msg.rfind("SAVED 9 STEMS", 0) == 0 && outPath == folder, "stems: the result arrives once the files are closed: " + msg);
             bool allSame = true;
             for (int g = 0; g < kNumStemGroups; ++g) {
                 SampleBuffer sb;
@@ -9741,6 +9858,18 @@ int main(int argc, char** argv) {
         keys.OnMessage(msg(0x80, 67, 0), app.engine, sm);
         energy(kSampleRate * 3);
         check(energy(4096) < 1e-3, "midi-keys: releasing the chord's key ends the chord");
+        {   // CHORD 2: picked, the white keys play its chords, through its own voices and channel
+            app.seqCursorTrack = kChord2TrackIndex; keys.SetTarget(kb.Build(app));
+            for (int i = 0; i < 60; ++i) energy(4096);   // the chord meters fall back
+            keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);
+            const double e2 = energy(8192);
+            const float pk2 = app.engine.GetMixer().tracks[kChord2TrackIndex].peak.load(), pk1 = app.engine.GetMixer().tracks[kChordTrackIndex].peak.load();
+            check(keys.HeldCount() == 1 && e2 > 1.0 && pk2 > 0.01f && pk1 < 0.01f, "midi-keys: with CHORD 2 picked a white key plays a chord on CHORD 2, not on CHORD");
+            keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);
+            energy(kSampleRate * 3);
+            check(energy(4096) < 1e-3 && keys.HeldCount() == 0, "midi-keys: releasing it ends CHORD 2's chord");
+            app.seqCursorTrack = kChordTrackIndex; keys.SetTarget(kb.Build(app));
+        }
         {   // the Launchkey Arp mockup: while the loop plays ARP (or STRUM / RHYTHM), a chord key goes through PLAY, in time
             app.CurrentPattern().chordPlay.mode = static_cast<uint8_t>(ChordPlayMode::Arp);
             check(!kb.Build(app).chordViaPlay, "midi-keys: stopped, a chord key is only heard (no PLAY without the loop)");
