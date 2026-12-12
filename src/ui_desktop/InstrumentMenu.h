@@ -23,7 +23,7 @@ inline void DrawSoundTargets(AppState& app, int scene, int what) {
 // The sound items of a whole scene (scene pad menu).
 inline void DrawSceneSoundItems(AppState& app, int scene) {
     if (ImGui::BeginMenu("Copy everything (synths, chord, kick, drum voices, kit) to")) { DrawSoundTargets(app, scene, AppState::kSoundAll); ImGui::EndMenu(); }
-    if (ImGui::BeginMenu("Copy the synth + chord + sampler patches to")) { DrawSoundTargets(app, scene, AppState::kSoundSynth0 | AppState::kSoundSynth1 | AppState::kSoundSynth2 | AppState::kSoundChord | AppState::kSoundSampler); ImGui::EndMenu(); }
+    if (ImGui::BeginMenu("Copy the synth + chord + sampler patches to")) { DrawSoundTargets(app, scene, AppState::kSoundSynth0 | AppState::kSoundSynth1 | AppState::kSoundSynth2 | AppState::kSoundChord | AppState::kSoundChord2 | AppState::kSoundSampler); ImGui::EndMenu(); }
     if (ImGui::BeginMenu("Copy the drum sound (kit, kick synth, tune / decay) to")) { DrawSoundTargets(app, scene, AppState::kSoundKit | AppState::kSoundKick | AppState::kSoundDrums); ImGui::EndMenu(); }
     if (ImGui::BeginMenu("Copy only the kit to")) { DrawSoundTargets(app, scene, AppState::kSoundKit); ImGui::EndMenu(); }
 }
@@ -43,7 +43,7 @@ inline void DrawInstrumentItems(AppState& app, int scene, int track) {
     }
     if (ImGui::BeginMenu("Copy to another track of this scene")) {
         bool any = false;
-        for (int t = 0; t < kNumTracks; ++t) {
+        for (int t : kTrackOrder) {
             if (t == track || proj.patterns[scene].tracks[t].type != src.type) continue;
             any = true;
             std::string label = proj.patterns[scene].tracks[t].name + (app.TrackHasNotes(scene, t) ? "  (replaces its notes)" : "  (empty)");
@@ -59,7 +59,7 @@ inline void DrawInstrumentItems(AppState& app, int scene, int track) {
     {   // the sound of this instrument (synth / chord patch, drum voice + kick synth) is the scene's own; this copies it elsewhere
         int what = 0;
         if (src.type == TrackType::Synth) what = AppState::kSoundSynth0 << src.slotIndex;
-        else if (src.type == TrackType::Chord) what = AppState::kSoundChord;
+        else if (src.type == TrackType::Chord) what = src.slotIndex == 1 ? AppState::kSoundChord2 : AppState::kSoundChord;
         else if (src.type == TrackType::Sampler) what = AppState::kSoundSampler;
         else what = AppState::kSoundDrums | (src.slotIndex == static_cast<int>(DrumSlot::Kick) ? AppState::kSoundKick : 0);
         if (ImGui::BeginMenu(src.type == TrackType::Drum ? "Copy the drum voices to scenes" : "Copy this patch to scenes")) { DrawSoundTargets(app, scene, what); ImGui::EndMenu(); }

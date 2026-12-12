@@ -39,8 +39,8 @@ void SoundPanel::DrawModeRow(AppState& app) {
     ImGui::SameLine(0, 16);
     const int sel = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (int t = 0; t < kNumTracks; ++t) {
-        if (t) ImGui::SameLine(0, 3);
+    for (int t : kTrackOrder) {
+        if (t != kTrackOrder[0]) ImGui::SameLine(0, 3);
         const ImU32 col = TrackColor(t);
         const bool on = sel == t;
         ImGui::PushID(t);

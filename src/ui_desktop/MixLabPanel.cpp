@@ -414,7 +414,7 @@ void MixLabPanel::DrawMap(AppState& app, float w, float h) {
     const float sy0 = plotY1 + 22.0f;
     dl->AddText(ImVec2(x0, plotY1 + 5.0f), vis::kTextDim, "WHO LIVES WHERE (BRIGHTER = LOUDER THERE)");
     int row = 0;
-    for (int t = 0; t < kNumTracks; ++t) {
+    for (int t : kTrackOrder) {
         const float ry = sy0 + row * rowH;
         const bool on = sp.present[static_cast<size_t>(t)] && InFilter(filter_, t);
         dl->AddRectFilled(ImVec2(x0, ry + 1), ImVec2(x1, ry + rowH - 1), IM_COL32(20, 22, 28, 255));
@@ -660,7 +660,7 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
 
     // header: CHANNEL  < name >     FLAT EQ   TO ALL SCENES
     dl->AddText(ImVec2(wp.x + 10, wp.y + 8), vis::kTextDim, "CHANNEL");
-    auto step = [&](int dir) { int t = chan_; for (int k = 0; k < kNumTracks; ++k) { t = (t + dir + kNumTracks) % kNumTracks; if (sp.present[static_cast<size_t>(t)]) { chan_ = t; return; } } };
+    auto step = [&](int dir) { int pos = TrackDisplayPos(std::clamp(chan_, 0, kNumTracks - 1)); for (int k = 0; k < kNumTracks; ++k) { pos = (pos + dir + kNumTracks) % kNumTracks; const int t = kTrackOrder[pos]; if (sp.present[static_cast<size_t>(t)]) { chan_ = t; return; } } };   // in screen order
     ImGui::SetCursorScreenPos(ImVec2(wp.x + 70, wp.y + 4));
     ImGui::PushID("chan");
     if (ToggleButton("<", false, ImVec2(22, 22))) step(-1);

@@ -18,7 +18,7 @@
 
 namespace t8::desktop::instrument_switches {
 
-constexpr float kBarW = 17.0f, kBarGap = 3.0f, kSoloH = 13.0f;   // v44.50: 11 bars in the width the ten had
+constexpr float kBarW = 16.0f, kBarGap = 2.0f, kSoloH = 13.0f;   // v44.50: 11 bars in the width the ten had; CHORD 2: 12 bars in that width
 
 inline float StripWidth() { return kNumTracks * (kBarW + kBarGap) - kBarGap; }
 
@@ -120,7 +120,7 @@ inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, floa
 // The label of a LIVE group with no name of its own: its instruments, "KICK+BASS"; more than two: "KICK+BASS+2".
 inline std::string LiveGroupAutoName(uint16_t bits) {
     std::string out; int n = 0, extra = 0;
-    for (int t = 0; t < kNumTracks; ++t) {
+    for (int t : kTrackOrder) {
         if (!(bits & (1u << t))) continue;
         if (n < 2) { if (n) out += "+"; out += InstrumentName(t); } else ++extra;
         ++n;
@@ -152,7 +152,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { editing = i; ImGui::OpenPopup(popupId); }
             if (ImGui::IsItemHovered()) {
                 std::string who;
-                for (int t = 0; t < kNumTracks; ++t) if (g.bits & (1u << t)) { if (!who.empty()) who += ", "; who += InstrumentName(t); }
+                for (int t : kTrackOrder) if (g.bits & (1u << t)) { if (!who.empty()) who += ", "; who += InstrumentName(t); }
                 Hint("%s: %s off or on together.  Right-click = change or delete this button.", LiveGroupLabel(g).c_str(), who.c_str());
             }
         } else if (!shownAdd) {
@@ -178,7 +178,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
         ImDrawList* dl = ImGui::GetWindowDrawList();
         constexpr float h = 30.0f;
         for (int t = 0; t < kNumTracks; ++t) {
-            const ImVec2 p0(o.x + t * (kBarW + kBarGap), o.y), p1(p0.x + kBarW, p0.y + h);
+            const ImVec2 p0(o.x + TrackDisplayPos(t) * (kBarW + kBarGap), o.y), p1(p0.x + kBarW, p0.y + h);
             const bool on = (bits & (1u << t)) != 0;
             ImGui::PushID(t);
             ImGui::SetCursorScreenPos(p0);

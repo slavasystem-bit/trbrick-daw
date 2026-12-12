@@ -250,7 +250,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
         icon(yLane + laneH * 0.5f, yLane + laneH, Glyph::Trans, kTransCol, "TRANSITIONS: risers and impacts on the border of two bricks. Drag the left edge to change the length.");
         if (det) {
             for (int t = 0; t < kNumTracks; ++t) {
-                const float y0 = yMatrix + t * rowH, y1 = y0 + rowH;
+                const float y0 = yMatrix + TrackDisplayPos(t) * rowH, y1 = y0 + rowH;
                 const float sz = std::clamp(rowH - 1.0f, 6.0f, 15.0f);
                 const bool hov = over(y0, y1);
                 DrawInstrumentGlyph(dl, t, ImVec2(cx, o.y + (y0 + y1) * 0.5f), sz, hov ? vis::kText : TrackColor(t));
@@ -638,13 +638,13 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
         // ---- who plays ---------------------------------------------------------------------------------------------------
         auto cellAt = [&](ImVec2 m, int* bi, int* ti) {
             if (m.y < yTop + yMatrix || m.y >= yTop + yMatrix + matrixH) return false;
-            *ti = std::clamp(static_cast<int>((m.y - (yTop + yMatrix)) / rowH), 0, kNumTracks - 1);
+            *ti = kTrackOrder[std::clamp(static_cast<int>((m.y - (yTop + yMatrix)) / rowH), 0, kNumTracks - 1)];   // the rows are in screen order
             for (int i = 0; i < n; ++i) if (m.x >= geo[static_cast<size_t>(i)].x0 && m.x < geo[static_cast<size_t>(i)].x1) { *bi = i; return true; }
             return false;
         };
         for (int t = 0; t < kNumTracks; ++t) {
-            const float y = yTop + yMatrix + t * rowH;
-            if ((t & 1) == 0) dl->AddRectFilled(ImVec2(X0 - 2, y), ImVec2(X0 + contentW - addW, y + rowH), IM_COL32(255, 255, 255, 6));
+            const float y = yTop + yMatrix + TrackDisplayPos(t) * rowH;
+            if ((TrackDisplayPos(t) & 1) == 0) dl->AddRectFilled(ImVec2(X0 - 2, y), ImVec2(X0 + contentW - addW, y + rowH), IM_COL32(255, 255, 255, 6));
             for (int i = 0; i < n; ++i) {
                 const ChainStep& cs = proj.songChain[static_cast<size_t>(i)];
                 const int pi = std::clamp(cs.patternIndex, 0, kNumPatterns - 1);
@@ -1222,7 +1222,7 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
         ImGui::InvisibleButton("##who", ImVec2(barsW, bh));
         const bool hovered = ImGui::IsItemHovered();
         const ImVec2 a = ImGui::GetItemRectMin(), mouse = ImGui::GetIO().MousePos;
-        const int hot = hovered ? std::clamp(static_cast<int>((mouse.x - a.x) / (bw + bg)), 0, kNumTracks - 1) : -1;
+        const int hot = hovered ? kTrackOrder[std::clamp(static_cast<int>((mouse.x - a.x) / (bw + bg)), 0, kNumTracks - 1)] : -1;
         auto has = [&](int t) { return app.TrackHasNotes(pi, t); };
         if (ImGui::IsItemActivated() && hot >= 0 && has(hot)) {
             paintMuted_ = !(((cs.muteMask >> hot) & 1u) != 0);
@@ -1232,13 +1232,13 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
         if (whoPaint_) {
             if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) whoPaint_ = false;
             else {
-                const int t = std::clamp(static_cast<int>((mouse.x - a.x) / (bw + bg)), 0, kNumTracks - 1);
+                const int t = kTrackOrder[std::clamp(static_cast<int>((mouse.x - a.x) / (bw + bg)), 0, kNumTracks - 1)];   // the bars are in screen order
                 if (has(t) && (((cs.muteMask >> t) & 1u) != 0) != paintMuted_) app.SetBrickTrackMuted(i, t, paintMuted_);
             }
         }
         if (hot >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { app.seqCursorTrack = hot; lanePick_ = -1; lanePickAt_ = hot; page_ = 0; }
         for (int t = 0; t < kNumTracks; ++t) {
-            const ImVec2 p0(a.x + t * (bw + bg), a.y), p1(p0.x + bw, a.y + bh);
+            const ImVec2 p0(a.x + TrackDisplayPos(t) * (bw + bg), a.y), p1(p0.x + bw, a.y + bh);
             const ImU32 tc = TrackColor(t);
             const bool muted = (cs.muteMask >> t) & 1u, sceneMuted = pat.tracks[static_cast<size_t>(t)].mute;
             if (!has(t)) {   // nothing to play: an empty slot
@@ -1271,7 +1271,7 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
             using namespace instrument_switches;
             for (int t = 0; t < kNumTracks; ++t) {
                 ImGui::PushID(t);
-                if (SoloCell("##whosolo", ImVec2(a.x + t * (bw + bg), a.y + bh + 3.0f), app.SwSolo(i, t), !has(t))) app.SwToggleSolo(i, t);
+                if (SoloCell("##whosolo", ImVec2(a.x + TrackDisplayPos(t) * (bw + bg), a.y + bh + 3.0f), app.SwSolo(i, t), !has(t))) app.SwToggleSolo(i, t);
                 if (ImGui::IsItemHovered()) Hint("%s solo on brick %d: only this instrument plays. Press again to bring the others back. The same switch as S in the sequencer.", TrackNameShort(t), i + 1);
                 ImGui::PopID();
             }
@@ -1336,7 +1336,7 @@ void BricksPanel::DrawInspector(AppState& app, ChainPanel& chain) {
             if (ImGui::Selectable(cs.automation.mix.Any() ? "MIX   *" : "MIX", lane == kLaneMix)) lanePick_ = kLaneMix;
             if (ImGui::Selectable(cs.automation.filter.Any() ? "FILTER   *" : "FILTER", lane == kLaneFilter)) lanePick_ = kLaneFilter;
             ImGui::Separator();
-            for (int k = 0; k < kNumTracks; ++k) {
+            for (int k : kTrackOrder) {
                 char lb[40]; std::snprintf(lb, sizeof lb, "%s%s", TrackNameShort(k), cs.levels.TrackAny(k) ? "   *" : "");
                 if (ImGui::Selectable(lb, lane == k)) { lanePick_ = -1; app.seqCursorTrack = k; lanePickAt_ = k; }
             }

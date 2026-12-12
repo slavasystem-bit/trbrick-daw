@@ -7373,7 +7373,7 @@ int main(int argc, char** argv) {
             check(lab.find("void ChordLabPanel::UndoAll") != std::string::npos && lab.find("SceneLock lock(app.sequencer.PatternMutex(), \"CHORD LAB\");\n        n = app.UndoBackTo(labMark_);") != std::string::npos &&
                   lab.find("labMark_ = app.UndoMark();") != std::string::npos,
                   "c2 ui: UNDO ALL goes back to the marker taken at open, under the scene lock");
-            check(lab.find("app.sequencer.QueueLiveChord(notes, cnt, 0.85f);") != std::string::npos && lab.find("Place(app, liveChord_, app.sequencer.LiveChordStart(), app.sequencer.LiveChordRecLen());") != std::string::npos &&
+            check(lab.find("app.sequencer.QueueLiveChord(notes, cnt, 0.85f, app.chordLane);") != std::string::npos && lab.find("Place(app, liveChord_, app.sequencer.LiveChordStart(app.chordLane), app.sequencer.LiveChordRecLen(app.chordLane));") != std::string::npos &&
                   lab.find("REC WHAT I PLAY") != std::string::npos && lab.find("SceneLock lock(app.sequencer.PatternMutex(), \"CHORD LAB LIVE\");") != std::string::npos,
                   "c2 ui: a click while the loop plays queues a live chord under the lock; REC WHAT I PLAY writes it where it sounded");
             check(lab.find("float ChordLabPanel::DrawPlay") != std::string::npos && lab.find("SceneLock lock(app.sequencer.PatternMutex(), \"CHORD LAB PLAY\");\n        app.PushUndo();") != std::string::npos &&

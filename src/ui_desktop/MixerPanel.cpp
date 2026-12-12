@@ -56,7 +56,7 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
     for (int i = 0; i < kNumTracks; ++i) {
         auto& mt = app.EditMixer().tracks[i];
         Track& t = pat.tracks[i];
-        float ry = rowsTop + i * layout.rowH;
+        float ry = rowsTop + TrackDisplayPos(i) * layout.rowH;   // CHORD 2 sits right after CHORD
         ImGui::PushID(i);
 
         if (app.seqCursorTrack == i) {

@@ -550,7 +550,7 @@ void BottomPanel::DrawMutePads(AppState& app) {
     const int scene = app.project.currentPattern;
     const bool anySolo = app.SwAnySolo(brick);
     for (int t = 0; t < kNumTracks; ++t) {
-        const ImVec2 p0(o.x + t * (kBarW + kBarGap), o.y), p1(p0.x + kBarW, p0.y + bh);
+        const ImVec2 p0(o.x + TrackDisplayPos(t) * (kBarW + kBarGap), o.y), p1(p0.x + kBarW, p0.y + bh);
         const bool has = app.TrackHasNotes(scene, t), muted = app.SwMuted(brick, t), solo = app.SwSolo(brick, t);
         const bool silenced = anySolo && !solo;
         ImGui::PushID(t);

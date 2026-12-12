@@ -294,7 +294,7 @@ void SidechainPanel::DrawCells(AppState& app, std::array<PumpSettings, kNumPumps
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::TextDisabled("WHO IS TURNED DOWN, AND HOW MUCH");
     const float rowH = 26.0f;
-    for (int t = 0; t < kNumTracks; ++t) {
+    for (int t : kTrackOrder) {
         ImGui::PushID(100 + t);
         const ImVec2 r0 = ImGui::GetCursorScreenPos();
         dl->AddCircleFilled(ImVec2(r0.x + 8, r0.y + rowH * 0.5f), 4.0f, TrackColor(t));
