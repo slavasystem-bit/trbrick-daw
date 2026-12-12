@@ -236,7 +236,7 @@ inline int SampleTgtOf(AppState& app, int track) {
     track = std::clamp(track, 0, kNumTracks - 1);
     if (track < kNumDrumTracks) return -3;
     if (track == kSamplerTrackIndex) return AppState::kTargetSampler;
-    if (app.EditedPatch(track == kChordTrackIndex, track - kNumDrumTracks).engineType != SynthEngineType::Sample) return -2;
+    if (app.EditedPatch(IsChordTrackIndex(track), track - kNumDrumTracks).engineType != SynthEngineType::Sample) return -2;
     return AppState::SampleTargetOfTrack(track);
 }
 struct SceneLenWish { int scene = -1, len = 16; bool pending = false; };
@@ -256,7 +256,7 @@ inline std::string Db(float db) { char b[16]; std::snprintf(b, sizeof b, "%+.1f 
 enum class KnobOwner { Drum, Synth, Chord, Sampler };
 inline KnobOwner OwnerOf(int track) {
     if (track < kNumDrumTracks) return KnobOwner::Drum;
-    if (track == kChordTrackIndex) return KnobOwner::Chord;
+    if (IsChordTrackIndex(track)) return KnobOwner::Chord;   // CHORD and CHORD 2 (EditedPatch(true, track - 6) picks the lane)
     if (track == kSamplerTrackIndex) return KnobOwner::Sampler;
     return KnobOwner::Synth;
 }
@@ -2677,7 +2677,7 @@ public:
             if (c.item < 0 || c.item >= static_cast<int>(list.size())) return;
             const SynthPresetData& pr = AllSynthPresets()[static_cast<size_t>(list[static_cast<size_t>(c.item)])];
             const bool chord = o == lk::KnobOwner::Chord;
-            const int idx = chord ? 0 : c.track - kNumDrumTracks;
+            const int idx = chord ? AppState::ChordPatchIdx(ChordLaneOfTrack(c.track)) : c.track - kNumDrumTracks;
             app.PushSoundUndo();
             app.EditedPatch(chord, idx) = pr.patch;
             app.PushEditedPatchToEngine(chord, idx);

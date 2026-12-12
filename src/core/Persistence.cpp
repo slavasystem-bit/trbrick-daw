@@ -1322,7 +1322,7 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
                 if (fileFormat >= 6) {   // the brick's sound follows the track where it sounds the same (as a thrown brick does)
                     Pattern& ts = project.patterns[static_cast<size_t>(kTrackSoundSlot)];
                     brick.ownSound = 0;
-                    if (project.trackSoundMask == 0) { CopyAllParts(ts, brick); project.trackSoundMask = 255; }
+                    if (project.trackSoundMask == 0) { CopyAllParts(ts, brick); project.trackSoundMask = 255 | 256; }   // every sound part, CHORD 2 (256) too
                     else for (int part = 0; part < kNumParts; ++part) if (SoundPartText(brick, part) != SoundPartText(ts, part)) brick.ownSound |= static_cast<uint16_t>(1u << part);
                 }
             }
@@ -1362,6 +1362,13 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             folded[static_cast<size_t>(sl)] = true;
         }
         for (int sl = kNumLiveScenes; sl < kNumPatterns; ++sl) if (folded[static_cast<size_t>(sl)]) ClearSceneMuteFlags(project.patterns[static_cast<size_t>(sl)]);
+    }
+    // CHORD 2 (format 24): the mute masks grew from 11 to 12 bits. In an older file CHORD muted means CHORD 2 muted too, so a brick's
+    // SOLO, MUTE ALL, DROP or KEEP mask and a LIVE group that muted everything still read (and light) as the same button.
+    if (fileFormat < 24) {
+        const auto widen = [](uint16_t m) { return (m & (1u << kChordTrackIndex)) ? static_cast<uint16_t>(m | (1u << kChord2TrackIndex)) : m; };
+        for (int i = 0; i < project.songChainLength; ++i) project.songChain[static_cast<size_t>(i)].muteMask = widen(project.songChain[static_cast<size_t>(i)].muteMask);
+        for (Project::LiveGroup& g : project.liveGroups) g.bits = widen(g.bits);
     }
     // Before format 13 there was one sidechain: every Kick hit ducked Bass (synth 1) by `amount`, falling at a fixed 6 ms per
     // full scale and climbing back at `amount` per `release` seconds (so it was fully back amount x release after the hit). Pump 0

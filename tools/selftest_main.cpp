@@ -2737,14 +2737,21 @@ int main(int argc, char** argv) {
         check(l2.patterns[0].ownSound == c2.patterns[0].ownSound, "chord 2: the own-sound bits (kit at bit 12, chord 2 at bit 11) survive a reload");
         {   // an older file (format 23): the kit was bit 11 of ownSound; it moves to bit 12, CHORD 2 starts empty
             std::ifstream in("selftest_tmp_safety/chord2.t8proj"); std::string ln, old;
+            bool chainSeen = false;   // the first step0= is the chain's (later ones are notes of a scene)
             while (std::getline(in, ln)) {
                 if (ln.rfind("format=", 0) == 0) ln = "format=23";
                 if (ln.rfind("ownSound=", 0) == 0) ln = "ownSound=" + std::to_string(1u << 11);
+                if (ln.rfind("arr0=", 0) == 0 || ln.rfind("liveGroup0=", 0) == 0 || ln.rfind("liveGroup1=", 0) == 0) continue;
                 old += ln + "\n";
+                if (ln == "format=23")   // 11-bit masks: LIVE groups MUTE ALL and DROP (all but kick + bass); brick 1 = SOLO of the snare
+                    old += "liveGroup0=" + std::to_string(0x7FFu) + ",ALL\nliveGroup1=" + std::to_string(0x7BEu) + ",DROP\n";
+                if (!chainSeen && ln.rfind("step0=", 0) == 0 && (chainSeen = true)) old += "arr0=" + std::to_string(0x7FFu & ~2u) + ",0,0,0,1,1,0,-1,1,0\n";
             }
             { std::ofstream o("selftest_tmp_safety/chord2_old.t8proj", std::ios::trunc); o << old; }
             Project o2;
             check(LoadProject(o2, "selftest_tmp_safety/chord2_old.t8proj") && o2.patterns[0].ownSound == (1u << kPartKit), "chord 2: an older file's kit bit (11) moves to bit 12");
+            check(o2.songChainLength > 0 && o2.songChain[0].muteMask == (kMuteAllTracks & ~2u), "chord 2: an older brick's SOLO mask (11 bits) is still SOLO with 12 tracks");
+            check(o2.liveGroups[0].bits == kMuteAllTracks && o2.liveGroups[1].bits == kMuteAllButKickBass, "chord 2: an older LIVE group's MUTE ALL / DROP masks still mean MUTE ALL / DROP");
             std::remove("selftest_tmp_safety/chord2_old.t8proj");
         }
         // playback: each chord track sounds through its own voice pool, with its own sound
@@ -2778,9 +2785,12 @@ int main(int argc, char** argv) {
         e2.GetMixer().tracks[kChord2TrackIndex].mute = true;
         check(!e2.GetMixer().tracks[kChordTrackIndex].mute, "chord 2: muting it leaves CHORD playing");
         s2.Stop();
-        check(!e2.Chord(1).IsActive() || true, "chord 2: stop");
+        render(2.0);
+        check(!e2.Chord(0).IsActive() && !e2.Chord(1).IsActive(), "chord 2: stop ends both chord tracks");
         std::remove("selftest_tmp_safety/chord2.t8proj");
     }
+    check(lk::OwnerOf(kChord2TrackIndex) == lk::KnobOwner::Chord && lk::OwnerOf(kChordTrackIndex) == lk::KnobOwner::Chord && lk::OwnerOf(kSamplerTrackIndex) == lk::KnobOwner::Sampler,
+          "chord 2: the Launchkey knobs treat CHORD 2 as a chord track (not as SYNTH 3)");
     {   // CHORD 2 in the app: the chord tools follow the chord track you pick
         AppState a; a.engine.Init(44100); a.sequencer.Init(&a.engine, &a.project);
         a.chordLane = 1;
