@@ -10358,14 +10358,27 @@ int main(int argc, char** argv) {
         // < >
         app.seqCursorTrack = 0;
         dk.Handle(cc(lk::kTrackLeftCc, 127), app, 80.0);
-        check(app.seqCursorTrack == kNumTracks - 1, "launchkey: < selects the previous instrument (wraps)");
+        check(app.seqCursorTrack == kTrackOrder[kNumTracks - 1], "launchkey: < selects the previous instrument (wraps, in the screen's order: the sampler is last)");
         dk.Handle(cc(lk::kTrackRightCc, 127), app, 80.1); dk.Handle(cc(lk::kTrackRightCc, 0), app, 80.2);
         check(app.seqCursorTrack == 0, "launchkey: > selects the next one, the release does nothing");
 
         // pads: each selects an instrument; Shift held = top scenes, bottom chord bank (the person's map of 2026-12-06)
         check(lk::PadTrack(0) == 0 && lk::PadTrack(5) == kNumDrumTracks - 1 && lk::PadTrack(6) < 0 && lk::PadTrack(8) == kNumDrumTracks &&
-              lk::PadTrack(11) == kChordTrackIndex && lk::PadTrack(12) == kSamplerTrackIndex && lk::PadTrack(13) < 0,
-              "launchkey: top pads KICK..PERC, bottom pads BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER, the rest none");
+              lk::PadTrack(11) == kChordTrackIndex && lk::PadTrack(12) == kSamplerTrackIndex && lk::PadTrack(13) == kChord2TrackIndex && lk::PadTrack(14) < 0,
+              "launchkey: top pads KICK..PERC, bottom pads BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER, CHORD 2, the rest none");
+        {   // CHORD 2: > from CHORD goes to CHORD 2 (the screen's order), and on to the sampler
+            const int keep = app.seqCursorTrack;
+            app.seqCursorTrack = kChordTrackIndex;
+            dk.Handle(cc(lk::kTrackRightCc, 127), app, 84.0); dk.Handle(cc(lk::kTrackRightCc, 0), app, 84.05);
+            const bool toC2 = app.seqCursorTrack == kChord2TrackIndex;
+            dk.Handle(cc(lk::kTrackRightCc, 127), app, 84.1); dk.Handle(cc(lk::kTrackRightCc, 0), app, 84.15);
+            check(toC2 && app.seqCursorTrack == kSamplerTrackIndex, "launchkey: > goes CHORD -> CHORD 2 -> SAMPLER, as on the screen");
+            const auto std = lklayout::StandardPadPages();
+            check(std[0].pads[13].kind == lklayout::PadKind::Select && std[0].pads[13].arg == kChord2TrackIndex &&
+                  std[1].pads[13].kind == lklayout::PadKind::Mute && std[1].pads[13].arg == kChord2TrackIndex &&
+                  lklayout::PadArgCount(lklayout::PadKind::Mute) == kNumTracks, "launchkey: CHORD 2 has the free pad on INSTRUMENTS and its MUTE on LIVE");
+            app.seqCursorTrack = keep;
+        }
         dk.Handle(note(lk::kPadTop0 + 1, 100), app, 85.0);
         check(app.seqCursorTrack == static_cast<int>(DrumSlot::Snare), "launchkey: top pad 2 selects SNARE");
         dk.Handle(note(lk::kPadLow0 + 3, 100), app, 85.1);
@@ -10982,7 +10995,7 @@ int main(int argc, char** argv) {
                 { ll::Layouts old; old.Parse("current\t0\nlayout\tOLD\n"); check(old.list.size() == 1 && old.list[0].padPages.empty(), "pad pages: a file from before keeps the program's own pads"); }
                 { ll::Layouts bad; bad.Parse("layout\tX\npadpage\t0\t0\tP\npad\t3\t99\t0\t0\t0\t\npad\t40\t1\t0\t0\t0\t\npad\t2\t1\t77\t1\t12\tAB\n");
                   const ll::Pad& b2 = bad.list[0].padPages[0].pads[2];
-                  check(bad.list[0].padPages[0].pads[3].kind == PK::None && b2.kind == PK::Select && b2.arg == 10 && !b2.hold && b2.colour == ll::kPadColours,
+                  check(bad.list[0].padPages[0].pads[3].kind == PK::None && b2.kind == PK::Select && b2.arg == kNumTracks - 1 && !b2.hold && b2.colour == ll::kPadColours,
                         "pad pages: a broken line is skipped or clamped (unknown job, pad 40, instrument 77, HOLD on SELECT, colour 12)"); }
                 ll::G().layouts = pl;
                 app.seqCursorTrack = 0; dl.Update(app, 2010.0);

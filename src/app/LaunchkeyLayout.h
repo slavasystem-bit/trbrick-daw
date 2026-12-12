@@ -57,7 +57,7 @@ constexpr int kPads = 16;
 constexpr int kMaxPadPages = 8;
 constexpr int kPadColours = 8;    // a pad's own colour 1..8 (0 = AUTO): red, orange, yellow, green, blue, purple, pink, white
 enum class PadKind : uint8_t {
-    None, Select, Mute, Solo,     // arg = the instrument (0..10)
+    None, Select, Mute, Solo,     // arg = the instrument (0..11, CHORD 2 = 11)
     Scene, Chords,                // arg = the scene 0..15 / the chord scene 0..7
     RecMidi, Lfo, PresetList, NextSound, Fill, NextFill, Riser, NextRiser, Stutter, Drop, PlayStop, Undo, Redo, Apply,
     KnobPage,                     // arg = the knob page in the FUNC ring (0..7)
@@ -69,7 +69,7 @@ enum class PadKind : uint8_t {
 inline bool PadHasArg(PadKind k) { return k == PadKind::Select || k == PadKind::Mute || k == PadKind::Solo || k == PadKind::Scene || k == PadKind::Chords || k == PadKind::KnobPage || k == PadKind::LayoutPick; }
 inline int PadArgCount(PadKind k) {
     switch (k) {
-        case PadKind::Select: case PadKind::Mute: case PadKind::Solo: return 11;
+        case PadKind::Select: case PadKind::Mute: case PadKind::Solo: return kNumTracks;
         case PadKind::Scene: return 16;
         case PadKind::Chords: case PadKind::KnobPage: case PadKind::LayoutPick: return 8;
         default: return 1;
@@ -102,6 +102,7 @@ inline std::vector<PadPage> StandardPadPages() {
     v[0].name = "INSTRUMENTS"; v[1].name = "LIVE"; v[2].name = "SCENES"; v[3].name = "SEQ"; v[3].seq = true;
     for (int i = 0; i < 6; ++i) { v[0].pads[static_cast<size_t>(i)] = MakePad(PadKind::Select, i); v[1].pads[static_cast<size_t>(i)] = MakePad(PadKind::Mute, i); }
     for (int i = 0; i < 5; ++i) { v[0].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Select, 6 + i); v[1].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Mute, 6 + i); }
+    v[0].pads[13] = MakePad(PadKind::Select, kChord2TrackIndex); v[1].pads[13] = MakePad(PadKind::Mute, kChord2TrackIndex);   // CHORD 2: the free pad
     v[0].pads[6] = MakePad(PadKind::RecMidi); v[0].pads[7] = MakePad(PadKind::Lfo); v[0].pads[14] = MakePad(PadKind::PresetList); v[0].pads[15] = MakePad(PadKind::NextSound);
     v[1].pads[6] = MakePad(PadKind::NextFill); v[1].pads[7] = MakePad(PadKind::Fill); v[1].pads[14] = MakePad(PadKind::NextRiser); v[1].pads[15] = MakePad(PadKind::Riser);
     for (int i = 0; i < 8; ++i) { v[2].pads[static_cast<size_t>(i)] = MakePad(PadKind::Scene, i); v[2].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Chords, i); }

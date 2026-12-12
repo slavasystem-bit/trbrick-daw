@@ -83,13 +83,15 @@ constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardo
 constexpr int kBrowseCc = 0x68;                                    // the arrow ▶ above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): the SAMPLES browser
 // The SAMPLES browser's pads (approved mockup launchkey_samples): bottom 1-4 HEAR, AUTO, TAKE, FAVOURITE; top 8 closes it.
 constexpr int kBrowseHearPad = 8, kBrowseAutoPad = 9, kBrowseTakePad = 10, kBrowseFavPad = 11, kBrowseClosePad = 7;
-// The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER.
+// The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER, CHORD 2 (the
+// pad that was free, so the sampler stays where the hands know it).
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
 constexpr int kRecMidiPad = 6;   // top pad 7 (instruments): REC MIDI on / off (approved mockup launchkey_note_rec, the person's choice 2026-12-08)
 constexpr int kBrowseListPad = 14, kBrowseItemPad = 15;   // bottom pads 7 / 8 (instruments): choose a preset (kit) / a sound (sample); > confirms
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
     if (pad >= 8 && pad < 8 + kNumSynthTracks + 2) return kNumDrumTracks + (pad - 8);
+    if (pad == 8 + kNumSynthTracks + 2) return kChord2TrackIndex;
     return -1;
 }
 
@@ -672,7 +674,7 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
 }
 inline Knob ReadKnob(AppState& app, int track, int k) {
     if (IsMoreSlot(k)) return ReadMore(app, track, k);
-    if (IsArpSlot(k)) return ReadArp(app.CurrentPattern().chordPlay, k - kArpSlot0);
+    if (IsArpSlot(k)) return ReadArp(ChordPlayOf(app.CurrentPattern(), app.chordLane), k - kArpSlot0);
     if (IsExtraSlot(k)) return ReadExtra(app, track, k);
     Knob r;
     // k = the knob's slot: 0-7 the first knob page, 8-15 the second (the person's map of 2026-12-07)
@@ -798,7 +800,7 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     if (lkscreens::IsSeqSlot(k)) return false;   // the SEQ knobs: a name only (the SEQ overview)
     const bool drumLk = OwnerOf(std::clamp(track, 0, kNumTracks - 1)) == KnobOwner::Drum || OwnerOf(std::clamp(track, 0, kNumTracks - 1)) == KnobOwner::Sampler;
     if (IsArpSlot(k)) {
-        const ChordPlay& cp = app.CurrentPattern().chordPlay;
+        const ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), app.chordLane);
         const Knob kn = ReadArp(cp, k - kArpSlot0);
         const std::string anm = KnobName(k, drumLk, kn.name);   // the screen editor: the person's name / picture
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, anm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
@@ -1176,7 +1178,8 @@ inline void DrawLive(Bitmap& bm, const std::string& title, const std::string& ri
     for (int x = 0; x < kScreenW; x += 2) bm.Set(x, 9);
     for (int i = 0; i < kNumTracks; ++i) {
         const LiveCell& l = c[static_cast<size_t>(i)];
-        const int col = i < kNumDrumTracks ? i : i - kNumDrumTracks, cx = col * 21, cy = i < kNumDrumTracks ? 12 : 38;
+        const int at = TrackDisplayPos(i);   // CHORD 2 right after CHORD
+        const int col = at < kNumDrumTracks ? at : at - kNumDrumTracks, cx = col * 21, cy = at < kNumDrumTracks ? 12 : 38;
         DrawText(bm, cx + 1, cy, l.name.substr(0, 3));
         if (l.muted) bm.HLine(cx, cx + 18, cy + 3);
         DrawText(bm, cx + 1, cy + 8, l.notes ? std::to_string(l.steps) : std::string("-"));
@@ -1327,7 +1330,7 @@ public:
     static std::vector<int> KnobRing(const lklayout::Layout& l, int track) {
         const int g = LayoutGroup(track);
         std::vector<int> ring = lklayout::Ring(l, g);
-        if (g != 0 || std::clamp(track, 0, kNumTracks - 1) == kChordTrackIndex) return ring;
+        if (g != 0 || IsChordTrackIndex(std::clamp(track, 0, kNumTracks - 1))) return ring;
         const auto& pages = l.groups[0];
         ring.erase(std::remove_if(ring.begin(), ring.end(), [&](int i) {
             bool arp = false, other = false;
@@ -1629,7 +1632,7 @@ public:
         int muted = 0;
         { AppState::ArmScope arm(app, app.ArmedScene()); for (int i = 0; i < kNumTracks; ++i) if (app.SwMuted(-1, i)) ++muted; }
         t.v[10] = std::to_string(muted);
-        t.v[11] = app.project.chordBankOn ? std::to_string(std::clamp(sq.ChordSceneCur(), 0, kNumChordScenes - 1) + 1) : std::string("-");
+        t.v[11] = app.project.ChordBankOn(app.chordLane) ? std::to_string(std::clamp(sq.ChordSceneCur(app.chordLane), 0, kNumChordScenes - 1) + 1) : std::string("-");
         return t;
     }
     // What pad `pad` of pad page `layer` does on its own (Settings > MIDI Map...). Reads track names: under the scene lock.
@@ -1721,7 +1724,7 @@ public:
             const bool was = arrowStep_; arrowStep_ = true;
             struct Back { bool& r; bool w; ~Back() { r = w; } } back{arrowStep_, was};
             const int cur = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
-            int n = 4 + (lk::OwnerOf(cur) != lk::KnobOwner::Drum ? 1 : 0) + (cur == kChordTrackIndex ? 1 : 0);   // 1, 2, EQ, (LFO), (ARP), SONG
+            int n = 4 + (lk::OwnerOf(cur) != lk::KnobOwner::Drum ? 1 : 0) + (IsChordTrackIndex(cur) ? 1 : 0);   // 1, 2, EQ, (LFO), (ARP), SONG
             if (const lklayout::Layout* l = lklayout::G().layouts.Cur(); l != nullptr && !KnobRing(*l, cur).empty()) n = static_cast<int>(KnobRing(*l, cur).size());
             for (int i = 0; i < n - 1; ++i) Handle(f, app, now);   // one page back = the ring less one forward
             return;
@@ -1765,7 +1768,7 @@ public:
             if (songOn_) { SetSong(app, false, now); knobPage_ = 1; SetKnobPage(app, 0, now); return; }
             if (lfoOn_) {
                 lfoOn_ = false; DropPicture();
-                if (cur == kChordTrackIndex) { SetArp(app, true, now); return; }
+                if (IsChordTrackIndex(cur)) { SetArp(app, true, now); return; }
                 SetSong(app, true, now); return;
             }
             if (eqOn_) {
@@ -1853,7 +1856,7 @@ public:
         }
         if (type == 0xB0 && m.d2 > 0 && (m.d1 == lk::kTrackLeftCc || m.d1 == lk::kTrackRightCc)) {
             const int dir = m.d1 == lk::kTrackRightCc ? 1 : -1;
-            app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
+            app.seqCursorTrack = kTrackOrder[(TrackDisplayPos(std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)) + dir + kNumTracks) % kNumTracks];   // in the screen's order
             app.detailOpen = true;
             app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])));
             return;
@@ -2053,11 +2056,11 @@ public:
             Light(i, lk::kPadTop0 + i, col, flash);
         }
         for (int c = 0; c < 8; ++c) {   // chord bank (the screen's colours: amber = edited, purple = sounding)
-            const bool bank = app.project.chordBankOn, empty = app.ChordSceneEmpty(c);
+            const bool bank = app.project.ChordBankOn(app.chordLane), empty = app.ChordSceneEmpty(c);
             int col = empty ? lk::kOff : lk::kPurpleDim;
             bool flash = false;
-            if (bank && c == app.project.chordSceneEdit) col = lk::kAmber;
-            if (bank && sq.ChordSceneCur() == c && !empty) col = lk::kPurple;
+            if (bank && c == app.project.ChordSceneEdit(app.chordLane)) col = lk::kAmber;
+            if (bank && sq.ChordSceneCur(app.chordLane) == c && !empty) col = lk::kPurple;
             if (bank && sq.PendingChordScene() == c) { col = lk::kPurple; flash = true; }
             if (!bank) col = empty ? lk::kOff : lk::kDimWhite;
             Light(8 + c, lk::kPadLow0 + c, col, flash);
@@ -2108,7 +2111,7 @@ public:
             const int ps = playing ? sq.PlayPatternIndex() : scene;
             line1 = "PADS: SCN+CHORD";
             if (ps >= 0 && ps < kNumLiveScenes) std::snprintf(l2, sizeof l2, "TOP  SCENE > %02d", ps + 1); else std::snprintf(l2, sizeof l2, "TOP  SCENES 1-8");
-            if (app.project.chordBankOn) std::snprintf(l3, sizeof l3, "LOW  CHORD > %d", std::clamp(sq.ChordSceneCur(), 0, kNumChordScenes - 1) + 1);
+            if (app.project.ChordBankOn(app.chordLane)) std::snprintf(l3, sizeof l3, "LOW  CHORD > %d", std::clamp(sq.ChordSceneCur(app.chordLane), 0, kNumChordScenes - 1) + 1);
             else std::snprintf(l3, sizeof l3, "LOW  CHORDS 1-8");
         }
         if (CustomPads()) {   // the person's pad page (text screen only with the pictures off)
@@ -2119,7 +2122,7 @@ public:
             { std::string a2 = l2, a3 = l3; lkscreens::Rest(lkscreens::G(), padMode_, Tokens(app), line1, a2, a3);
               std::snprintf(l2, sizeof l2, "%s", a2.c_str()); std::snprintf(l3, sizeof l3, "%s", a3.c_str()); }
         if (arpOn_) {   // the mockup's ARP screen: CHORD + mode, rate / order / octaves, gate / smooth
-            const ChordPlay& cp = pat.chordPlay;
+            const ChordPlay& cp = ChordPlayOf(pat, app.chordLane);
             line1 = std::string("CHORD  ") + ChordPlayModeName(cp.mode);
             std::snprintf(l2, sizeof l2, "%s  %s  %d OCT", ChordPlayRateName(cp.rate), ChordPlayOrderName(cp.order), cp.octaves);
             std::snprintf(l3, sizeof l3, "GATE %d%%%s", cp.gate, cp.smooth ? "  SMOOTH" : "");
@@ -2174,7 +2177,7 @@ public:
     // Under the scene lock.
     void DrawScenesFor(AppState& app, lk::Bitmap& bm, double now) const {
         const Sequencer& sq = app.sequencer;
-        const bool playing = sq.IsPlaying(), bank = app.project.chordBankOn;
+        const bool playing = sq.IsPlaying(), bank = app.project.ChordBankOn(app.chordLane);
         std::array<lk::SlotCell, 16> c;
         for (int i = 0; i < 8; ++i) {
             lk::SlotCell& s = c[static_cast<size_t>(i)];
@@ -2188,9 +2191,9 @@ public:
             lk::SlotCell& s = c[static_cast<size_t>(8 + k)];
             s.label = "C" + std::to_string(k + 1);
             s.empty = app.ChordSceneEmpty(k);
-            s.on = bank && !s.empty && sq.ChordSceneCur() == k;
+            s.on = bank && !s.empty && sq.ChordSceneCur(app.chordLane) == k;
             s.pending = bank && sq.PendingChordScene() == k;
-            s.edit = bank && k == app.project.chordSceneEdit;
+            s.edit = bank && k == app.project.ChordSceneEdit(app.chordLane);
         }
         char right[16];
         std::snprintf(right, sizeof right, "%d BPM", static_cast<int>(std::lround(playing ? sq.PlayBpm() : app.CurrentPattern().bpm)));
@@ -2371,7 +2374,7 @@ public:
             }
         }
         if (knob == 0) {   // the instrument
-            if (const int d = list(0)) { app.seqCursorTrack = (track + d + kNumTracks) % kNumTracks; app.detailOpen = true; hum_.Forget(); seqPage_ = 0; seqSel_ = 0; seqHeld_ = -1; }   // a held pad belonged to the old instrument
+            if (const int d = list(0)) { app.seqCursorTrack = kTrackOrder[(TrackDisplayPos(track) + d + kNumTracks) % kNumTracks]; app.detailOpen = true; hum_.Forget(); seqPage_ = 0; seqSel_ = 0; seqHeld_ = -1; }   // a held pad belonged to the old instrument
             return;
         }
         if (knob == 1) {   // the page of 16 steps
@@ -2538,7 +2541,7 @@ public:
         const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const bool smp = lk::OwnerOf(track) == lk::KnobOwner::Sampler;
         app.SetStatus(std::string("LAUNCHKEY KNOBS LFO: RATE, DEPTH, SHAPE, TARGET, ") + (smp ? "DECAY, SUSTAIN, RELEASE, FLT ENV" : "FLT ENV, GLIDE, DETUNE (WITH UNISON), SUB") +
-                      ". FUNC = " + (track == kChordTrackIndex ? "ARP" : "SONG"));
+                      ". FUNC = " + (IsChordTrackIndex(track) ? "ARP" : "SONG"));
         if (!overviewOn_) TempScreen("LFO", "RATE DEPTH SHAPE..", now);
     }
     void SetSong(AppState& app, bool on, double now) {
@@ -2556,23 +2559,23 @@ public:
         DropPicture();
         if (on) {
             browse_.kind = 0;
-            app.seqCursorTrack = kChordTrackIndex;
+            if (!IsChordTrackIndex(app.seqCursorTrack)) app.seqCursorTrack = app.ChordTi();   // CHORD 2: the ARP of the chord track in use
             app.detailOpen = true;
             arpOpenedLab_ = !app.ChordLabOpen();
             if (arpOpenedLab_) app.OpenTool(AppState::Tool::ChordLab);
-            const ChordPlay& cp = app.CurrentPattern().chordPlay;
+            const ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), app.chordLane);
             app.SetStatus(std::string("LAUNCHKEY ARP: KNOBS = MODE RATE GATE OCTAVES ORDER SMOOTH (CHORD LAB > PLAY). NOW ") + ChordPlayModeName(cp.mode) + ". FUNC = KNOBS BACK");
             if (!overviewOn_) TempScreen("ARP KNOBS", ChordPlayModeName(cp.mode), now);   // overview: the ARP page's 8 knobs at once
         } else {
             if (arpOpenedLab_ && app.ChordLabOpen()) app.CloseTool(AppState::Tool::ChordLab);
             arpOpenedLab_ = false;
             app.SetStatus("LAUNCHKEY ARP: KNOBS BACK (THE CHORDS KEEP THEIR PLAY MODE)");
-            if (!overviewOn_) TempScreen("KNOBS BACK", ChordPlayModeName(app.CurrentPattern().chordPlay.mode), now);
+            if (!overviewOn_) TempScreen("KNOBS BACK", ChordPlayModeName(ChordPlayOf(app.CurrentPattern(), app.chordLane).mode), now);
         }
     }
     // An ARP knob turned: the lists move one entry per 3 detents, GATE 1 % per detent, SMOOTH on to the right / off to the left.
     void TurnArp(AppState& app, int i, int delta) {
-        ChordPlay& cp = app.CurrentPattern().chordPlay;
+        ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), app.chordLane);
         if (i == 2) { cp.gate = static_cast<uint8_t>(std::clamp(cp.gate + delta, 10, 100)); return; }
         int& acc = arpAcc_[static_cast<size_t>(std::clamp(i, 0, lk::kArpKnobs - 1))];
         acc += delta;
@@ -2739,7 +2742,7 @@ private:
             case K::Riser: return app.sequencer.IsRiserPending() || app.engine.Risers().AnyActive();
             case K::PlayStop: return app.sequencer.IsPlaying();
             case K::Scene: return app.sequencer.IsPlaying() ? app.sequencer.PlayPatternIndex() == p.arg : app.project.currentPattern == p.arg;
-            case K::Chords: return app.project.chordBankOn && app.sequencer.ChordSceneCur() == p.arg && !app.ChordSceneEmpty(p.arg);
+            case K::Chords: return app.project.ChordBankOn(app.chordLane) && app.sequencer.ChordSceneCur(app.chordLane) == p.arg && !app.ChordSceneEmpty(p.arg);
             case K::KnobPage: return CustomPage() != nullptr && custom_ == p.arg;
             case K::LayoutPick: return lklayout::G().layouts.current == p.arg;
             case K::PresetList: return browse_.kind == 1;
@@ -2841,7 +2844,7 @@ private:
             case K::Solo: bright = lk::TrackPadColour(t, true); dim = lk::TrackPadColour(t, false); flash = app.SwQueued(AppState::QueuedSwitch::Solo, static_cast<uint16_t>(t)); break;
             case K::Scene: bright = lk::kGreen; dim = SceneHasNotes(app.project.patterns[static_cast<size_t>(std::clamp(p.arg, 0, kNumPatterns - 1))]) ? lk::kGreenDim : lk::kOff;
                            flash = app.sequencer.IsPlaying() && app.sequencer.PendingScene() == p.arg; break;
-            case K::Chords: bright = lk::kPurple; dim = app.ChordSceneEmpty(p.arg) ? lk::kOff : lk::kPurpleDim; flash = app.project.chordBankOn && app.sequencer.PendingChordScene() == p.arg; break;
+            case K::Chords: bright = lk::kPurple; dim = app.ChordSceneEmpty(p.arg) ? lk::kOff : lk::kPurpleDim; flash = app.project.ChordBankOn(app.chordLane) && app.sequencer.PendingChordScene(app.chordLane) == p.arg; break;
             case K::RecMidi: bright = lk::kRed; dim = lk::kRedDim; flash = on; break;
             case K::Lfo: if (lk::LfoState(app, sel) < 0) { col = lk::kOff; return; } break;
             case K::Fill: flash = app.LiveFillPending(); break;
