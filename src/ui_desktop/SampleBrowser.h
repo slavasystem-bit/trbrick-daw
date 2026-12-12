@@ -97,8 +97,8 @@ public:
             if (!app.SlotInUse(i)) continue;
             const Pattern& pt = app.project.patterns[static_cast<size_t>(i)];
             add(pt.samplerPatch.file, TrackDisplayName(pt.tracks[static_cast<size_t>(kSamplerTrackIndex)]), i);
-            for (int k = 0; k <= kNumSynthTracks; ++k) {
-                const int ti = k < kNumSynthTracks ? kNumDrumTracks + k : kChordTrackIndex;
+            for (int k = 0; k < kNumSynthTracks + kNumChordTracks; ++k) {   // the SAMPLE engines: Synth1..3, CHORD, CHORD 2
+                const int ti = k < kNumSynthTracks ? kNumDrumTracks + k : ChordTrackOfLane(k - kNumSynthTracks);
                 add(app.SynthSampleWanted(i, k), TrackDisplayName(pt.tracks[static_cast<size_t>(ti)]) + " (SAMPLE)", i);
             }
             if (pt.fill.kind == FillKind::Sample && pt.fill.when != FillWhen::Off) add(pt.fill.Sample(), "FILL", i);   // C4b: the scene's SAMPLE fill

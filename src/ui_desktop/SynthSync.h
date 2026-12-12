@@ -19,8 +19,9 @@ namespace t8::desktop {
 // kNumDrumTracks + kNumSynthTracks, i.e. 9), false for everything else.
 // Matches the fixed Kick..Perc,Synth1..3,Chord ordering every panel in
 // this UI already assumes (see SequencerPanel.cpp/MixerPanel.cpp).
+// CHORD 2: true for CHORD 2 (track 11) as well.
 inline bool IsChordTrack(int trackIndex) {
-    return trackIndex == kNumDrumTracks + kNumSynthTracks;
+    return IsChordTrackIndex(trackIndex);
 }
 
 // Synth1..3 -> 0..2 (Project::synthPatches' index / AppState::prSynthIndex's
@@ -34,8 +35,20 @@ inline int SynthSlotForTrack(int trackIndex) {
 // (same ternary), just keyed by global track index instead of
 // AppState::prSynthIndex/synthViewChordSlot.
 inline const SynthPatch& TrackPatch(const AppState& app, int trackIndex) {
-    return IsChordTrack(trackIndex) ? app.project.patterns[static_cast<size_t>(app.project.currentPattern)].chordPatch
-                                     : app.project.patterns[static_cast<size_t>(app.project.currentPattern)].synthPatches[static_cast<size_t>(SynthSlotForTrack(trackIndex))];
+    const Pattern& pat = app.project.patterns[static_cast<size_t>(app.project.currentPattern)];
+    return IsChordTrack(trackIndex) ? ChordPatchOf(pat, ChordLaneOfTrack(trackIndex))
+                                     : pat.synthPatches[static_cast<size_t>(SynthSlotForTrack(trackIndex))];
+}
+
+// The patch index EditedPatch / PushEditedPatchToEngine take for a synth or chord track.
+inline int PatchIdxForTrack(int trackIndex) {
+    return IsChordTrack(trackIndex) ? AppState::ChordPatchIdx(ChordLaneOfTrack(trackIndex)) : SynthSlotForTrack(trackIndex);
+}
+
+// The slot of the last-preset memory of a synth or chord track: Synth1..3 = 0..2, CHORD = 3, CHORD 2 = 4.
+constexpr int kNumPresetSlots = kNumSynthTracks + kNumChordTracks;
+inline int PresetSlotForTrack(int trackIndex) {
+    return IsChordTrack(trackIndex) ? kNumSynthTracks + ChordLaneOfTrack(trackIndex) : SynthSlotForTrack(trackIndex);
 }
 
 // Applies one AdjustPatchParam step (see SynthParams.h -- `dir` is +1/-1,
@@ -50,7 +63,7 @@ inline const SynthPatch& TrackPatch(const AppState& app, int trackIndex) {
 inline void AdjustTrackPatchParam(AppState& app, int trackIndex, int paramIndex, int dir, bool pushUndo = true) {
     if (pushUndo) app.PushSoundUndo();   // v44.5.4: the patch belongs to the edited scene; the sound undo entry remembers which
     const bool chord = IsChordTrack(trackIndex);
-    const int slot = chord ? 0 : SynthSlotForTrack(trackIndex);
+    const int slot = PatchIdxForTrack(trackIndex);
     SynthPatch p = app.EditedPatch(chord, slot);
     AdjustPatchParam(p, paramIndex, dir);
     app.EditedPatch(chord, slot) = p;

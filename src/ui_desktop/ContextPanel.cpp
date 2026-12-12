@@ -221,7 +221,7 @@ void ContextPanel::PatchCell(AppState& app, int ti, int paramIndex) {
     int dir = steps > 0 ? 1 : -1;
     if (steps != 0) app.PushSoundUndo();
     for (int k = 0; k < std::abs(steps); ++k) AdjustTrackPatchParam(app, ti, paramIndex, dir, /*pushUndo=*/false);
-    if (steps != 0) presetIdx_[IsChordTrack(ti) ? kNumSynthTracks : SynthSlotForTrack(ti)] = -1;
+    if (steps != 0) presetIdx_[PresetSlotForTrack(ti)] = -1;
 }
 
 void ContextPanel::BlockBegin(const char* title) {
@@ -752,7 +752,7 @@ void ContextPanel::DrawSampleBlock(AppState& app, int ti, float width) {
             const double secs = (rb - ra) / std::max(1, smp->sampleRate) / rate;
             if (hearOffAt_ > 0.0) StopHear(app);
             const int8_t note = sp.root;
-            if (chord) app.engine.ChordNoteOn(&note, 1, 0.9f, false); else app.engine.SynthNoteOn(tgt, sp.root, 0.9f, false);
+            if (chord) app.engine.ChordNoteOn(&note, 1, 0.9f, false, tgt - kNumSynthTracks); else app.engine.SynthNoteOn(tgt, sp.root, 0.9f, false);
             hearOffAt_ = ImGui::GetTime() + std::clamp(sp.mode == 1 ? secs / std::max(1, static_cast<int>(sp.slices ? sp.slices : std::max<int>(1, sp.markCount))) : secs, 0.2, 8.0);
             hearTgt_ = tgt;
         }
@@ -1216,21 +1216,24 @@ void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
 // ===========================================================================
 
 void ContextPanel::ApplyPresetToTrack(AppState& app, int ti, int idx) {
-    const int slot = IsChordTrack(ti) ? kNumSynthTracks : SynthSlotForTrack(ti);
+    const int slot = PresetSlotForTrack(ti);
     const int total = static_cast<int>(AllSynthPresets().size() + app.CustomSynthPresetNamesCached().size());
     if (idx < 0 || idx >= total) return;
     bool oldChord = app.synthViewChordSlot;
     int oldSynth = app.prSynthIndex;
+    const int oldLane = app.chordLane;
     app.synthViewChordSlot = IsChordTrack(ti);
     if (!IsChordTrack(ti)) app.prSynthIndex = SynthSlotForTrack(ti);
+    else app.chordLane = ChordLaneOfTrack(ti);   // CHORD 2: the preset goes to this chord track
     app.ApplySynthPreset(idx);
     app.synthViewChordSlot = oldChord;
     app.prSynthIndex = oldSynth;
+    app.chordLane = oldLane;
     presetIdx_[slot] = idx;
 }
 
 void ContextPanel::DrawPresetBlock(AppState& app, int ti, float width) {
-    int slot = IsChordTrack(ti) ? kNumSynthTracks : SynthSlotForTrack(ti);
+    int slot = PresetSlotForTrack(ti);
     const SynthPatch& patch = TrackPatch(app, ti);
     const int total = static_cast<int>(AllSynthPresets().size() + app.CustomSynthPresetNamesCached().size());
 
@@ -1266,11 +1269,14 @@ void ContextPanel::DrawPresetBlock(AppState& app, int ti, float width) {
     if (NamePrompt("PresetSaveName", presetName_, sizeof(presetName_), "PRESET NAME")) {
         bool oldChord = app.synthViewChordSlot;
         int oldSynth = app.prSynthIndex;
+        const int oldLane = app.chordLane;
         app.synthViewChordSlot = IsChordTrack(ti);
         if (!IsChordTrack(ti)) app.prSynthIndex = SynthSlotForTrack(ti);
+        else app.chordLane = ChordLaneOfTrack(ti);
         app.SaveCurrentSynthAsPreset(presetName_);
         app.synthViewChordSlot = oldChord;
         app.prSynthIndex = oldSynth;
+        app.chordLane = oldLane;
     }
 
     // ENGINE button: waveform icon + engine name; click cycles the engine type
@@ -1533,7 +1539,7 @@ float ChordEnvMs(float pos) { pos = std::clamp(pos, 0.0f, 1.0f); return 2000.0f 
 // C2 part 3: CHORD LAB's SOUND column. Drawn by CHORD LAB in place of nothing else of this panel, so the browser is drawn here too.
 bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
     SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB SOUND");
-    const int ti = kChordTrackIndex, slot = kNumSynthTracks;
+    const int ti = app.ChordTi(), slot = PresetSlotForTrack(ti);   // CHORD 2: the chord track CHORD LAB works on
     const int total = static_cast<int>(AllSynthPresets().size() + app.CustomSynthPresetNamesCached().size());
     const int cur = presetIdx_[slot] < total ? presetIdx_[slot] : -1;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1569,7 +1575,7 @@ bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
     }
 
     // six knobs: the drag edits a 0..1 position (CUTOFF on a log scale, ATTACK / RELEASE on a square-root one, as the instrument block shows them)
-    SynthPatch& patch = app.EditedPatch(true, 0);
+    SynthPatch& patch = app.EditedPatch(true, PatchIdxForTrack(ti));
     Mixer::TrackState& mt = app.EditMixer().tracks[ti];
     const bool fm = patch.engineType == SynthEngineType::FM;
     const float ky = a.y + ImGui::GetFrameHeight() + 10.0f;
@@ -1624,14 +1630,14 @@ bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
                 case 4: SetChannelValue(app, ti, &ChannelMix::reverbSend, nv); break;
                 default: SetChannelValue(app, ti, &ChannelMix::volume, nv); break;
             }
-            if (k < 3) { app.PushEditedPatchToEngine(true, 0); presetIdx_[slot] = -1; }
+            if (k < 3) { app.PushEditedPatchToEngine(true, PatchIdxForTrack(ti)); presetIdx_[slot] = -1; }
         }
         if (r.cancelled) app.DropLastUndo();
     }
     ImGui::PopID();
     {   // the preset browser (the instrument block is not drawn while CHORD LAB shows its columns)
         const int bt = browser_.TrackIndex();
-        const int bslot = bt >= 0 ? (IsChordTrack(bt) ? kNumSynthTracks : SynthSlotForTrack(bt)) : 0;
+        const int bslot = bt >= 0 ? (PresetSlotForTrack(bt)) : 0;
         browser_.Draw(app, bt >= 0 ? presetIdx_[bslot] : -1, [&](int idx) { if (bt >= 0) ApplyPresetToTrack(app, bt, idx); });
     }
     return all;
@@ -1706,7 +1712,7 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
     // the preset browser belongs to the track it was opened for, not to the one selected now
     {
         const int bt = browser_.TrackIndex();
-        const int bslot = bt >= 0 ? (IsChordTrack(bt) ? kNumSynthTracks : SynthSlotForTrack(bt)) : 0;
+        const int bslot = bt >= 0 ? (PresetSlotForTrack(bt)) : 0;
         browser_.Draw(app, bt >= 0 ? presetIdx_[bslot] : -1, [&](int idx) { if (bt >= 0) ApplyPresetToTrack(app, bt, idx); });
     }
 }

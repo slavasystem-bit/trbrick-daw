@@ -7386,7 +7386,7 @@ int main(int argc, char** argv) {
                 const std::string col = f == std::string::npos ? std::string() : cx.substr(f, 9000);
                 check(!col.empty() && col.find("SceneLock lock(app.sequencer.PatternMutex(), \"CHORD LAB SOUND\");") != std::string::npos &&
                       col.find("\"CUTOFF\", \"ATTACK\", \"RELEASE\", \"WIDTH\", \"REVERB\", \"LEVEL\"") != std::string::npos &&
-                      col.find("app.EditedPatch(true, 0)") != std::string::npos && col.find("app.PushEditedPatchToEngine(true, 0)") != std::string::npos &&
+                      col.find("app.EditedPatch(true, PatchIdxForTrack(ti))") != std::string::npos && col.find("app.PushEditedPatchToEngine(true, PatchIdxForTrack(ti))") != std::string::npos &&
                       col.find("&ChannelMix::reverbSend") != std::string::npos && col.find("&ChannelMix::volume") != std::string::npos &&
                       col.find("if (r.started) app.PushUndo();") != std::string::npos && col.find("if (r.cancelled) app.DropLastUndo();") != std::string::npos &&
                       col.find("ApplyPresetToTrack(app, ti, n)") != std::string::npos && col.find("ALL KNOBS...") != std::string::npos &&

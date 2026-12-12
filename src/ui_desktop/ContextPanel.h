@@ -58,7 +58,7 @@ private:
     int eqDrag_ = -1;          // EQ curve node being dragged (0 HPF, 1 low, 2 mid, 3 high), -1 = none
     int synthTab_ = 0;         // SOUND tabs: 0 = OSC, 1 = FILTER, 2 = ENV + LFO, 3 = CHANNEL, 4 = AUTO
     int autoParam_ = 0;        // v44.39: the knob the AUTO tab draws (an AutoParam)
-    int presetIdx_[kNumSynthTracks + 1] = {-1, -1, -1, -1}; // last preset applied per slot (-1 = custom)
+    int presetIdx_[kNumSynthTracks + kNumChordTracks] = {-1, -1, -1, -1, -1}; // last preset applied per slot (PresetSlotForTrack; -1 = custom)
 
     // cell helpers
     template <class Apply>
@@ -118,7 +118,7 @@ private:
     int waveFrames_ = 0;
     double hearOffAt_ = 0.0;   // v44.53: HEAR of a SAMPLE synth: when the note is released (ImGui time), and where
     int hearTgt_ = -1;
-    void StopHear(AppState& app) { if (hearOffAt_ <= 0.0) return; if (hearTgt_ >= kNumSynthTracks) app.engine.ChordNoteOff(); else if (hearTgt_ >= 0) app.engine.SynthNoteOff(hearTgt_); hearOffAt_ = 0.0; }
+    void StopHear(AppState& app) { if (hearOffAt_ <= 0.0) return; if (hearTgt_ >= kNumSynthTracks) app.engine.ChordNoteOff(hearTgt_ - kNumSynthTracks); else if (hearTgt_ >= 0) app.engine.SynthNoteOff(hearTgt_); hearOffAt_ = 0.0; }
     float hitSens_ = 0.5f;   // v44.52.1: the sensitivity of FIND HITS (not saved: the marks are)
     std::vector<float> wavePeaks_;   // 2 floats (min, max) per column
     PresetBrowser browser_;
