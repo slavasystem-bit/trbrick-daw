@@ -1,8 +1,9 @@
 #pragma once
 // Which MIDI input ports TR-Brick listens to (no CoreMIDI here, so the rule is tested by t8_selftest on any system).
 // The Launchkey Mini MK4 shows two ports: its keys come on the "MIDI" one, its pads / knobs / buttons in DAW mode on the "DAW" one.
-// Port names as macOS shows them are not checked against a real device yet; the rule only needs "launchkey" and, for the
-// second port, "daw" somewhere in the name (Ardour's driver matches the same words).
+// The rule needs "launchkey" somewhere in the name and, for the second port, "daw" (macOS: "... DAW Out"). On Linux the ALSA
+// names depend on the kernel: newer ones show the device's own "... DAW In/Out", older ones only number the ports ("... MIDI 2"),
+// and a long name can be cut to "... DA". Ardour's Launchkey MK4 driver matches the same three forms (DAW | MIDI 2 | DA at the end).
 #include <string>
 
 namespace t8::midi {
@@ -14,7 +15,10 @@ inline PortKind ClassifyPort(const std::string& name) {
     n.reserve(name.size());
     for (char c : name) n += static_cast<char>((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
     if (n.find("launchkey") == std::string::npos) return PortKind::None;
-    return n.find("daw") != std::string::npos ? PortKind::Daw : PortKind::Keys;
+    while (!n.empty() && n.back() == ' ') n.pop_back();
+    auto endsWith = [&n](const char* tail) { const std::string t(tail); return n.size() >= t.size() && n.compare(n.size() - t.size(), t.size(), t) == 0; };
+    if (n.find("daw") != std::string::npos || endsWith("midi 2") || endsWith(" da")) return PortKind::Daw;
+    return PortKind::Keys;
 }
 
 } // namespace t8::midi

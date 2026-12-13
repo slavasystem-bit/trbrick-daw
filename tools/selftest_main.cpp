@@ -9765,6 +9765,11 @@ int main(int argc, char** argv) {
               "midi-keys: the Launchkey's MIDI port is the keys, its DAW port the controls");
         check(ClassifyPort("LAUNCHKEY MINI MK4 25 daw") == PortKind::Daw && ClassifyPort("APC mini mk2") == PortKind::None && ClassifyPort("IAC Driver Bus 1") == PortKind::None,
               "midi-keys: names in any case; other devices are not listened to");
+        check(ClassifyPort("Launchkey Mini MK4 25 Launchkey Mini MK4 25 MIDI 1") == PortKind::Keys &&
+              ClassifyPort("Launchkey Mini MK4 25 Launchkey Mini MK4 25 MIDI 2") == PortKind::Daw &&
+              ClassifyPort("Launchkey Mini MK4 25 LKMK4 DAW In") == PortKind::Daw && ClassifyPort("Launchkey Mini MK4 25 LKMK4 MIDI In") == PortKind::Keys &&
+              ClassifyPort("Launchkey Mini MK4 25 Launchkey Mini MK4 25 DA ") == PortKind::Daw && ClassifyPort("Launchkey Mini MK4 25 MIDI 20") == PortKind::Keys,
+              "midi-keys: Linux (ALSA) names: DAW, a numbered second port (MIDI 2) and a name cut to DA are the controls");
 
         check(MidiKeyPlayer::WhiteDegree(60) == 0 && MidiKeyPlayer::WhiteDegree(62) == 1 && MidiKeyPlayer::WhiteDegree(71) == 6 && MidiKeyPlayer::WhiteDegree(61) < 0,
               "midi-keys: C = I, D = II ... B = VII, black keys none");

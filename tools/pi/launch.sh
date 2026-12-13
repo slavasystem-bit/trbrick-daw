@@ -1,0 +1,86 @@
+#!/bin/bash
+# TR-Brick on the Raspberry Pi: the launcher (installed as ~/TR-Brick/launch.sh by tools/pi/install.sh).
+#
+# Every start (the Desktop icon, or the Pi starting up):
+#   1. with internet: fetches the newest main version from GitHub (the repository is public: no sign-in needed);
+#      ~/TR-Brick/choice.txt can name a pull request number to test instead of main ("main" or empty = main);
+#   2. if that version differs from the one built, builds the program (only what changed; a window says "please wait");
+#      if the build fails, the version that was built before is started and a window says so;
+#   3. starts TR-Brick on the whole screen. If it crashes, it is started again (up to 3 times in a row).
+# No internet: starts the version already built. A log of every start: ~/TR-Brick/launch.log.
+#
+# Switches (for setup and tests): TRB_HOME (default ~/TR-Brick), TRB_OFFLINE=1 (no GitHub), TRB_NO_LAUNCH=1 (build only),
+# TRB_CHOICE (main or a pull request number, overrides choice.txt), TRB_WINDOW=1 (a normal window, not the whole screen).
+set -u
+ROOT="${TRB_HOME:-$HOME/TR-Brick}"
+CLONE="$ROOT/repo"
+BUILD="$CLONE/build-pi"          # inside the repo: the program finds its kits/ folder next to itself
+BUILT="$ROOT/built.txt"          # the version (commit) the program in $BUILD was built from
+LOG="$ROOT/launch.log"
+URL="https://github.com/slavasystem-bit/trbrick-daw"
+mkdir -p "$ROOT"
+exec > >(tee -a "$LOG") 2>&1
+echo ""; echo "== TR-Brick start $(date '+%Y-%m-%d %H:%M:%S')"
+
+note() {   # a message window when there is a screen and zenity, else the log only
+    echo "-- $1"
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null && zenity --info --title=TR-Brick --width=420 --text="$1" 2>/dev/null &
+}
+
+[ -d "$CLONE/.git" ] || { note "TR-Brick is not installed in $CLONE. See docs/PI_SETUP.md."; exit 1; }
+G() { git -C "$CLONE" -c advice.detachedHead=false "$@"; }
+
+# ---- 1. the newest version -------------------------------------------------------------------------------------------
+choice="${TRB_CHOICE:-$(cat "$ROOT/choice.txt" 2>/dev/null | tr -d ' #\r\n')}"
+REF="main"; LABEL="main version"
+if [ -n "$choice" ] && [ "$choice" != main ]; then REF="refs/pull/$choice/head"; LABEL="pull request #$choice"; fi
+if [ -z "${TRB_OFFLINE:-}" ]; then
+    echo "-- fetching the $LABEL from GitHub"
+    if timeout 60 git -C "$CLONE" fetch --depth 1 "$URL" "$REF" 2>&1; then
+        if G checkout -q --force FETCH_HEAD && G clean -q -fd; then
+            # the launcher itself may have changed: the next start uses the new one (mv: this running copy is not touched)
+            if [ -f "$CLONE/tools/pi/launch.sh" ]; then
+                cp "$CLONE/tools/pi/launch.sh" "$ROOT/launch.sh.new" && chmod +x "$ROOT/launch.sh.new" && mv -f "$ROOT/launch.sh.new" "$ROOT/launch.sh"
+            fi
+        else
+            echo "-- could not switch to the new version"
+        fi
+    else
+        echo "-- GitHub not reachable: starting the version already built"
+    fi
+fi
+WANT="$(G rev-parse HEAD 2>/dev/null)"
+
+# ---- 2. build what changed -------------------------------------------------------------------------------------------
+if [ ! -x "$BUILD/trbrick_daw" ] || [ "$(cat "$BUILT" 2>/dev/null)" != "$WANT" ]; then
+    echo "-- building $LABEL (${WANT:0:7})"
+    PROGRESS=""
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null; then
+        ( while :; do echo "# TR-Brick is updating to the newest version. Please wait (a few minutes)..."; sleep 5; done ) \
+            | zenity --progress --pulsate --no-cancel --auto-close --title=TR-Brick --width=460 2>/dev/null &
+        PROGRESS=$!
+    fi
+    ok=1
+    cmake -S "$CLONE" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DT8_REQUIRE_ALSA=ON >/dev/null && \
+        nice cmake --build "$BUILD" --target trbrick_daw -j"$(nproc)" || ok=0
+    [ -n "$PROGRESS" ] && kill "$PROGRESS" 2>/dev/null   # the window (its message loop then ends by itself)
+    if [ "$ok" = 1 ] && [ -x "$BUILD/trbrick_daw" ]; then
+        echo "$WANT" > "$BUILT"; echo "-- built"
+    elif [ -x "$BUILD/trbrick_daw" ]; then
+        note "The newest TR-Brick did not build. Starting the version built before. (Details: ~/TR-Brick/launch.log)"
+    else
+        note "TR-Brick could not be built. Send the end of ~/TR-Brick/launch.log to the chat."; exit 1
+    fi
+fi
+[ -n "${TRB_NO_LAUNCH:-}" ] && exit 0
+
+# ---- 3. start on the whole screen ----------------------------------------------------------------------------------
+ARGS=(--fullscreen); [ -n "${TRB_WINDOW:-}" ] && ARGS=()
+for attempt in 1 2 3 4; do
+    "$BUILD/trbrick_daw" "${ARGS[@]}"
+    code=$?
+    [ "$code" = 0 ] && exit 0   # quit on purpose (File > Quit)
+    echo "-- TR-Brick stopped unexpectedly (code $code)"
+    [ "$attempt" = 4 ] && { note "TR-Brick stopped 4 times in a row. Send ~/TR-Brick/launch.log to the chat."; exit 1; }
+    sleep 2
+done

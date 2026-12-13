@@ -18,6 +18,8 @@ int EditedBrickSlot(const AppState& app) {
     return AppState::IsBrickSlot(s) && app.SlotInUse(s) ? s : -1;
 }
 const char* const kPartLong[kNumTracks] = {"KICK", "SNARE", "CLAP", "CLOSED HAT", "OPEN HAT", "PERC", "BASS", "SYNTH 2", "SYNTH 3", "CHORD", "SAMPLER", "CHORD 2"};
+// clamped: gcc 14 on arm64 (the Raspberry Pi build) cannot prove the loop over kTrackOrder stays inside the table
+inline const char* PartLong(int t) { return kPartLong[std::clamp(t, 0, kNumTracks - 1)]; }
 }
 
 void SoundPanel::DrawModeRow(AppState& app) {
@@ -52,7 +54,7 @@ void SoundPanel::DrawModeRow(AppState& app) {
             dl->AddCircleFilled(ImVec2(b.x - 6, a.y + 6), 3.5f, IM_COL32(255, 255, 255, 255));
             dl->AddCircle(ImVec2(b.x - 6, a.y + 6), 3.5f, IM_COL32(150, 80, 220, 255), 0, 1.5f);
         }
-        if (ImGui::IsItemHovered()) Hint("%s: its sound%s", kPartLong[t], slot >= 0 && app.PartIsOwn(slot, t) ? " (THIS BRICK has its own)" : "");
+        if (ImGui::IsItemHovered()) Hint("%s: its sound%s", PartLong(t), slot >= 0 && app.PartIsOwn(slot, t) ? " (THIS BRICK has its own)" : "");
         ImGui::PopID();
     }
 }
@@ -73,7 +75,7 @@ void SoundPanel::DrawScopeRow(AppState& app) {
         ImGui::Dummy(ImVec2(18.0f, 1.0f));
         ImGui::SameLine(0, 0);
     }
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(TrackColor(t)), "%s", kPartLong[t]);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(TrackColor(t)), "%s", PartLong(t));
     ImGui::SameLine(0, 6);
     ImGui::TextDisabled("SOUND");
     ImGui::SameLine(0, 12);
@@ -89,7 +91,7 @@ void SoundPanel::DrawScopeRow(AppState& app) {
     if (MiniButton("APPLY TO ALL BRICKS")) app.ApplySoundToAllBricks(slot, t);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        Hint("The sound of %s in THIS brick becomes the sound of the track and of every brick, own sounds included. Cmd+Z undoes it.", kPartLong[t]);
+        Hint("The sound of %s in THIS brick becomes the sound of the track and of every brick, own sounds included. Cmd+Z undoes it.", PartLong(t));
     if (t < kNumDrumTracks) {   // the drum kit is one choice for all the drums of a brick
         ImGui::SameLine(0, 18);
         ImGui::AlignTextToFramePadding();
@@ -115,7 +117,7 @@ void SoundPanel::DrawScopeRow(AppState& app) {
             if (dk == 1) tr.kitFolder = app.SceneKitFolder(slot); else tr.kitFolder.clear();
             app.SyncSceneKits();
         }
-        if (ImGui::IsItemHovered()) Hint("THE KIT: %s plays from the kit of the brick.\nOWN KIT: only %s plays from another kit - pick it with the kit arrows or the kit browser below (the rest of the drums stay in the kit of the brick).\nIt follows the WHOLE TRACK / THIS BRICK ONLY choice of this instrument.", kPartLong[t], kPartLong[t]);
+        if (ImGui::IsItemHovered()) Hint("THE KIT: %s plays from the kit of the brick.\nOWN KIT: only %s plays from another kit - pick it with the kit arrows or the kit browser below (the rest of the drums stay in the kit of the brick).\nIt follows the WHOLE TRACK / THIS BRICK ONLY choice of this instrument.", PartLong(t), PartLong(t));
     }
     if (own) {
         ImGui::SameLine(0, 14);

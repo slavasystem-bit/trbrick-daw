@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 project(trbrick_daw CXX)
 
-# TR-Brick DAW -- macOS desktop app (Dear ImGui + SDL2) on top of the t8core
-# engine. The handheld / muOS build was retired in v31; see CHANGELOG.md.
+# TR-Brick DAW -- desktop app (Dear ImGui + SDL2) on top of the t8core engine: macOS, and Linux on the Raspberry Pi 5
+# (docs/PI_SETUP.md). The handheld / muOS build was retired in v31; see CHANGELOG.md.
+# Modules: t8core (engine, no UI) -> t8platform (sound output + MIDI per system) -> the screen (ui_desktop) -> trbrick_daw.
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,6 +35,10 @@ function(t8_first_party target)
         target_compile_options(${target} PRIVATE -Werror)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(${target} PRIVATE -Wno-error=stringop-overflow)
+            # gcc 12 (Debian 12 / older Raspberry Pi OS) also reports a false -Warray-bounds inside std::copy in WavFile.cpp
+            if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
+                target_compile_options(${target} PRIVATE -Wno-error=array-bounds)
+            endif()
         endif()
     endif()
 endfunction()
@@ -161,18 +166,48 @@ set(T8_UI_SOURCES
     src/ui_desktop/ChordLabPanel.cpp
     src/ui_desktop/Shell.cpp
 )
+# ---- platform module: sound output and MIDI, one implementation per system ----
+# The shared code only sees src/platform/AudioOut.h and MidiInput.h; this picks the files behind them:
+#   macOS  -> *_mac.cpp  (CoreAudio, CoreMIDI)
+#   Linux  -> *_alsa.cpp (ALSA sound cards and the ALSA sequencer: the Raspberry Pi build), when the ALSA headers are installed
+#   else   -> *_none.cpp (no native output: SDL plays the sound; no MIDI)
+option(T8_REQUIRE_ALSA "Linux: stop if the ALSA headers are missing instead of building without native sound and MIDI (the Pi build)" OFF)
+if(APPLE)
+    set(T8_PLATFORM_KIND mac)
+elseif(UNIX)
+    find_package(ALSA QUIET)
+    if(ALSA_FOUND)
+        set(T8_PLATFORM_KIND alsa)
+    elseif(T8_REQUIRE_ALSA)
+        message(FATAL_ERROR "T8_REQUIRE_ALSA: the ALSA headers are missing (apt install libasound2-dev)")
+    else()
+        set(T8_PLATFORM_KIND none)
+        message(WARNING "ALSA headers not found (apt install libasound2-dev): the program will play through SDL and see no MIDI devices")
+    endif()
+else()
+    set(T8_PLATFORM_KIND none)
+endif()
+message(STATUS "TR-Brick platform module: ${T8_PLATFORM_KIND}")
+add_library(t8platform STATIC
+    src/platform/AudioOut_${T8_PLATFORM_KIND}.cpp
+    src/platform/MidiInput_${T8_PLATFORM_KIND}.cpp
+)
+target_include_directories(t8platform PUBLIC src)
+t8_first_party(t8platform)
+if(T8_PLATFORM_KIND STREQUAL "mac")
+    target_link_libraries(t8platform PUBLIC "-framework CoreMIDI" "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
+elseif(T8_PLATFORM_KIND STREQUAL "alsa")
+    find_package(Threads REQUIRED)
+    target_link_libraries(t8platform PUBLIC ALSA::ALSA Threads::Threads)
+endif()
+
 add_executable(trbrick_daw
     src/main.cpp
     src/app/SynthParams.cpp
-    src/platform/MidiInput.cpp
-    src/platform/AudioOut.cpp
     ${T8_UI_SOURCES}
 )
 target_include_directories(trbrick_daw PRIVATE src)
-target_link_libraries(trbrick_daw PRIVATE t8imgui)
-if(APPLE)   # MIDI input from the Launchkey (src/platform/MidiInput.cpp) and the sound output (src/platform/AudioOut.cpp); other systems build empty shells
-    target_link_libraries(trbrick_daw PRIVATE "-framework CoreMIDI" "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
-endif()
+target_link_libraries(trbrick_daw PRIVATE t8imgui t8platform)
 t8_first_party(trbrick_daw)
 # imgui's SDL backends need the SDL2 headers; the app links SDL itself below
 if(TARGET SDL2::SDL2-static)

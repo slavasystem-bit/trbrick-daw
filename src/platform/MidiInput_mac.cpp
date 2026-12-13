@@ -1,9 +1,9 @@
-// MIDI input, see MidiInput.h. CoreMIDI on the Mac, an empty shell elsewhere.
+// MIDI input, see MidiInput.h. CoreMIDI (macOS only: CMakeLists.txt builds this file on a Mac, MidiInput_alsa.cpp on Linux,
+// MidiInput_none.cpp elsewhere).
 #include "platform/MidiInput.h"
 #include <cstdio>
 #include <vector>
 
-#ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <atomic>
@@ -165,17 +165,3 @@ bool MidiInput::SendDaw(const uint8_t* bytes, int len) {
 } // namespace t8::midi
 
 #pragma clang diagnostic pop
-
-#else   // not a Mac: no MIDI system, nothing is ever connected
-
-namespace t8::midi {
-struct MidiInput::Impl {};
-MidiInput::MidiInput() : impl_(new Impl) {}
-MidiInput::~MidiInput() { Stop(); }
-bool MidiInput::Start(Handler, void*) { return false; }
-void MidiInput::Stop() {}
-bool MidiInput::Poll(bool) { return false; }
-bool MidiInput::SendDaw(const uint8_t*, int) { return false; }
-} // namespace t8::midi
-
-#endif
