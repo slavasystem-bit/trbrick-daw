@@ -39,7 +39,9 @@ if [ -z "${TRB_OFFLINE:-}" ]; then
     if timeout 60 git -C "$CLONE" fetch --depth 1 "$URL" "$REF" 2>&1; then
         if G checkout -q --force FETCH_HEAD && G clean -q -fd; then
             # the launcher itself may have changed: the next start uses the new one (mv: this running copy is not touched)
-            cp "$CLONE/tools/pi/launch.sh" "$ROOT/launch.sh.new" && chmod +x "$ROOT/launch.sh.new" && mv -f "$ROOT/launch.sh.new" "$ROOT/launch.sh"
+            if [ -f "$CLONE/tools/pi/launch.sh" ]; then
+                cp "$CLONE/tools/pi/launch.sh" "$ROOT/launch.sh.new" && chmod +x "$ROOT/launch.sh.new" && mv -f "$ROOT/launch.sh.new" "$ROOT/launch.sh"
+            fi
         else
             echo "-- could not switch to the new version"
         fi
