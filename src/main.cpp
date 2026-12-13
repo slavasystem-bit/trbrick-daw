@@ -406,6 +406,7 @@ int main(int argc, char** argv) {
     };
     unsigned lastBlocks = app.engine.GetMixer().audioBlocks.load();
     double stallTimer = 0.0, deviceChangeTimer = -1.0, audioRetryTimer = 0.0, chosenBackTimer = 0.0;
+    bool chosenWasListed = true;   // see "the chosen output is back" below
     unsigned blocksAtDeviceChange = 0;
 
     ShellPanels shell;   // every panel of the screen (src/ui_desktop/Shell.h)
@@ -594,10 +595,16 @@ int main(int argc, char** argv) {
                 lastBlocks = blocks;
                 if (!why && !audioPlaying(audioDev)) startAudio(audioDev);
             } else if ((audioRetryTimer += dt) > 3.0) { audioRetryTimer = 0.0; why = "no device yet, trying again"; }
-            if (!why && app.audioOnFallback && (chosenBackTimer += dt) > 3.0) {   // Linux: the chosen card is plugged in again (ALSA lists it;
-                chosenBackTimer = 0.0;                                             // SDL's "device added" names differ). The Mac lists none here.
+            // Linux: the chosen card is plugged in again (SDL's "device added" names differ from ALSA's). Only a card that was missing
+            // and now is listed again counts: a card that is listed but cannot be opened (PipeWire holds it, format refused) would
+            // otherwise restart the sound every 3 s. The Mac lists no outputs here, so this never fires there.
+            if (!app.audioOnFallback) chosenWasListed = true;
+            else if (!why && (chosenBackTimer += dt) > 3.0) {
+                chosenBackTimer = 0.0;
                 const std::vector<std::string> outs = audioout::NativeOutput::ListOutputs();
-                if (!outs.empty() && !audiosettings::OutputToOpen(app.audioOutputChoice, outs).empty()) why = "the chosen output is back";
+                const bool listed = !outs.empty() && !audiosettings::OutputToOpen(app.audioOutputChoice, outs).empty();
+                if (listed && !chosenWasListed) why = "the chosen output is back";
+                chosenWasListed = listed;
             }
             if (why) {
                 app.audioRestartRequested = false; stallTimer = 0.0; audioRetryTimer = 0.0;

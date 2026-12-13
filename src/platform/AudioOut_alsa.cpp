@@ -8,7 +8,8 @@
 //
 // Threads: Open / Close / Start / Running / ListOutputs on the screen thread. The callback runs on the output thread made by
 // Start (real-time priority SCHED_FIFO when the user may have it, see tools/pi/ and docs/PI_SETUP.md; otherwise a normal thread).
-// Close stops and joins the thread before the card is closed, so no callback runs after it returns.
+// Close stops and joins the thread before the card is closed, so no callback runs after it returns. The output thread never
+// writes to stderr (its lock could hold it up): underruns, the priority it got and a fatal error are logged by Close.
 #include "platform/AudioOut.h"
 
 #include <alsa/asoundlib.h>
@@ -120,6 +121,9 @@ struct NativeOutput::Impl {
     std::thread thread;
     std::atomic<bool> stop{false};
     std::atomic<bool> dead{false};      // the card went away or failed: Running() is false, main.cpp's watchdog reopens
+    std::atomic<bool> realtime{false};  // the thread got SCHED_FIFO
+    std::atomic<int> underruns{0};
+    std::atomic<int> lastError{0};      // the error that ended the thread (0 = none)
     std::vector<float> buf;             // one period, made in Open (the output thread never allocates)
 
     // The output thread: render one period, write it, repeat. An underrun (the engine was late) is recovered and counted out
@@ -127,11 +131,9 @@ struct NativeOutput::Impl {
     void Run() {
         sched_param sp{};
         sp.sched_priority = 70;   // above ordinary threads and the kernel's threaded interrupts (50); JACK's default is about the same
-        if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0)
-            std::fprintf(stderr, "Audio: no real-time priority for the sound thread (see docs/PI_SETUP.md); playing anyway\n");
+        realtime.store(pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0, std::memory_order_relaxed);
         const int period = frames;
         const int bytesPerFrame = static_cast<int>(sizeof(float) * 2);
-        int xruns = 0;
         while (!stop.load(std::memory_order_relaxed)) {
             uint8_t* out = reinterpret_cast<uint8_t*>(buf.data());
             for (int left = period; left > 0;) {
@@ -149,10 +151,10 @@ struct NativeOutput::Impl {
                 if (got == -EAGAIN) continue;
                 if (got < 0) {
                     if (got == -EPIPE || got == -ESTRPIPE || got == -EINTR) {
-                        if (++xruns % 50 == 1) std::fprintf(stderr, "Audio: underrun (%d so far)\n", xruns);
+                        underruns.fetch_add(1, std::memory_order_relaxed);   // written to the log by Close (no stderr lock here)
                         if (snd_pcm_recover(pcm, static_cast<int>(got), 1) >= 0) continue;
                     }
-                    std::fprintf(stderr, "Audio: the card stopped (%s)\n", snd_strerror(static_cast<int>(got)));
+                    lastError.store(static_cast<int>(got), std::memory_order_relaxed);   // logged by Close
                     dead.store(true, std::memory_order_relaxed);
                     return;
                 }
@@ -203,6 +205,7 @@ bool NativeOutput::Open(const std::string& name, int rate, int frames, Callback 
     m.frames = static_cast<int>(period);
     m.buf.assign(static_cast<size_t>(period) * 2, 0.0f);
     m.stop.store(false); m.dead.store(false);
+    m.underruns.store(0); m.lastError.store(0); m.realtime.store(false);
     std::fprintf(stderr, "Audio: \"%s\" (%s) at %u Hz, %lu frames x %lu\n", name.empty() ? "system output" : name.c_str(), device.c_str(),
                  gotRate, static_cast<unsigned long>(period), static_cast<unsigned long>(period ? buffer / period : 0));
     return true;
@@ -211,7 +214,12 @@ bool NativeOutput::Open(const std::string& name, int rate, int frames, Callback 
 void NativeOutput::Close() {
     Impl& m = *impl_;
     m.stop.store(true);
-    if (m.thread.joinable()) m.thread.join();   // no callback after this
+    if (m.thread.joinable()) {
+        m.thread.join();   // no callback after this
+        if (const int e = m.lastError.load(); e != 0) std::fprintf(stderr, "Audio: the card stopped (%s)\n", snd_strerror(e));
+        std::fprintf(stderr, "Audio: closed after %d underruns (sound thread %s)\n", m.underruns.load(),
+                     m.realtime.load() ? "real-time" : "NOT real-time: see docs/PI_SETUP.md");
+    }
     if (m.pcm) {
         snd_pcm_drop(m.pcm);
         snd_pcm_close(m.pcm);

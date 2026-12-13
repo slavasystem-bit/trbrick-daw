@@ -126,13 +126,13 @@ jobs:
         run: setarch "$(uname -m)" -R tools/run_tests.sh build-tsan fuzz --threads --seeds 5
 
   pi:
-    # Raspberry Pi 5 (Raspberry Pi OS 64-bit = Debian 12 "bookworm" on arm64): the same compiler and libraries as the Pi, on
+    # Raspberry Pi 5 (Raspberry Pi OS 64-bit = Debian 13 "trixie" on arm64): the same compiler and libraries as the Pi, on
     # GitHub's free arm64 machine. Builds everything, including the program with its ALSA sound and MIDI (src/platform/*_alsa.cpp).
     name: Raspberry Pi (arm64) build and selftest
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
-    container: debian:bookworm
+    container: debian:trixie
     timeout-minutes: 40
     steps:
       - name: Dependencies

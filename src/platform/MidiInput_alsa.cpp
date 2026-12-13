@@ -16,6 +16,7 @@
 #include <poll.h>
 #include <unistd.h>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <thread>
 #include <vector>
@@ -64,7 +65,8 @@ struct MidiInput::Impl {
             }
             return;
         }
-        const PortKind kind = static_cast<PortKind>(kindOf[(ev->source.client & 255) * 256 + (ev->source.port & 255)].load(std::memory_order_relaxed));
+        // snd_seq_addr_t holds client and port in unsigned char: always inside the table
+        const PortKind kind = static_cast<PortKind>(kindOf[ev->source.client * 256 + ev->source.port].load(std::memory_order_relaxed));
         if (kind == PortKind::None || !handler) return;
         if (ev->type == SND_SEQ_EVENT_SYSEX) {   // already raw bytes (a long one can come in pieces; MidiParser reads them as a stream)
             handler(ctx, kind, static_cast<const uint8_t*>(ev->data.ext.ptr), static_cast<int>(ev->data.ext.len));
@@ -81,8 +83,15 @@ struct MidiInput::Impl {
         snd_seq_poll_descriptors(reader, fds.data(), static_cast<unsigned>(nfd), POLLIN);
         fds[static_cast<size_t>(nfd)] = pollfd{wakePipe[0], POLLIN, 0};
         for (;;) {
-            if (poll(fds.data(), fds.size(), -1) < 0) continue;   // EINTR
-            if (fds[static_cast<size_t>(nfd)].revents & POLLIN) return;   // Stop
+            if (poll(fds.data(), fds.size(), -1) < 0) {
+                if (errno == EINTR) continue;
+                std::fprintf(stderr, "MIDI: the reader stopped (poll failed)\n");
+                return;
+            }
+            if (fds[static_cast<size_t>(nfd)].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) return;   // Stop
+            bool broken = false;
+            for (int i = 0; i < nfd; ++i) if (fds[static_cast<size_t>(i)].revents & (POLLERR | POLLNVAL)) broken = true;
+            if (broken) { std::fprintf(stderr, "MIDI: the sequencer failed, the reader stopped\n"); return; }   // no busy loop
             for (;;) {
                 snd_seq_event_t* ev = nullptr;
                 const int r = snd_seq_event_input(reader, &ev);
