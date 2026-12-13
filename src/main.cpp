@@ -104,10 +104,12 @@ int main(int argc, char** argv) {
     std::string kitFolder = "kits/acid_v2";
     bool kitFolderExplicit = false;
     bool projectExplicit = false;
+    bool fullscreen = false;   // --fullscreen: the whole screen, no window frame (the Raspberry Pi's touch display, tools/pi/)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--project" && i + 1 < argc) { projectPath = argv[++i]; projectExplicit = true; }
         else if (a == "--kit" && i + 1 < argc) { kitFolder = argv[++i]; kitFolderExplicit = true; }
+        else if (a == "--fullscreen") fullscreen = true;
     }
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
@@ -130,9 +132,10 @@ int main(int argc, char** argv) {
     if (const char* es = std::getenv("T8_SCALE")) uiScaleArg = std::atoi(es);
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--scale") uiScaleArg = std::atoi(argv[i + 1]);
     SDL_WindowFlags windowFlags = static_cast<SDL_WindowFlags>(
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI);
-    SDL_Window* window = SDL_CreateWindow("TR-Brick DAW", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                           1440, 900, windowFlags);
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+    int winX = SDL_WINDOWPOS_CENTERED, winY = SDL_WINDOWPOS_CENTERED, winW = 1440, winH = 900;
+    if (SDL_Rect db{}; fullscreen && SDL_GetDisplayBounds(0, &db) == 0 && db.w > 0 && db.h > 0) { winX = db.x; winY = db.y; winW = db.w; winH = db.h; }   // no window bigger than the screen first
+    SDL_Window* window = SDL_CreateWindow("TR-Brick DAW", winX, winY, winW, winH, windowFlags);
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
@@ -283,12 +286,14 @@ int main(int argc, char** argv) {
     // N1 (LIVE-5 / LIVE-6): the output and the buffer size come from Settings > Audio (default: the system output, 128 frames =
     // ~2.9 ms at 44.1 kHz, a tight live feel). A chosen output that is not plugged in falls back to the system default.
     auto refreshAudioOutputs = [&]() {
-        app.audioOutputs.clear();
+        app.audioOutputs = audioout::NativeOutput::ListOutputs();   // Linux: the ALSA sound cards themselves
+        if (!app.audioOutputs.empty()) return;
         const int n = SDL_GetNumAudioDevices(0);
         for (int i = 0; i < n; ++i) if (const char* nm = SDL_GetAudioDeviceName(i, 0)) app.audioOutputs.emplace_back(nm);
     };
     // On the Mac the sound goes straight to CoreAudio (platform/AudioOut.h): SDL's audio queue kept ~35 ms of buffers, so a MIDI
-    // key was heard that late. audioDev is then kNativeAudioDev; SDL is used only when the native output cannot be opened.
+    // key was heard that late. On Linux (the Raspberry Pi) it goes straight to the ALSA card. audioDev is then kNativeAudioDev;
+    // SDL is used only when the native output cannot be opened.
     audioout::NativeOutput nativeOut;
     constexpr SDL_AudioDeviceID kNativeAudioDev = 0xFFFFFFFFu;   // SDL numbers its devices from 2 and never reaches this
     auto openAudio = [&](int freq, int allowedChanges, SDL_AudioSpec& have) -> SDL_AudioDeviceID {
@@ -400,7 +405,7 @@ int main(int argc, char** argv) {
         else app.SetStatus("AUDIO: NO OUTPUT DEVICE FOUND");
     };
     unsigned lastBlocks = app.engine.GetMixer().audioBlocks.load();
-    double stallTimer = 0.0, deviceChangeTimer = -1.0, audioRetryTimer = 0.0;
+    double stallTimer = 0.0, deviceChangeTimer = -1.0, audioRetryTimer = 0.0, chosenBackTimer = 0.0;
     unsigned blocksAtDeviceChange = 0;
 
     ShellPanels shell;   // every panel of the screen (src/ui_desktop/Shell.h)
@@ -589,6 +594,11 @@ int main(int argc, char** argv) {
                 lastBlocks = blocks;
                 if (!why && !audioPlaying(audioDev)) startAudio(audioDev);
             } else if ((audioRetryTimer += dt) > 3.0) { audioRetryTimer = 0.0; why = "no device yet, trying again"; }
+            if (!why && app.audioOnFallback && (chosenBackTimer += dt) > 3.0) {   // Linux: the chosen card is plugged in again (ALSA lists it;
+                chosenBackTimer = 0.0;                                             // SDL's "device added" names differ). The Mac lists none here.
+                const std::vector<std::string> outs = audioout::NativeOutput::ListOutputs();
+                if (!outs.empty() && !audiosettings::OutputToOpen(app.audioOutputChoice, outs).empty()) why = "the chosen output is back";
+            }
             if (why) {
                 app.audioRestartRequested = false; stallTimer = 0.0; audioRetryTimer = 0.0;
                 restartAudio(why);

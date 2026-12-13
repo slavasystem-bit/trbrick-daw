@@ -1,7 +1,7 @@
-// Sound output straight to CoreAudio, see AudioOut.h. The HAL output unit on the Mac, an empty shell elsewhere.
+// Sound output straight to CoreAudio, see AudioOut.h. The HAL output unit (macOS only: CMakeLists.txt builds this file on a
+// Mac, AudioOut_alsa.cpp on Linux, AudioOut_none.cpp elsewhere).
 #include "platform/AudioOut.h"
 
-#ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
 #include <AudioUnit/AudioUnit.h>
 #include <CoreAudio/CoreAudio.h>
@@ -215,23 +215,6 @@ bool NativeOutput::Running() const {
 int NativeOutput::Rate() const { return impl_->rate; }
 int NativeOutput::Frames() const { return impl_->frames; }
 bool NativeOutput::TakeSystemOutputChanged() { return impl_->systemChanged.exchange(false, std::memory_order_relaxed); }
+std::vector<std::string> NativeOutput::ListOutputs() { return {}; }   // the Mac lists SDL's output names (the same as CoreAudio's)
 
 } // namespace t8::audioout
-
-#else   // not a Mac: no native output, main.cpp uses SDL
-
-namespace t8::audioout {
-struct NativeOutput::Impl {};
-NativeOutput::NativeOutput() : impl_(new Impl) {}
-NativeOutput::~NativeOutput() = default;
-bool NativeOutput::Open(const std::string&, int, int, Callback, void*) { return false; }
-void NativeOutput::Close() {}
-bool NativeOutput::Start() { return false; }
-bool NativeOutput::IsOpen() const { return false; }
-bool NativeOutput::Running() const { return false; }
-int NativeOutput::Rate() const { return 0; }
-int NativeOutput::Frames() const { return 0; }
-bool NativeOutput::TakeSystemOutputChanged() { return false; }
-} // namespace t8::audioout
-
-#endif

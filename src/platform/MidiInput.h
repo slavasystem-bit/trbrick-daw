@@ -1,9 +1,12 @@
 #pragma once
-// MIDI input (and, for the Launchkey's DAW port, output) through the Mac's MIDI system (CoreMIDI). Elsewhere (the Linux builds of the tests and CI) it is an empty shell that
-// finds no device, so the program builds and runs the same without MIDI.
+// MIDI input (and, for the Launchkey's DAW port, output). One header, one implementation per system (CMakeLists.txt picks it):
+//   MidiInput_mac.cpp   macOS: CoreMIDI
+//   MidiInput_alsa.cpp  Linux (Raspberry Pi): the ALSA sequencer, the same ports `aconnect -l` shows
+//   MidiInput_none.cpp  anything else: an empty shell that finds no device, so the program builds and runs the same without MIDI.
 //
-// Threads: Start / Stop / Poll are called from the screen thread. The handler is called on CoreMIDI's own thread with the raw
-// bytes of each packet and must not touch the screen's state. CoreMIDI never calls it again once Stop has returned.
+// Threads: Start / Stop / Poll / SendDaw are called from the screen thread. The handler is called on the MIDI system's own
+// thread (CoreMIDI's, or the ALSA reader thread) with the raw bytes of each message and must not touch the screen's state. It is
+// never called again once Stop has returned.
 #include "platform/MidiPorts.h"
 #include <cstdint>
 #include <memory>
@@ -20,9 +23,9 @@ public:
     MidiInput(const MidiInput&) = delete;
     MidiInput& operator=(const MidiInput&) = delete;
 
-    bool Start(Handler handler, void* ctx);   // false: no MIDI system (not a Mac) or CoreMIDI refused
+    bool Start(Handler handler, void* ctx);   // false: no MIDI system, or the system refused
     void Stop();
-    // Looks for ports that came or went: at once when macOS said the MIDI setup changed, else only when `force` (the screen
+    // Looks for ports that came or went: at once when the system said the MIDI setup changed, else only when `force` (the screen
     // forces it about every 2 s, in case a notice was missed). Returns true when the connected ports changed; ConnectedName() is
     // then the first port now connected ("" = none).
     bool Poll(bool force);
