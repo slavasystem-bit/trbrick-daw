@@ -196,8 +196,11 @@ inline bool IsEqSlot(int k) { return k >= kEqSlot0 && k < kLfoSlot0; }
 inline bool IsLfoSlot(int k) { return k >= kLfoSlot0 && k < kKnobSlots; }
 // The Arp button (approved mockup launchkey_arp, 2026-12-07): the knobs are the CHORD's PLAY layer (CHORD LAB > PLAY, the scene's
 // ChordPlay): MODE RATE GATE OCTAVES ORDER SMOOTH. Slots past kKnobSlots: the screen editor (kSlots = 26) never sees them.
-constexpr int kArpSlot0 = kKnobSlots, kArpKnobs = 6;
-inline bool IsArpSlot(int k) { return k >= kArpSlot0 && k < kArpSlot0 + kArpKnobs; }
+// Knob 7 of the ARP page, STEPS (format 25), came later: its slot is the last MORE slot (kArpStepsSlot), so no slot number moved.
+// ArpIndex gives 0..6 for the 7 ARP knobs (MODE RATE GATE OCTAVES ORDER SMOOTH STEPS).
+constexpr int kArpSlot0 = kKnobSlots, kArpKnobs = 6, kArpAll = 7;
+inline int ArpIndex(int k);
+inline bool IsArpSlot(int k) { return ArpIndex(k) >= 0; }
 // FUNC's LFO and SONG pages (approved mockup launchkey_lfo_live, 2026-12-09). The LFO page = LFO RATE / DEPTH (slots 24, 25) and
 // these 6: SHAPE, TARGET, then FLT ENV, GLIDE, DETUNE, SUB on a synth / the chord (the sampler: DECAY, SUSTAIN, RELEASE, FLT ENV). The SONG
 // page = BPM, SWING, KEY, SCALE of the scene / project. Past the ARP slots: the screen editor never sees them.
@@ -213,8 +216,11 @@ constexpr int kMoreSlot0 = lkscreens::kMoreSlot0, kMoreKnobs = lkscreens::kMoreS
 enum MoreKnob { kMoreVolume, kMoreDrive, kMoreFilter, kMoreDlyTime, kMoreDlyFdbk, kMoreDlyTone, kMoreDlyLevel,
                 kMoreRevSize, kMoreRevDamp, kMoreRevPre, kMoreRevLevel, kMoreFltDecay, kMoreNoise, kMoreUnison, kMoreWtPos, kMoreFmRange,
                 kMoreEucHits, kMoreEucSteps, kMoreEucRotate, kMoreEngine, kMoreOscWave, kMoreOsc2Wave, kMoreOsc2Level, kMoreTrackLen, kMoreSceneLen,
-                kMoreBrFiles, kMoreBrType, kMoreBrSource, kMoreSmpMode, kMoreSmpRoot, kMoreSmpStart, kMoreSmpLength, kMoreSmpDir };
-inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs; }
+                kMoreBrFiles, kMoreBrType, kMoreBrSource, kMoreSmpMode, kMoreSmpRoot, kMoreSmpStart, kMoreSmpLength, kMoreSmpDir, kMoreArpSteps };
+constexpr int kArpStepsSlot = kMoreSlot0 + kMoreArpSteps;
+inline int ArpIndex(int k) { return k >= kArpSlot0 && k < kArpSlot0 + kArpKnobs ? k - kArpSlot0 : k == kArpStepsSlot ? kArpKnobs : -1; }
+// A MORE job (not the ARP page's STEPS, which is an ARP knob that lives in the MORE numbers).
+inline bool IsMoreSlot(int k) { return k >= kMoreSlot0 && k < kMoreSlot0 + kMoreKnobs && k != kArpStepsSlot; }
 // A MORE job of the whole project (master / MASTER FX): its own sound undo step, no instrument tab.
 inline bool IsProjectSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 <= kMoreRevLevel; }
 // EUCLID of the selected track (sem, 2026-12-10): HITS (0 = off, more = EUCLID ON), STEPS, ROTATE. Their own undo steps (AppState).
@@ -230,7 +236,7 @@ inline bool IsSceneLenSlot(int k) { return k == kMoreSlot0 + kMoreSceneLen; }
 // SAMPLES window, LaunchkeyBrowse.h) and the sample's MODE, ROOT, START, LENGTH, DIRECTION (like the VOICE tab's cells).
 inline bool IsBrowseSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreBrFiles && k - kMoreSlot0 <= kMoreBrSource; }
 inline bool IsSampleSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreSmpMode && k - kMoreSlot0 <= kMoreSmpDir; }
-static_assert(lklayout::kBrowseSlot0 == kMoreSlot0 + kMoreBrFiles && lklayout::kSampleSlot0 == kMoreSlot0 + kMoreSmpMode && kMoreSmpDir + 1 == lkscreens::kMoreSlots,
+static_assert(lklayout::kBrowseSlot0 == kMoreSlot0 + kMoreBrFiles && lklayout::kSampleSlot0 == kMoreSlot0 + kMoreSmpMode && kMoreArpSteps + 1 == lkscreens::kMoreSlots,
               "the SAMPLES knobs are where the layout file puts them");
 // The sample a track plays: -3 a drum (its SAMPLE card, Track::edit), -2 none (a synth that is not on the SAMPLE engine), else the
 // sample target (AppState::GetSampleTarget).
@@ -281,9 +287,9 @@ inline const char* PanelTabFor(KnobOwner o, int k) {
 // DECAY / RELEASE 10 ms..2 s; the sampler's CUTOFF is 20 Hz..OPEN. Drums and the sampler: knobs 5-8 = the SAMPLE card's START 0..95 %,
 // LENGTH 2..100 %, ATTACK (drums 0..200 ms, the sampler 0..2 s), KEY -12..+12 semitones.
 inline Knob ReadArp(const ChordPlay& cp, int i) {
-    static const char* kNames[kArpKnobs] = {"MODE", "RATE", "GATE", "OCTAVES", "ORDER", "SMOOTH"};
+    static const char* kNames[kArpAll] = {"MODE", "RATE", "GATE", "OCTAVES", "ORDER", "SMOOTH", "STEPS"};
     Knob r;
-    r.name = kNames[std::clamp(i, 0, kArpKnobs - 1)];
+    r.name = kNames[std::clamp(i, 0, kArpAll - 1)];
     r.active = true;
     char b[16];
     switch (i) {
@@ -292,6 +298,10 @@ inline Knob ReadArp(const ChordPlay& cp, int i) {
         case 2: r.norm = (cp.gate - 10) / 90.0f; std::snprintf(b, sizeof b, "%d%%", cp.gate); r.text = b; break;
         case 3: r.norm = (cp.octaves - 1) / 2.0f; std::snprintf(b, sizeof b, "%d OCT", cp.octaves); r.text = b; break;
         case 4: r.norm = cp.order / static_cast<float>(kNumChordPlayOrders - 1); r.text = ChordPlayOrderName(cp.order); break;
+        case 6:   // STEPS (format 25): OFF or the length of the pattern of notes and rests
+            r.norm = cp.stepLen < 2 ? 0.0f : (cp.stepLen - 1) / 15.0f;
+            if (cp.stepLen < 2) r.text = "OFF"; else { std::snprintf(b, sizeof b, "%d", cp.stepLen); r.text = b; }
+            break;
         default: r.norm = cp.smooth ? 1.0f : 0.0f; r.text = cp.smooth ? "ON" : "OFF"; break;
     }
     return r;
@@ -300,6 +310,15 @@ inline Knob ReadArp(const ChordPlay& cp, int i) {
 // hits of a bar.
 inline void DrawArp(Bitmap& bm, const ChordPlay& cp, int i) {
     const int bottom = kPicBottom - 4;
+    if (i == 6) {   // STEPS: one cell per step, tall = a note, a flat line = a rest (OFF: 8 notes)
+        const int n = cp.stepLen >= 2 ? cp.stepLen : 8;
+        const float w = 120.0f / n;
+        for (int s = 0; s < n; ++s) {
+            const int x0 = 4 + static_cast<int>(s * w), x1 = 4 + static_cast<int>((s + 1) * w) - 2;
+            if (cp.StepPlays(s)) bm.Fill(x0, 24, std::max(x0, x1), bottom); else bm.Fill(x0, bottom - 1, std::max(x0, x1), bottom);
+        }
+        return;
+    }
     if (i == 1) {   // RATE: the hits of one bar, every beat taller
         const int hits = std::clamp(static_cast<int>(std::lround(4.0 / ChordPlayRateBeats(cp.rate))), 1, 32), per = std::max(1, hits / 4);
         const float w = 120.0f / hits;
@@ -675,7 +694,7 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
 }
 inline Knob ReadKnob(AppState& app, int track, int k) {
     if (IsMoreSlot(k)) return ReadMore(app, track, k);
-    if (IsArpSlot(k)) return ReadArp(ChordPlayOf(app.CurrentPattern(), app.chordLane), k - kArpSlot0);
+    if (IsArpSlot(k)) return ReadArp(ChordPlayOf(app.CurrentPattern(), app.chordLane), ArpIndex(k));
     if (IsExtraSlot(k)) return ReadExtra(app, track, k);
     Knob r;
     // k = the knob's slot: 0-7 the first knob page, 8-15 the second (the person's map of 2026-12-07)
@@ -802,12 +821,12 @@ inline bool KnobPicture(AppState& app, int track, int k, Bitmap& bm) {
     const bool drumLk = OwnerOf(std::clamp(track, 0, kNumTracks - 1)) == KnobOwner::Drum || OwnerOf(std::clamp(track, 0, kNumTracks - 1)) == KnobOwner::Sampler;
     if (IsArpSlot(k)) {
         const ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), app.chordLane);
-        const Knob kn = ReadArp(cp, k - kArpSlot0);
+        const Knob kn = ReadArp(cp, ArpIndex(k));
         const std::string anm = KnobName(k, drumLk, kn.name);   // the screen editor: the person's name / picture
         if (const int mine = lkscreens::Picture(lkscreens::G(), k, drumLk, anm, kn.text, kn.norm, bm); mine >= 0) return mine == 1;
         bm.Clear();
         DrawHeader(bm, anm, kn.text);
-        DrawArp(bm, cp, k - kArpSlot0);
+        DrawArp(bm, cp, ArpIndex(k));
         return true;
     }
     track = std::clamp(track, 0, kNumTracks - 1);
@@ -1587,7 +1606,7 @@ public:
     // Knob 0-7 -> its slot on the page in use (-1 = free): ARP, SONG, LFO, EQ, knobs 1 / 2.
     int SlotFor(int knob) const {
         if (BrowseOn()) return BrowseSlotFor(knob);   // the SAMPLES page's knobs while the browser is open
-        if (arpOn_) return knob < lk::kArpKnobs ? lk::kArpSlot0 + knob : -1;   // the Arp button wins over the person's pages
+        if (arpOn_) return knob < lk::kArpKnobs ? lk::kArpSlot0 + knob : knob == lk::kArpKnobs ? lk::kArpStepsSlot : -1;   // the Arp button wins over the person's pages; knob 7 = STEPS
         if (const lklayout::Page* p = CustomPage()) return knob >= 0 && knob < lklayout::kKnobs ? p->cells[static_cast<size_t>(knob)].slot : -1;
         if (songOn_) return knob < lk::kSongKnobs ? lk::kSongSlot0 + knob : -1;
         if (lfoOn_) return knob < 2 ? lk::kLfoSlot0 + knob : lk::kLfoXSlot0 + knob - 2;
@@ -1684,7 +1703,7 @@ public:
             if (before.active) {
                 if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && !lk::IsSceneLenSlot(k) && !lk::IsBrowseSlot(k) && (track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per knob gesture, also when several knobs turn together (a step per message clicked the sound); master / FX: their own sound step
                 undoTrack_ = track; undoAt_ = now;
-                if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
+                if (lk::IsArpSlot(k)) TurnArp(app, lk::ArpIndex(k), delta);
                 else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE, DELAY TIME, UNISON: one entry per 3 detents, like the ARP lists
                     if (k != listSlot_) { listSlot_ = k; listAcc_ = 0; }
                     listAcc_ += delta;
@@ -2565,7 +2584,7 @@ public:
             arpOpenedLab_ = !app.ChordLabOpen();
             if (arpOpenedLab_) app.OpenTool(AppState::Tool::ChordLab);
             const ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), app.chordLane);
-            app.SetStatus(std::string("LAUNCHKEY ARP: KNOBS = MODE RATE GATE OCTAVES ORDER SMOOTH (CHORD LAB > PLAY). NOW ") + ChordPlayModeName(cp.mode) + ". FUNC = KNOBS BACK");
+            app.SetStatus(std::string("LAUNCHKEY ARP: KNOBS = MODE RATE GATE OCTAVES ORDER SMOOTH STEPS (CHORD LAB > PLAY). NOW ") + ChordPlayModeName(cp.mode) + ". FUNC = KNOBS BACK");
             if (!overviewOn_) TempScreen("ARP KNOBS", ChordPlayModeName(cp.mode), now);   // overview: the ARP page's 8 knobs at once
         } else {
             if (arpOpenedLab_ && app.ChordLabOpen()) app.CloseTool(AppState::Tool::ChordLab);
@@ -2578,7 +2597,7 @@ public:
     void TurnArp(AppState& app, int i, int delta) {
         ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), app.chordLane);
         if (i == 2) { cp.gate = static_cast<uint8_t>(std::clamp(cp.gate + delta, 10, 100)); return; }
-        int& acc = arpAcc_[static_cast<size_t>(std::clamp(i, 0, lk::kArpKnobs - 1))];
+        int& acc = arpAcc_[static_cast<size_t>(std::clamp(i, 0, lk::kArpAll - 1))];
         acc += delta;
         const int steps = acc / 3;
         if (steps == 0) return;
@@ -2589,6 +2608,11 @@ public:
             case 1: { uint8_t rk = static_cast<uint8_t>(ChordPlayRateRank(cp.rate)); step(rk, kNumChordPlayRates); cp.rate = static_cast<uint8_t>(ChordPlayRateAt(rk)); break; }   // musical order
             case 3: { uint8_t o = static_cast<uint8_t>(cp.octaves - 1); step(o, 3); cp.octaves = static_cast<uint8_t>(o + 1); break; }
             case 4: step(cp.order, kNumChordPlayOrders); break;
+            case 6: {   // STEPS: OFF, 2 .. 16 (format 25)
+                const int len = std::clamp((cp.stepLen < 2 ? 1 : cp.stepLen) + steps, 1, 16);
+                cp.stepLen = static_cast<uint8_t>(len < 2 ? 0 : len);
+                break;
+            }
             default: cp.smooth = steps > 0; break;
         }
         cp.Clamp();
@@ -2975,7 +2999,7 @@ private:
     bool arpOpenedLab_ = false;   // SetArp opened CHORD LAB (so Arp off closes it again)
     bool arpMomentary_ = false;   // the Arp button sent a 0 at release (a press, not a state)
     double arpOnAt_ = -100.0;     // when the Arp button last sent 127
-    std::array<int, lk::kArpKnobs> arpAcc_{};   // detents not yet a whole step of a list knob
+    std::array<int, lk::kArpAll> arpAcc_{};   // detents not yet a whole step of a list knob
     Browse browse_;               // bottom pads 7 / 8: the preset / sound waiting for >
     int padMode_ = 0;             // the pads (pad arrows): 0 = instruments, 1 = the LIVE mutes, fill and riser, 2 = scenes (top) and chords (bottom), 3 = SEQ, 4 = a page of the person's (CustomPadPage)
     std::string unknownSeen_;     // the last DAW-port message the app did not know (status line, tests)
