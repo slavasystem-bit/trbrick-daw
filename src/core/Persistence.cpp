@@ -569,7 +569,7 @@ static void WriteProject(std::ostream& f, const Project& project) {
             const ChordPlay& cp = pat.chordPlay;
             f << "chordPlay=" << static_cast<int>(cp.mode) << "," << static_cast<int>(cp.rate) << "," << static_cast<int>(cp.gate) << ","
               << static_cast<int>(cp.octaves) << "," << static_cast<int>(cp.order) << "," << (cp.smooth ? 1 : 0)
-              << "," << static_cast<int>(cp.stepLen) << "," << static_cast<int>(cp.stepMask) << "\n";   // format 25: STEPS
+              << "," << static_cast<int>(cp.stepLen) << "," << static_cast<int>(cp.stepMask) << "," << static_cast<int>(cp.rotate) << "\n";   // format 25: STEPS, 26: ROTATE
         }
         // CHORD 2 (format 24): the same for the second chord track, only when set
         if (pat.chords2Key >= 0) f << "chords2Key=" << static_cast<int>(pat.chords2Key) << "\nchords2Scale=" << static_cast<int>(pat.chords2Scale) << "\n";
@@ -577,7 +577,7 @@ static void WriteProject(std::ostream& f, const Project& project) {
             const ChordPlay& cp = pat.chord2Play;
             f << "chord2Play=" << static_cast<int>(cp.mode) << "," << static_cast<int>(cp.rate) << "," << static_cast<int>(cp.gate) << ","
               << static_cast<int>(cp.octaves) << "," << static_cast<int>(cp.order) << "," << (cp.smooth ? 1 : 0)
-              << "," << static_cast<int>(cp.stepLen) << "," << static_cast<int>(cp.stepMask) << "\n";   // format 25: STEPS
+              << "," << static_cast<int>(cp.stepLen) << "," << static_cast<int>(cp.stepMask) << "," << static_cast<int>(cp.rotate) << "\n";   // format 25: STEPS, 26: ROTATE
         }
         f << "\n";
         for (int i = 0; i < kNumSynthTracks; ++i) WriteSynth(f, "pattern" + std::to_string(p) + ".synth" + std::to_string(i), pat.synthPatches[static_cast<size_t>(i)]);
@@ -1270,13 +1270,13 @@ bool LoadProjectOnce(Project& project, const std::string& path, std::string& pro
             else if (key == "chords2Key") pat.chords2Key = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumKeys - 1));   // CHORD 2 (format 24)
             else if (key == "chords2Scale") pat.chords2Scale = static_cast<int8_t>(std::clamp(std::atoi(val.c_str()), -1, kNumScales - 1));
             else if (key == "chordPlay" || key == "chord2Play") {   // C2; chord2Play = CHORD 2 (format 24)
-                int v[8] = {0, 1, 100, 1, 0, 0, 0, 0xFFFF};   // format 25: STEPS length and pattern (older files: off)
-                std::sscanf(val.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+                int v[9] = {0, 1, 100, 1, 0, 0, 0, 0xFFFF, 0};   // format 25: STEPS length and pattern, 26: ROTATE (older files: off, 0)
+                std::sscanf(val.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]);
                 ChordPlay& cp = key == "chordPlay" ? pat.chordPlay : pat.chord2Play;
                 cp.mode = static_cast<uint8_t>(std::clamp(v[0], 0, 255)); cp.rate = static_cast<uint8_t>(std::clamp(v[1], 0, 255));
                 cp.gate = static_cast<uint8_t>(std::clamp(v[2], 0, 255)); cp.octaves = static_cast<uint8_t>(std::clamp(v[3], 0, 255));
                 cp.order = static_cast<uint8_t>(std::clamp(v[4], 0, 255)); cp.smooth = v[5] != 0;
-                cp.stepLen = static_cast<uint8_t>(std::clamp(v[6], 0, 255)); cp.stepMask = static_cast<uint16_t>(v[7] & 0xFFFF);
+                cp.stepLen = static_cast<uint8_t>(std::clamp(v[6], 0, 255)); cp.stepMask = static_cast<uint16_t>(v[7] & 0xFFFF); cp.rotate = static_cast<uint8_t>(std::clamp(v[8], 0, 255));
             }
         } else if (curPattern >= 0 && curPattern < kNumSlotsTotal &&
                    curTrack >= 0 && curTrack < kNumTracks) {

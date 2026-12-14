@@ -42,7 +42,7 @@ inline const std::vector<Kind>& Kinds() {
         {"KNOBS 2 (FX)", {8, 9, 10, 11, 12, 13, 14, 15}},
         {"EQ", {16, 17, 18, 19, 20, 21, 22, 23}},
         {"LFO", {24, 25, 32, 33, 34, 35, 36, 37}},
-        {"ARP (THE CHORD'S PLAY)", {26, 27, 28, 29, 30, 31, lk::kArpStepsSlot}},
+        {"ARP (THE CHORD'S PLAY)", {26, 27, 28, 29, 30, 31, lk::kArpStepsSlot, lk::kArpRotateSlot}},
         {"SONG", {38, 39, 40, 41}},
         // MORE (only on these pages): master, MASTER FX, more of the instrument's sound
         {"MASTER", {lk::kMoreSlot0 + lk::kMoreVolume, lk::kMoreSlot0 + lk::kMoreDrive, lk::kMoreSlot0 + lk::kMoreFilter}},

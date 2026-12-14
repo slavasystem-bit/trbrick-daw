@@ -737,7 +737,21 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         if (r.changed) { const int n = static_cast<int>(std::lround(v)); cp.stepLen = static_cast<uint8_t>(n < 2 ? 0 : n); changed = true; }
         if (r.cancelled) cancelled = true;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(kStepsHint, std::max<int>(2, cp.stepLen));
-        if (cp.stepLen >= 2) Text(dl, ImVec2(a.x + 126.0f, sy + 4), ColorAlpha(vis::kTextDim, 140), "click: note / rest", 11.0f);
+        {   // ROTATE (format 26): the figure (notes in ORDER and the rests) starts later around its loop, like EUCLID's ROTATE
+            const float rx = a.x + 128.0f;
+            Text(dl, ImVec2(rx, sy + 4), stepsUse ? vis::kTextDim : ColorAlpha(vis::kTextDim, 140), "ROTATE", 11.0f);
+            const float fx = rx + TextW("ROTATE", 11.0f) + 8.0f;
+            ImGui::SetCursorScreenPos(ImVec2(fx, sy));
+            const int loop = cp.stepLen >= 2 ? cp.stepLen : 16;
+            float rv = static_cast<float>(cp.rotate % loop);
+            ValueSpec rs; rs.lo = 0; rs.hi = static_cast<float>(loop - 1); rs.step = 0.05f; rs.wheel = 1; rs.def = 0; rs.integer = true;
+            const ValueResult rr = ValueField("##prot", &rv, rs, std::max(48.0f, a.x + w - fx), stepsUse);
+            if (rr.started) commitStep();
+            if (rr.changed) { cp.rotate = static_cast<uint8_t>(std::clamp<long>(std::lround(rv), 0, 15)); changed = true; }
+            if (rr.cancelled) cancelled = true;
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                Hint("ROTATE: the ARP / RHYTHM figure (the notes and the STEPS rests) moves %d hit(s) around its loop, like EUCLID's ROTATE. 0 = as written.", cp.rotate % loop);
+        }
         const int n = cp.stepLen >= 2 ? cp.stepLen : 8;
         const bool live = stepsUse && cp.stepLen >= 2;
         const float cy = sy + 36.0f, ch = 20.0f, gap = 3.0f;
@@ -747,7 +761,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
             const float x0 = a.x + i * (cellW + gap);
             char num[4]; std::snprintf(num, sizeof num, "%d", i + 1);
             Text(dl, ImVec2(x0 + cellW * 0.5f - TextW(num, 9.5f) * 0.5f, cy - 14.0f), ColorAlpha(vis::kTextDim, live ? 200 : 90), num, 9.5f);
-            const bool on = cp.StepPlays(i);
+            const bool on = cp.StepPlays(i - cp.rotate);   // the cells show the figure as it plays (turned by ROTATE)
             ImU32 col = on ? vis::kViolet : vis::kCell;
             if (!live) col = on ? ColorAlpha(vis::kViolet, 70) : ColorAlpha(vis::kCell, 120);
             dl->AddRectFilled(ImVec2(x0, cy), ImVec2(x0 + cellW, cy + ch), col, 3.0f);
@@ -761,12 +775,12 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         auto cellAt = [&]() { return std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - a.x) / (cellW + gap)), 0, n - 1); };
         if (live && ImGui::IsItemActivated()) {   // a click: this step flips, a drag paints the same on the steps it crosses (one undo step)
             const int i = cellAt();
-            stepPaint_ = cp.StepPlays(i) ? 0 : 1;
+            stepPaint_ = cp.StepPlays(i - cp.rotate) ? 0 : 1;
             commitStep();
         }
         if (live && ImGui::IsItemActive() && stepPaint_ >= 0) {
             const int i = cellAt();
-            const uint16_t bit = static_cast<uint16_t>(1u << i);
+            const uint16_t bit = static_cast<uint16_t>(1u << (((i - cp.rotate) % n + n) % n));   // the step of the pattern under this cell
             const uint16_t m = stepPaint_ ? static_cast<uint16_t>(cp.stepMask | bit) : static_cast<uint16_t>(cp.stepMask & ~bit);
             if (m != cp.stepMask) { cp.stepMask = m; changed = true; }
         }
@@ -841,7 +855,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
     }
     if (c.play.stepLen >= 2 && (c.play.mode == static_cast<uint8_t>(ChordPlayMode::Arp) || c.play.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm)))
         for (int k = 0; k * c.rate < c.span; ++k) {   // STEPS: the rests, dashed on the lowest row, so the rhythm reads at a glance
-            if (c.play.StepPlays(k)) continue;
+            if (c.play.StepPlays(k - c.play.rotate)) continue;
             const double t0 = k * c.rate, t1 = std::min(c.span, t0 + c.rate * std::clamp<int>(c.play.gate, 10, 100) / 100.0);
             const float x0 = ix0 + (ix1 - ix0) * static_cast<float>(t0 / c.span), x1 = ix0 + (ix1 - ix0) * static_cast<float>(t1 / c.span);
             const float yc = midY + (static_cast<float>(hi - lo) * 0.5f) * rowH;

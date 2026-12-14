@@ -141,7 +141,7 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
         }
         case ChordPlayMode::Rhythm:
             for (int k = firstHit(rate); k * rate < span && k * rate < hi; ++k) {
-                if (!c.play.StepPlays(k)) continue;   // STEPS: a rest (the hit before let go at its gate)
+                if (!c.play.StepPlays(k - std::min<int>(c.play.rotate, 15))) continue;   // STEPS (turned by ROTATE): a rest (the hit before let go at its gate)
                 const double t = k * rate;
                 put(t, -1, 0, false);   // the hit before lets go (a release before a start at the same moment)
                 for (int i = 0; i < n; ++i) put(t, i, c.notes[static_cast<size_t>(i)], true);
@@ -154,17 +154,19 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
             for (int oc = 0; oc < std::clamp<int>(c.play.octaves, 1, 3); ++oc)
                 for (int i = 0; i < n && len < kMaxPerfNotes; ++i) seq[len++] = c.notes[static_cast<size_t>(i)] + 12 * oc;
             for (int k = firstHit(rate); k * rate < span && k * rate < hi; ++k) {
+                const int f = k - std::min<int>(c.play.rotate, 15);   // ROTATE: the place in the figure this hit plays (< 0: the loop's end)
+                auto pm = [](int a, int m) { return ((a % m) + m) % m; };
                 int idx = 0;
                 if (len > 1) {
                     switch (c.play.order) {
-                        case 1: idx = len - 1 - k % len; break;
-                        case 2: { const int period = 2 * (len - 1); const int m = k % period; idx = m < len ? m : period - m; break; }
-                        case 3: idx = static_cast<int>(PerfHash(c.strike, static_cast<uint32_t>(k)) % static_cast<uint32_t>(len)); break;
-                        case 4: { const int m = k % (2 * (len - 1)); idx = (m & 1) ? m / 2 + 1 : 0; break; }   // PEDAL: 0 1 0 2 0 3 ...
-                        default: idx = k % len; break;
+                        case 1: idx = len - 1 - pm(f, len); break;
+                        case 2: { const int period = 2 * (len - 1); const int m = pm(f, period); idx = m < len ? m : period - m; break; }
+                        case 3: idx = static_cast<int>(PerfHash(c.strike, static_cast<uint32_t>(f)) % static_cast<uint32_t>(len)); break;
+                        case 4: { const int m = pm(f, 2 * (len - 1)); idx = (m & 1) ? m / 2 + 1 : 0; break; }   // PEDAL: 0 1 0 2 0 3 ...
+                        default: idx = pm(f, len); break;
                     }
                 }
-                if (!c.play.StepPlays(k)) continue;   // STEPS: a rest
+                if (!c.play.StepPlays(f)) continue;   // STEPS: a rest
                 const double t = k * rate;
                 const int v = k % kMaxChordVoices;
                 put(t, v, seq[idx], true);
