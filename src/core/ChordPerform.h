@@ -145,7 +145,7 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
                 const double t = k * rate;
                 put(t, -1, 0, false);   // the hit before lets go (a release before a start at the same moment)
                 for (int i = 0; i < n; ++i) put(t, i, c.notes[static_cast<size_t>(i)], true);
-                put(std::min(t + rate * gate, span), -1, 0, false);
+                put(std::min((k + gate) * rate, span), -1, 0, false);   // (k + gate) * rate: at GATE 100 % exactly the next hit's k * rate (review of PR 142)
             }
             break;
         case ChordPlayMode::Arp: {
@@ -168,7 +168,7 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
                 const double t = k * rate;
                 const int v = k % kMaxChordVoices;
                 put(t, v, seq[idx], true);
-                put(std::min(t + rate * gate, span), v, seq[idx], false);
+                put(std::min((k + gate) * rate, span), v, seq[idx], false);
             }
             break;
         }

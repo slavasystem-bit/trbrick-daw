@@ -727,7 +727,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
     const float sy = oy + 84.0f;
     const bool stepsUse = arp || cp.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm);
     {
-        const char* kStepsHint = "STEPS: the ARP / RHYTHM pattern repeats every %d hits and starts again with each chord. Click a step: note or rest. Drag: paint. Right-click: ALL ON / INVERT. OFF = every hit plays.";
+        const char* kStepsHint = "STEPS: the ARP / RHYTHM pattern repeats every %d hits and starts again with each chord. Click a step: note or rest. Drag: paint. Right-click: ALL ON / INVERT / CLEAR. OFF = every hit plays.";
         Text(dl, ImVec2(a.x, sy + 4), stepsUse ? vis::kTextDim : ColorAlpha(vis::kTextDim, 140), "STEPS", 11.0f);
         ImGui::SetCursorScreenPos(ImVec2(a.x + 46.0f, sy));
         float v = cp.stepLen < 2 ? 1.0f : static_cast<float>(cp.stepLen);
@@ -776,6 +776,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
             const uint16_t all = static_cast<uint16_t>((1u << n) - 1u);
             if (ImGui::MenuItem("ALL ON")) { commitStep(); cp.stepMask = 0xFFFF; changed = true; }
             if (ImGui::MenuItem("INVERT")) { commitStep(); cp.stepMask = static_cast<uint16_t>((cp.stepMask & ~all) | (~cp.stepMask & all)); changed = true; }
+            if (ImGui::MenuItem("CLEAR")) { commitStep(); cp.stepMask = static_cast<uint16_t>(cp.stepMask & ~all); changed = true; }
             ImGui::EndPopup();
         }
     }

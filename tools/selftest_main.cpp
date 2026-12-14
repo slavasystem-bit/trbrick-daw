@@ -2875,6 +2875,23 @@ int main(int argc, char** argv) {
             ChordPerf rr = sp; rr.play.mode = 3;
             int rOn2 = 0; ChordPerfEvents(rr, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) ++rOn2; });
             check(rOn2 == 12 * 3, "arp steps: RHYTHM follows STEPS too (the chord rests on the off steps)");
+            for (int rt : {5, 6}) {   // review of PR 142: at GATE 100 % a triplet RHYTHM hit must not be cut by the release of the hit before
+                ChordPerf rg = c; rg.play = ChordPlay{}; rg.play.mode = 3; rg.play.rate = static_cast<uint8_t>(rt); rg.play.gate = 100; rg.rate = ChordPerfRateSteps(rg.play, 4);
+                std::vector<ChordPerfEvent> ev;
+                for (int t = 0; t < 17; ++t) ChordPerfEvents(rg, t, t + 1.0, [&](const ChordPerfEvent& e) { ev.push_back(e); });
+                int cut = 0, hits = 0; double lastOn = -1.0;
+                for (const ChordPerfEvent& e : ev) {
+                    if (e.on) { if (e.at != lastOn) ++hits; lastOn = e.at; }
+                    else if (lastOn >= 0.0 && e.at > lastOn && e.at < lastOn + rg.rate * 0.5) ++cut;
+                }
+                ChordPerf ag = rg; ag.play.mode = 1;
+                int acut = 0; std::array<double, kMaxChordVoices> von; von.fill(-1.0);
+                for (int t = 0; t < 17; ++t) ChordPerfEvents(ag, t, t + 1.0, [&](const ChordPerfEvent& e) {
+                    const size_t v = static_cast<size_t>(std::max<int>(0, e.voice));
+                    if (e.on) von[v] = e.at; else if (von[v] >= 0.0 && e.at < von[v] + ag.rate * 0.5) ++acut;
+                });
+                check(cut == 0 && acut == 0 && hits == (rt == 5 ? 24 : 12), std::string("arp triplets: RHYTHM / ARP ") + ChordPlayRateName(rt) + " at GATE 100 % holds every hit to the next one");
+            }
             ChordPlay cl; cl.stepLen = 1; cl.Clamp(); ChordPlay ch; ch.stepLen = 40; ch.rate = 9; ch.order = 9; ch.Clamp();
             check(cl.stepLen == 0 && ch.stepLen == 16 && ch.rate == kNumChordPlayRates - 1 && ch.order == 4 && cl.StepPlays(5), "arp steps: STEPS 1 means off, longer than 16 is 16");
         }

@@ -643,7 +643,9 @@ private:
         std::array<int8_t, kMaxChordVoices> perfPrev{};   // the chord before, as voiced (SMOOTH VOICES)
         int perfPrevCount = 0;
         uint32_t perfStrikes = 0;
-        // format 25 (STEPS): the hit of the performed chord in the tick just scheduled, for the STEPS row of CHORD LAB; -1 = none
+        // format 25 (STEPS): the hit of the performed chord in the tick just scheduled, for the STEPS row of CHORD LAB; -1 = none.
+        // Written on the audio thread once per tick in PerfEmit (so it runs up to one tick plus the output latency ahead of what is
+        // heard), and set to -1 by PerfStop / ResetNotes and once the chord's last release is out. Display only, never read back.
         std::atomic<int> perfHit{-1};
         // C2: a chord queued from CHORD LAB (QueueLiveChord), and where the last one started
         std::atomic<bool> liveQ{false};
