@@ -321,7 +321,11 @@ struct AppState {
         uint64_t serial = 0;                  // C2: when the step was pushed (UndoMark / UndoBackTo)
     };
     static constexpr size_t kMaxUndo = 256;
-    std::vector<UndoEntry> undoStack;
+    // A deque, not a vector: an entry is tens of KB (whole scenes), and dropping the oldest of 256 from a vector moved all the
+    // others (megabytes) on every new step, while the scene lock was held -- long enough for the sound to drop out (a click),
+    // e.g. when two Launchkey knobs turned together pushed a step per message.
+    using UndoStack = std::deque<UndoEntry>;
+    UndoStack undoStack;
     std::string lastUndoLabel = "UNDO";       // what the last Undo() reverted (for the status line)
     double lastSoundUndoPush_ = -100.0;
 
@@ -421,7 +425,7 @@ struct AppState {
         TrimUndo();
     }
     // Redo (v44.15): Undo moves the undone entry's *opposite* (the state it replaced) to redoStack; any new edit clears it.
-    std::vector<UndoEntry> redoStack;
+    UndoStack redoStack;
     // Takes back the step a cancelled gesture pushed (ValueResult::cancelled); nothing is restored from it.
     void DropLastUndo() { if (!undoStack.empty()) undoStack.pop_back(); lastSoundUndoPush_ = -100.0; }
     void ClearUndo() { undoStack.clear(); redoStack.clear(); lastSoundUndoPush_ = -100.0; }
@@ -543,7 +547,7 @@ struct AppState {
         return "SOUND / FX / TRACK";
     }
     // Last entry of `stack` that can be applied now (a Pattern entry only while its scene is the edited one); -1 if none.
-    int FindApplicable(const std::vector<UndoEntry>& stack) const {
+    int FindApplicable(const UndoStack& stack) const {
         for (int i = static_cast<int>(stack.size()) - 1; i >= 0; --i) {
             const UndoEntry& e = stack[static_cast<size_t>(i)];
             if (e.kind == UndoEntry::Kind::Pattern && e.patternIndex != project.currentPattern) continue;   // another scene's history (a Link step applies anywhere)
@@ -4776,7 +4780,7 @@ public:
         auto pat = [&](Pattern& p) { fn(p.kitFolder); for (int t = 0; t < kNumDrumTracks; ++t) fn(p.tracks[static_cast<size_t>(t)].kitFolder); };
         fn(project.kitFolder);
         for (Pattern& p : project.patterns) pat(p);
-        for (std::vector<UndoEntry>* st : {&undoStack, &redoStack})
+        for (UndoStack* st : {&undoStack, &redoStack})
             for (UndoEntry& e : *st) { pat(e.pattern); pat(e.trackSound); for (auto& b : e.bulk) pat(b.second); }
         pat(patternClipboard);
         fn(trackClipboard.kitFolder);

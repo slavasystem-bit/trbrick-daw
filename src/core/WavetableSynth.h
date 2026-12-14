@@ -58,6 +58,7 @@ private:
     float filterEnvTime_ = 0.0f;
     float modCutoffOct_ = 0.0f, modRes_ = 0.0f;   // v44.38
     float cutoffSmooth_ = -1.0f;       // 1-pole smoothed cutoff (anti-zipper/pop)
+    float resSmooth_ = -1.0f;          // 1-pole smoothed resonance (a knob step must not click)
 
     SynthFilter filter_;               // v37 zero-delay-feedback filter (SynthFilter.h)
 

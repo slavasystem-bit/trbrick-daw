@@ -19,6 +19,7 @@ void WavetableSynth::NoteOn(int midiNote, float velocity, bool slide) {
             phase_ = phase0_;
             filter_.Reset();
             cutoffSmooth_ = -1.0f;   // snap smoother to first target
+            resSmooth_ = -1.0f;
         }
     }
     // Legato/tie: a slide into a note whose gate is still open (attack/decay/
@@ -172,7 +173,10 @@ void WavetableSynth::Render(float* out, int numFrames, int sampleRate) {
         // ~4 ms smoothing: a filter-envelope restart on a still-sounding note would otherwise step the cutoff (pop).
         if (cutoffSmooth_ < 0.0f) cutoffSmooth_ = cutoffMod;
         else cutoffSmooth_ += (cutoffMod - cutoffSmooth_) * (1.0f - std::exp(-dt / 0.004f));
-        filter_.Coeffs(SynthFilter::Mode::Pole2, cutoffSmooth_, modRes_ != 0.0f ? std::clamp(patch_.resonance + modRes_, 0.0f, 0.99f) : patch_.resonance, static_cast<float>(sampleRate));   // v37 ZDF filter
+        const float res = modRes_ != 0.0f ? std::clamp(patch_.resonance + modRes_, 0.0f, 0.99f) : patch_.resonance;
+        if (resSmooth_ < 0.0f) resSmooth_ = res;   // RESO glides too: a knob step must not click
+        else resSmooth_ += (res - resSmooth_) * (1.0f - std::exp(-dt / kResSmoothSec));
+        filter_.Coeffs(SynthFilter::Mode::Pole2, cutoffSmooth_, resSmooth_, static_cast<float>(sampleRate));   // v37 ZDF filter
         float filtered = filter_.Process(osc);
 
         float volLfoMult = 1.0f;

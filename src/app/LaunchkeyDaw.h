@@ -1682,8 +1682,8 @@ public:
             peekUntil_ = -1.0;   // the knob's own picture, then the pad page's screen
             const lk::Knob before = lk::ReadKnob(app, track, k);
             if (before.active) {
-                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && !lk::IsSceneLenSlot(k) && !lk::IsBrowseSlot(k) && (k != undoKnob_ || track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per turn of a knob (master / FX: their own sound step)
-                undoKnob_ = k; undoTrack_ = track; undoAt_ = now;
+                if (!lk::IsProjectSlot(k) && !lk::IsEuclidSlot(k) && !lk::IsSceneLenSlot(k) && !lk::IsBrowseSlot(k) && (track != undoTrack_ || now - undoAt_ > 0.8)) app.PushUndo();   // one undo step per knob gesture, also when several knobs turn together (a step per message clicked the sound); master / FX: their own sound step
+                undoTrack_ = track; undoAt_ = now;
                 if (lk::IsArpSlot(k)) TurnArp(app, k - lk::kArpSlot0, delta);
                 else if (lk::IsListSlot(k)) {   // SHAPE, TARGET, KEY, SCALE, DELAY TIME, UNISON: one entry per 3 detents, like the ARP lists
                     if (k != listSlot_) { listSlot_ = k; listAcc_ = 0; }
@@ -2986,7 +2986,7 @@ private:
     std::string overviewSent_;   // the knob overview last sent (its bitmap message), empty = send it again
     int overviewsSent_ = 0;
     bool overviewOn_ = true;
-    int undoKnob_ = -1, undoTrack_ = -1;
+    int undoTrack_ = -1;
     double undoAt_ = -100.0;
     int picKnob_ = -1, picTrack_ = 0;   // the knob whose picture waits, -1 = none
     double knobAt_ = -100.0;   // when a knob last turned

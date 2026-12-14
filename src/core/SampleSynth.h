@@ -42,7 +42,7 @@ public:
             return;
         }
         // a hard retrigger: the sample starts again from its beginning; the envelope attacks from the level the old note had reached
-        if (ampEnvLevel_ < kRetriggerSilence) { filter_[0].Reset(); filter_[1].Reset(); cutoffSmooth_ = -1.0f; }
+        if (ampEnvLevel_ < kRetriggerSilence) { filter_[0].Reset(); filter_[1].Reset(); cutoffSmooth_ = -1.0f; resSmooth_ = -1.0f; }
         voice_.NoteOn(midiNote, 1.0f, rate_);
         if (!voice_.IsActive()) { if (stage_ != Stage::Idle) { stage_ = Stage::Release; stageTime_ = 0.0f; releaseStartLevel_ = ampEnvLevel_; } return; }   // no sample, or no slice for this note
         startNote_ = targetNote_ = curNote_ = midiNote;
@@ -99,7 +99,10 @@ public:
             cutoffMod = std::max(20.0f, std::min(static_cast<float>(sampleRate) * 0.45f, cutoffMod));
             if (cutoffSmooth_ < 0.0f) cutoffSmooth_ = cutoffMod;
             else cutoffSmooth_ += (cutoffMod - cutoffSmooth_) * (1.0f - std::exp(-dt / 0.004f));
-            const float res = modRes_ != 0.0f ? std::clamp(patch_.resonance + modRes_, 0.0f, 0.99f) : patch_.resonance;
+            const float resTarget = modRes_ != 0.0f ? std::clamp(patch_.resonance + modRes_, 0.0f, 0.99f) : patch_.resonance;
+            if (resSmooth_ < 0.0f) resSmooth_ = resTarget;   // RESO glides too: a knob step must not click
+            else resSmooth_ += (resTarget - resSmooth_) * (1.0f - std::exp(-dt / kResSmoothSec));
+            const float res = resSmooth_;
             const bool open = cutoffSmooth_ >= 17500.0f && res <= 0.2f;   // wide open: the sample passes untouched (no filter colouring)
             if (!open) { filter_[0].Coeffs(fmode, cutoffSmooth_, res, static_cast<float>(sampleRate)); filter_[1].Coeffs(fmode, cutoffSmooth_, res, static_cast<float>(sampleRate)); }
             else { filter_[0].Reset(); filter_[1].Reset(); }
@@ -157,7 +160,7 @@ private:
     Stage stage_ = Stage::Idle;
     int rate_ = kSampleRate;
     float velocity_ = 1.0f, ampEnvLevel_ = 0.0f, stageTime_ = 0.0f, attackStartLevel_ = 0.0f, releaseStartLevel_ = 0.0f;
-    float filterEnvTime_ = 0.0f, modCutoffOct_ = 0.0f, modRes_ = 0.0f, cutoffSmooth_ = -1.0f;
+    float filterEnvTime_ = 0.0f, modCutoffOct_ = 0.0f, modRes_ = 0.0f, cutoffSmooth_ = -1.0f, resSmooth_ = -1.0f;
     double lfoPhase_ = 0.0;
     double startNote_ = 60.0, targetNote_ = 60.0, curNote_ = 60.0;
     std::array<SynthFilter, 2> filter_;

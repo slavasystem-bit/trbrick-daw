@@ -16,6 +16,10 @@
 
 namespace t8 {
 
+// The time constant every voice glides its RESONANCE with (one pole): long enough that a knob step does not click, short enough to
+// feel instant. The cutoff glides with 4 ms.
+constexpr float kResSmoothSec = 0.008f;
+
 class SynthFilter {
 public:
     enum class Mode { Pole2, Ladder, Acid, HighPass2 };   // HighPass2: the high-pass output of the Pole2 state-variable filter (the sampler's HIGH 12)

@@ -43,6 +43,7 @@ void SubtractiveSynth::NoteOn(int midiNote, float velocity, bool slide) {
             filter_.Reset();
             dec_.Reset();
             cutoffSmooth_ = -1.0f;   // snap smoother to first target
+            resSmooth_ = -1.0f;
         }
     }
     // Legato/tie: a slide into a note whose gate is still open (attack/decay/
@@ -116,6 +117,7 @@ void SubtractiveSynth::Render(float* out, int numFrames, int sampleRate) {
     sr_ = sampleRate;
     const float dt = 1.0f / static_cast<float>(sampleRate);
     const float smoothCoef = 1.0f - std::exp(-dt / 0.004f);
+    const float resCoef = 1.0f - std::exp(-dt / kResSmoothSec);
     const float driftCoef = 1.0f - std::exp(-6.2831853f * 0.6f * dt);                 // ~0.6 Hz wander
     const float driftNorm = std::sqrt(2.0f / driftCoef) / 0.5774f;             // roughly unit RMS (uniform noise = 0.577)
     const SynthFilter::Mode fmode = patch_.acid ? SynthFilter::Mode::Acid : (patch_.filter24 ? SynthFilter::Mode::Ladder : SynthFilter::Mode::Pole2);
@@ -217,7 +219,10 @@ void SubtractiveSynth::Render(float* out, int numFrames, int sampleRate) {
         else cutoffSmooth_ += (cutoffMod - cutoffSmooth_) * smoothCoef;
         float res = std::min(0.99f, patch_.resonance + modRes_ + (patch_.acid ? 0.05f * accentCap_ : 0.0f));
         if (modRes_ != 0.0f) res = std::max(0.0f, res);   // v44.38: a parameter row cannot push it below zero
-        filter_.Coeffs(fmode, cutoffSmooth_, res, 2.0f * static_cast<float>(sampleRate));
+        // RESO glides too (a Launchkey / mouse step jumped the filter's feedback and make-up gain at once: a click, worst at high RESO)
+        if (resSmooth_ < 0.0f) resSmooth_ = res;
+        else resSmooth_ += (res - resSmooth_) * resCoef;
+        filter_.Coeffs(fmode, cutoffSmooth_, resSmooth_, 2.0f * static_cast<float>(sampleRate));
 
         for (int h = 0; h < 2; ++h) {
             float osc = Oscillator(phase_, patch_.waveform, std::min(0.45, incH));
