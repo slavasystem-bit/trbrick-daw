@@ -121,6 +121,8 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
     };
     // only the hits that can touch [lo, hi): k from floor((lo - rate) / rate)
     auto firstHit = [&](double step) { return std::max(0, static_cast<int>((lo - step) / step) - 1); };
+    // ROTATE as the PLAY panel and the Launchkey show it: round the STEPS loop when STEPS is on (review of PR 144)
+    const int rot = c.play.stepLen >= 2 ? std::min<int>(c.play.rotate, 15) % c.play.stepLen : std::min<int>(c.play.rotate, 15);
     switch (mode) {
         case ChordPlayMode::Stack:
             for (int i = 0; i < n; ++i) put(0.0, i, c.notes[static_cast<size_t>(i)], true);
@@ -141,7 +143,7 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
         }
         case ChordPlayMode::Rhythm:
             for (int k = firstHit(rate); k * rate < span && k * rate < hi; ++k) {
-                if (!c.play.StepPlays(k - std::min<int>(c.play.rotate, 15))) continue;   // STEPS (turned by ROTATE): a rest (the hit before let go at its gate)
+                if (!c.play.StepPlays(k - rot)) continue;   // STEPS (turned by ROTATE): a rest (the hit before let go at its gate)
                 const double t = k * rate;
                 put(t, -1, 0, false);   // the hit before lets go (a release before a start at the same moment)
                 for (int i = 0; i < n; ++i) put(t, i, c.notes[static_cast<size_t>(i)], true);
@@ -154,7 +156,7 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
             for (int oc = 0; oc < std::clamp<int>(c.play.octaves, 1, 3); ++oc)
                 for (int i = 0; i < n && len < kMaxPerfNotes; ++i) seq[len++] = c.notes[static_cast<size_t>(i)] + 12 * oc;
             for (int k = firstHit(rate); k * rate < span && k * rate < hi; ++k) {
-                const int f = k - std::min<int>(c.play.rotate, 15);   // ROTATE: the place in the figure this hit plays (< 0: the loop's end)
+                const int f = k - rot;   // ROTATE: the place in the figure this hit plays (< 0: the loop's end)
                 auto pm = [](int a, int m) { return ((a % m) + m) % m; };
                 int idx = 0;
                 if (len > 1) {

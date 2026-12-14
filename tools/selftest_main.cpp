@@ -2910,6 +2910,9 @@ int main(int argc, char** argv) {
                 std::vector<std::pair<double, int>> a8; ChordPerfEvents(r8, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) a8.push_back({e.at, e.note}); });
                 bool restsSame = a8.size() == a0.size(); for (size_t i = 0; restsSame && i < a8.size(); ++i) restsSame = a8[i].first == a0[i].first;
                 check(restsSame, "arp rotate: ROTATE by the STEPS length keeps the rests where they were");
+                ChordPerf r9 = r0; r9.play.rotate = 9;   // ROTATE 9 on STEPS 8 = ROTATE 1, as the field and the Launchkey show it
+                std::vector<std::pair<double, int>> a9; ChordPerfEvents(r9, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) a9.push_back({e.at, e.note}); });
+                check(a9 == a1, "arp rotate: ROTATE past the STEPS length plays what the shown value (ROTATE % STEPS) says");
                 ChordPlay rc; rc.rotate = 40; rc.Clamp();
                 check(rc.rotate == 15, "arp rotate: ROTATE is 0..15");
                 ChordPlay neg; neg.stepLen = 8; neg.stepMask = 0x7F;
