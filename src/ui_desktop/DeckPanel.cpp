@@ -144,7 +144,7 @@ bool DeckPanel::DrawPicture(AppState& app, int scene, bool deckA, const LiveLayo
     ImGui::TextDisabled("STEPS %d-%d   click to edit this deck", base + 1, base + kPageSteps);
     for (int row = 0; row < kNumTracks; ++row) {
         const Track& t = app.StepTrack(pat, row);
-        const float ry = wp.y + rowsTop + row * rowH;
+        const float ry = wp.y + rowsTop + TrackDisplayPos(row) * rowH;   // CHORD 2 right after CHORD, as in the sequencer
         const bool muted = pat.tracks[static_cast<size_t>(row)].mute;
         DrawInstrumentGlyph(dl, row, ImVec2(wp.x + origin.x + 16.0f, ry + (rowH - 1.0f) * 0.5f), std::clamp(rowH - 8.0f, 11.0f, 15.0f), muted ? ColorAlpha(TrackColor(row), 90) : TrackColor(row));
         char nameBuf[16];

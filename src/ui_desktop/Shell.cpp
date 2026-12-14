@@ -19,6 +19,7 @@
 #include <string>
 
 namespace t8::desktop {
+constexpr float kDeckMinRowH = 14.0f;   // DECKS: the smallest row the deck strip may squeeze the rows to (names and glyphs still fit)
 
 // A popup opened under one id but drawn under another (OpenPopup inside a PushID, BeginPopup outside it) never gets a window: it
 // stays open unseen, a click does not close it, and every key shortcut waits for it (urgent bug 2026-11-27: a right-click on a
@@ -108,9 +109,13 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
         LiveLayout layout;
         float midMax = availY - aboveH - bottomH - ctxMin - gaps;
         const bool decks = app.DecksActive();   // LIVE, VIEW: DECKS - the deck strip sits above the grid
-        float overhead = layout.padY * 2 + layout.headerH + layout.footerH + 4.0f + (decks ? DeckPanel::kHeaderH : 0.0f);
+        float overhead = layout.padY * 2 + layout.headerH + layout.footerH + 4.0f;
         layout.rowH = std::clamp((midMax - overhead) / kNumTracks, minRow, maxRow);
         float midH = overhead + layout.rowH * kNumTracks;
+        if (decks) {   // the deck strip comes out of the rows, so DECKS takes the same height as ONE (nothing below moves or is pushed off)
+            layout.rowH = std::max(kDeckMinRowH, (midH - overhead - DeckPanel::kHeaderH) / kNumTracks);
+            midH = overhead + DeckPanel::kHeaderH + layout.rowH * kNumTracks;
+        }
         float ctxH = ctxMin > 0.0f ? std::max(ctxMin, availY - aboveH - bottomH - midH - gaps) : 0.0f;
         const ImVec2 avail(ImGui::GetContentRegionAvail().x, availY);
         const ImGuiWindowFlags fixedFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
