@@ -276,7 +276,7 @@ private:
         slot->fadeFrom.reset(); slot->swapT = 1.0f;
         slot->sample = sample_;     // the voice keeps its own reference: a swap of the sample never frees what it is playing
         slot->ktSemi = static_cast<float>(semitones * 12.0);   // `semitones` is in octaves here (see NoteOn)
-        slot->envT = 0.0f; slot->chunkLeft = 0; slot->cutoffSmooth = -1.0f; slot->filtering = false;
+        slot->envT = 0.0f; slot->chunkLeft = 0; slot->cutoffSmooth = -1.0f; slot->resSmooth = -1.0f; slot->filtering = false;
         slot->flt[0].Reset(); slot->flt[1].Reset();
         slot->stage = 0; slot->stageT = 0.0f; slot->relStart = 0.0f; slot->lfoPitch = 1.0; slot->lfoVol = 1.0f;
         slot->gateLeft = loop || patch_.ReleaseIsEnd() ? -1.0 : gateFrames;   // RELEASE END: the step's length is not used
@@ -291,7 +291,7 @@ private:
         SamplePtr fadeFrom;         // Sample KEY: the version this hit is crossing over from (SwapSource), for kSwapFadeSec
         float swapT = 1.0f;
         // the FILTER of this hit: its own envelope time, the semitones above ROOT (KEYTRK), the smoothed cutoff, the two channels
-        float envT = 0, ktSemi = 0, cutoffSmooth = -1;
+        float envT = 0, ktSemi = 0, cutoffSmooth = -1, resSmooth = -1;
         int chunkLeft = 0;
         bool filtering = false;
         std::array<SynthFilter, 2> flt;
@@ -322,7 +322,10 @@ private:
         fc = std::clamp(fc, 20.0f, sr * 0.45f);
         if (v.cutoffSmooth < 0.0f) v.cutoffSmooth = fc;
         else v.cutoffSmooth += (fc - v.cutoffSmooth) * (1.0f - std::exp(-dt / 0.004f));
-        const float res = std::clamp(patch_.resonance + modRes_, 0.0f, 0.99f);
+        const float resTarget = std::clamp(patch_.resonance + modRes_, 0.0f, 0.99f);
+        if (v.resSmooth < 0.0f) v.resSmooth = resTarget;   // RESO glides too: a knob step must not click
+        else v.resSmooth += (resTarget - v.resSmooth) * (1.0f - std::exp(-dt / kResSmoothSec));
+        const float res = v.resSmooth;
         const bool hp = patch_.filterType == 3;
         const bool open = res <= 0.2f && (hp ? v.cutoffSmooth <= 25.0f : v.cutoffSmooth >= 17500.0f);   // wide open: the sample passes untouched
         if (open) { if (v.filtering) { v.flt[0].Reset(); v.flt[1].Reset(); v.filtering = false; } return; }

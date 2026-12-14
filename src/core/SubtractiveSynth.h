@@ -49,6 +49,7 @@ private:
     float filterEnvTime_ = 0.0f;
     float modCutoffOct_ = 0.0f, modRes_ = 0.0f;   // v44.38
     float cutoffSmooth_ = -1.0f;       // 1-pole smoothed cutoff (anti-zipper/pop)
+    float resSmooth_ = -1.0f;          // 1-pole smoothed resonance: a knob step must not jump the ladder's make-up gain (click)
 
     // v37: oscillators + filter run at 2x the output rate (SynthFilter.h), then a half-band decimator brings them back
     SynthFilter filter_;

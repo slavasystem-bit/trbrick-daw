@@ -39,6 +39,7 @@ public:
         // (~5-6ms) instead, which is short enough to feel instant but long
         // enough that the ear doesn't hear the step.
         float smoothedMuteGain = 1.0f;
+        float smVolume = -1.0f;   // the fader where the last block ended (audio thread only; < 0 = not yet): a LEVEL step ramps over one block, no click
         float smPanOff = 0.0f, smRevOff = 0.0f, smDelOff = 0.0f;   // v44.38: where the parameter-row offsets were at the end of the last block (audio thread only)
     };
 
@@ -206,6 +207,8 @@ public:
         float* const tap = tapMono[static_cast<size_t>(trackIndex)];
         float targetGain = ShouldPlay(trackIndex) ? arrTrackGain[trackIndex].v.load(std::memory_order_relaxed) : 0.0f;
         float startGain = t.smoothedMuteGain;
+        const float volTo = t.volume, volFrom = (t.smVolume < 0.0f || !std::isfinite(t.smVolume)) ? volTo : t.smVolume;   // a NaN fader (DSP fault) is not carried on
+        const bool rampVol = volFrom != volTo;
         float peak = 0.0f;
         // Autopan (see Track::autopanRate/autopanDepth): depth<=0 is the
         // fast, unchanged path -- pl/pr computed once from the static pan,
@@ -225,6 +228,7 @@ public:
         for (int i = 0; i < numFrames; ++i) {
             float frac = numFrames > 1 ? static_cast<float>(i) / static_cast<float>(numFrames - 1) : 1.0f;
             float g = startGain + (targetGain - startGain) * frac;
+            const float vol = rampVol ? volFrom + (volTo - volFrom) * frac : volTo;
             if (autopan) {
                 float sweep = std::sin(2.0f * 3.14159265f * t.autopanPhase_) * t.autopanDepth;
                 float effPan = std::clamp(t.pan + (modPan ? smPan + (tgPan - smPan) * frac : 0.0f) + sweep, -1.0f, 1.0f);
@@ -238,8 +242,8 @@ public:
             const float rSend = modRev ? std::clamp(t.reverbSend + smRev + (tgRev - smRev) * frac, 0.0f, 1.0f) : t.reverbSend;
             float inL = trackBuf[static_cast<size_t>(i) * 2 + 0], inR = trackBuf[static_cast<size_t>(i) * 2 + 1];
             if (widen) t.stereoDsp.Process(inL, inR, t.width, t.spread);
-            float l = inL * t.volume * pl * g;
-            float r = inR * t.volume * pr * g;
+            float l = inL * vol * pl * g;
+            float r = inR * vol * pr * g;
             master[static_cast<size_t>(i) * 2 + 0] += l;
             master[static_cast<size_t>(i) * 2 + 1] += r;
             if (tap && tapPos + static_cast<size_t>(i) < tapCap) tap[tapPos + static_cast<size_t>(i)] = 0.5f * (l + r);
@@ -258,6 +262,7 @@ public:
             peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
         }
         t.smoothedMuteGain = targetGain;
+        t.smVolume = volTo;
         t.smPanOff = tgPan; t.smRevOff = tgRev; t.smDelOff = tgDel;
         // decaying peak-hold so meters don't flicker to zero between hits
         float prev = t.peak.load(std::memory_order_relaxed);
