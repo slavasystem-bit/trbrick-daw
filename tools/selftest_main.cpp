@@ -10183,6 +10183,26 @@ int main(int argc, char** argv) {
                 check(dk.ArpOn(), "launchkey: a momentary Arp press = on (its release does not turn it off)");
                 dk.Handle(cc(lk::kArpCc, 127), app, 35.9); dk.Handle(cc(lk::kArpCc, 0), app, 36.0);
                 check(!dk.ArpOn(), "launchkey: the next press = off");
+                {   // CHORD 2 (sem 2026-12-14): bottom pad 5 picks it, the ARP knobs change CHORD 2's PLAY layer and leave CHORD's alone
+                    ChordPlay& p1 = app.CurrentPattern().chordPlay; ChordPlay& p2 = app.CurrentPattern().chord2Play;
+                    const ChordPlay k1 = p1, k2 = p2;
+                    p1 = ChordPlay{}; p2 = ChordPlay{};
+                    dk.Handle(note(lk::kPadLow0 + 4, 100), app, 36.01); dk.Handle(note(lk::kPadLow0 + 4, 0), app, 36.011);
+                    const bool picked = app.seqCursorTrack == kChord2TrackIndex;
+                    app.SetChordLaneFromTrack(app.seqCursorTrack);   // the screen does this every frame
+                    dk.Handle(cc(lk::kArpCc, 127), app, 36.02); dk.Handle(cc(lk::kArpCc, 0), app, 36.021);
+                    dk.Handle(cc(0x55 + 0, 64 + 3), app, 36.03);
+                    dk.Handle(cc(0x55 + 4, 64 + 6), app, 36.031);
+                    check(picked && dk.ArpOn() && app.seqCursorTrack == kChord2TrackIndex && app.chordLane == 1 &&
+                          p2.mode == static_cast<uint8_t>(ChordPlayMode::Arp) && p2.order == 2 && p1.mode == ChordPlay{}.mode && p1.order == ChordPlay{}.order,
+                          "launchkey: bottom pad 5 = CHORD 2; its ARP knobs change CHORD 2's arp, not CHORD's");
+                    dk.Handle(cc(lk::kArpCc, 127), app, 36.04); dk.Handle(cc(lk::kArpCc, 0), app, 36.041);
+                    check(!dk.ArpOn(), "launchkey: Arp off again from CHORD 2");
+                    dk.Handle(note(lk::kPadLow0 + 5, 100), app, 36.05); dk.Handle(note(lk::kPadLow0 + 5, 0), app, 36.051);
+                    check(app.seqCursorTrack == kSamplerTrackIndex, "launchkey: bottom pad 6 = SAMPLER (moved from pad 5)");
+                    p1 = k1; p2 = k2;
+                    app.SetChordLaneFromTrack(kChordTrackIndex);
+                }
                 // Mac test of 2026-12-08: the Arp button starts the Launchkey's own arpeggiator: on CHORD, FUNC goes 1 -> 2 -> EQ -> ARP -> 1
                 app.seqCursorTrack = kChordTrackIndex;
                 dk.Handle(cc(lk::kFunctionCc, 127), app, 36.1); dk.Handle(cc(lk::kFunctionCc, 127), app, 36.2);
@@ -10451,8 +10471,8 @@ int main(int argc, char** argv) {
 
         // pads: each selects an instrument; Shift held = top scenes, bottom chord bank (the person's map of 2026-12-06)
         check(lk::PadTrack(0) == 0 && lk::PadTrack(5) == kNumDrumTracks - 1 && lk::PadTrack(6) < 0 && lk::PadTrack(8) == kNumDrumTracks &&
-              lk::PadTrack(11) == kChordTrackIndex && lk::PadTrack(12) == kSamplerTrackIndex && lk::PadTrack(13) == kChord2TrackIndex && lk::PadTrack(14) < 0,
-              "launchkey: top pads KICK..PERC, bottom pads BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER, CHORD 2, the rest none");
+              lk::PadTrack(11) == kChordTrackIndex && lk::PadTrack(12) == kChord2TrackIndex && lk::PadTrack(13) == kSamplerTrackIndex && lk::PadTrack(14) < 0,
+              "launchkey: top pads KICK..PERC, bottom pads BASS, SYNTH 2, SYNTH 3, CHORD, CHORD 2, SAMPLER (sem 2026-12-14), the rest none");
         {   // CHORD 2: > from CHORD goes to CHORD 2 (the screen's order), and on to the sampler
             const int keep = app.seqCursorTrack;
             app.seqCursorTrack = kChordTrackIndex;
@@ -10461,9 +10481,11 @@ int main(int argc, char** argv) {
             dk.Handle(cc(lk::kTrackRightCc, 127), app, 84.1); dk.Handle(cc(lk::kTrackRightCc, 0), app, 84.15);
             check(toC2 && app.seqCursorTrack == kSamplerTrackIndex, "launchkey: > goes CHORD -> CHORD 2 -> SAMPLER, as on the screen");
             const auto std = lklayout::StandardPadPages();
-            check(std[0].pads[13].kind == lklayout::PadKind::Select && std[0].pads[13].arg == kChord2TrackIndex &&
-                  std[1].pads[13].kind == lklayout::PadKind::Mute && std[1].pads[13].arg == kChord2TrackIndex &&
-                  lklayout::PadArgCount(lklayout::PadKind::Mute) == kNumTracks, "launchkey: CHORD 2 has the free pad on INSTRUMENTS and its MUTE on LIVE");
+            check(std[0].pads[12].kind == lklayout::PadKind::Select && std[0].pads[12].arg == kChord2TrackIndex &&
+                  std[1].pads[12].kind == lklayout::PadKind::Mute && std[1].pads[12].arg == kChord2TrackIndex &&
+                  std[0].pads[13].kind == lklayout::PadKind::Select && std[0].pads[13].arg == kSamplerTrackIndex &&
+                  std[1].pads[13].kind == lklayout::PadKind::Mute && std[1].pads[13].arg == kSamplerTrackIndex &&
+                  lklayout::PadArgCount(lklayout::PadKind::Mute) == kNumTracks, "launchkey: CHORD 2 on bottom pad 5, SAMPLER on pad 6 (INSTRUMENTS and the LIVE mutes)");
             app.seqCursorTrack = keep;
         }
         dk.Handle(note(lk::kPadTop0 + 1, 100), app, 85.0);
@@ -10838,6 +10860,20 @@ int main(int argc, char** argv) {
                         dk.Update(app, 467.3);
                         check(dk.SeqHumanize() == 0 && bt.steps[3].nudge == 0 && bt.steps[9].nudge == 0 && bt.steps[3].vel == 0 && bt.steps[9].vel == 90,
                               "launchkey SEQ: HUMANIZE back to 0 % = the notes as they were");
+                        {   // CHORD 2 (sem 2026-12-14): the SEQ pads write CHORD 2's steps when it is picked, CHORD's stay
+                            Track& c1t = app.CurrentPattern().tracks[static_cast<size_t>(kChordTrackIndex)];
+                            Track& c2t = app.CurrentPattern().tracks[static_cast<size_t>(kChord2TrackIndex)];
+                            const auto k1 = c1t.steps, k2 = c2t.steps;
+                            for (auto& st : c1t.steps) st = Step{};
+                            for (auto& st : c2t.steps) st = Step{};
+                            app.seqCursorTrack = kChord2TrackIndex;
+                            dk.Update(app, 467.31);
+                            dk.Handle(note(lk::kPadTop0 + 4, 100), app, 467.32); dk.Handle(note(lk::kPadTop0 + 4, 0), app, 467.33);
+                            check(c2t.steps[4].active && !c1t.steps[4].active, "launchkey SEQ: with CHORD 2 picked a pad writes CHORD 2's step, not CHORD's");
+                            c1t.steps = k1; c2t.steps = k2;
+                            app.seqCursorTrack = kNumDrumTracks;
+                            dk.Update(app, 467.34);
+                        }
                         dk.Handle(cc(lk::kFunctionCc, 127), app, 467.4);
                         bt.steps = keepB;
                         app.seqCursorTrack = selWas2;
@@ -11079,6 +11115,27 @@ int main(int argc, char** argv) {
                 ll::Layouts pb; pb.Parse(pl.Serialize());
                 check(pb.list.size() == 1 && pb.list[0].padPages.size() == 2 && pb.list[0].padPages[0] == my && pb.list[0].padPages[1].seq,
                       "pad pages: saved and read back (job, HOLD, colour, name, the SEQ page)");
+                {   // CHORD 2 (sem 2026-12-14): a page copied from the program's own before (BASS .. SAMPLER on bottom 1-5, 6 free or CHORD 2)
+                    ll::PadPage o1; o1.name = "OLD INSTR";
+                    for (int i = 0; i < 5; ++i) ll::AssignPad(o1, 8 + i, PK::Select, 6 + i);
+                    o1.pads[12].colour = 2;
+                    ll::PadPage o2; o2.name = "OLD LIVE";
+                    for (int i = 0; i < 5; ++i) ll::AssignPad(o2, 8 + i, PK::Mute, 6 + i);
+                    ll::AssignPad(o2, 13, PK::Mute, kChord2TrackIndex); o2.pads[13].name = "C2";
+                    ll::PadPage o3; o3.name = "MINE";
+                    for (int i = 0; i < 5; ++i) ll::AssignPad(o3, 8 + i, PK::Select, 6 + i);
+                    ll::AssignPad(o3, 13, PK::Fill, 0);
+                    ll::Layouts ol; ol.list.push_back(ll::NewLayout("OLD")); ol.current = 0; ol.list[0].padPages = {o1, o2, o3};
+                    ll::Layouts on; on.Parse(ol.Serialize());
+                    const auto& q = on.list[0].padPages;
+                    check(q.size() == 3 && q[0].pads[11].arg == kChordTrackIndex && q[0].pads[12].kind == PK::Select && q[0].pads[12].arg == kChord2TrackIndex &&
+                          q[0].pads[13].colour == 2 && q[0].pads[13].kind == PK::Select && q[0].pads[13].arg == kSamplerTrackIndex &&
+                          q[1].pads[12].kind == PK::Mute && q[1].pads[12].arg == kChord2TrackIndex && q[1].pads[13].arg == kSamplerTrackIndex && q[1].pads[12].name == "C2" &&
+                          q[2].pads[12].arg == kSamplerTrackIndex && q[2].pads[13].kind == PK::Fill,
+                          "pad pages: an older copy of the instruments row moves to CHORD 2 on pad 5, SAMPLER on 6; a row of the person's own stays");
+                    ll::Layouts again; again.Parse(on.Serialize());
+                    check(again.list[0].padPages == on.list[0].padPages, "pad pages: the moved row reads back the same (moved once)");
+                }
                 { ll::Layouts old; old.Parse("current\t0\nlayout\tOLD\n"); check(old.list.size() == 1 && old.list[0].padPages.empty(), "pad pages: a file from before keeps the program's own pads"); }
                 { ll::Layouts bad; bad.Parse("layout\tX\npadpage\t0\t0\tP\npad\t3\t99\t0\t0\t0\t\npad\t40\t1\t0\t0\t0\t\npad\t2\t1\t77\t1\t12\tAB\n");
                   const ll::Pad& b2 = bad.list[0].padPages[0].pads[2];

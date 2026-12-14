@@ -83,15 +83,14 @@ constexpr int kFunctionCc = 0x69;                                  // FUNC (Ardo
 constexpr int kBrowseCc = 0x68;                                    // the arrow ▶ above FUNC (sem's MIDI Monitor, DAW mode, 2026-12-10: CC 104): the SAMPLES browser
 // The SAMPLES browser's pads (approved mockup launchkey_samples): bottom 1-4 HEAR, AUTO, TAKE, FAVOURITE; top 8 closes it.
 constexpr int kBrowseHearPad = 8, kBrowseAutoPad = 9, kBrowseTakePad = 10, kBrowseFavPad = 11, kBrowseClosePad = 7;
-// The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, SAMPLER, CHORD 2 (the
-// pad that was free, so the sampler stays where the hands know it).
+// The instrument of each pad (-1 = none): top row the six drums, bottom row BASS, SYNTH 2, SYNTH 3, CHORD, CHORD 2, SAMPLER (sem,
+// 2026-12-14: CHORD 2 on bottom pad 5 right after CHORD, the sampler moves to pad 6 - the screen's order).
 constexpr int kLfoPad = 7;   // top pad 8 (instruments): the selected instrument's LFO on / off
 constexpr int kRecMidiPad = 6;   // top pad 7 (instruments): REC MIDI on / off (approved mockup launchkey_note_rec, the person's choice 2026-12-08)
 constexpr int kBrowseListPad = 14, kBrowseItemPad = 15;   // bottom pads 7 / 8 (instruments): choose a preset (kit) / a sound (sample); > confirms
 inline int PadTrack(int pad) {
     if (pad >= 0 && pad < kNumDrumTracks) return pad;
-    if (pad >= 8 && pad < 8 + kNumSynthTracks + 2) return kNumDrumTracks + (pad - 8);
-    if (pad == 8 + kNumSynthTracks + 2) return kChord2TrackIndex;
+    if (pad >= 8 && pad < 8 + kNumSynthTracks + 3) return kTrackOrder[kNumDrumTracks + (pad - 8)];
     return -1;
 }
 
