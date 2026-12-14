@@ -10175,8 +10175,13 @@ int main(int argc, char** argv) {
                 check(lk::KnobPicture(app, kChordTrackIndex, lk::kArpSlot0 + 4, abm) && lk::ReadKnob(app, 0, lk::kArpSlot0 + 1).text == "1/16",
                       "launchkey: ARP knobs have pictures, RATE reads 1/16");
                 const float cut0 = app.EditedPatch(true, 0).cutoffHz;
-                dk.Handle(cc(0x55 + 6, 64 + 10), app, 34.47007);
-                check(app.EditedPatch(true, 0).cutoffHz == cut0, "launchkey: ARP knobs 7 / 8 are free");
+                dk.Handle(cc(0x55 + 6, 64 + 6), app, 34.47007);   // format 25: knob 7 = STEPS, OFF -> 3 after 6 detents
+                check(cp.stepLen == 3 && lk::ReadKnob(app, 0, lk::kArpStepsSlot).text == "3" && lk::ArpIndex(lk::kArpStepsSlot) == 6 && !lk::IsMoreSlot(lk::kArpStepsSlot) &&
+                      lk::KnobPicture(app, kChordTrackIndex, lk::kArpStepsSlot, abm), "launchkey: ARP knob 7 = STEPS (its picture, OFF / 2..16), not a MORE job");
+                dk.Handle(cc(0x55 + 6, 64 - 6), app, 34.47008);
+                check(cp.stepLen == 0, "launchkey: STEPS back below 2 = OFF");
+                dk.Handle(cc(0x55 + 7, 64 + 10), app, 34.47009);
+                check(app.EditedPatch(true, 0).cutoffHz == cut0, "launchkey: ARP knob 8 is free");
                 dk.Handle(cc(lk::kArpCc, 0), app, 35.5);   // a state report: off
                 check(!dk.ArpOn() && !app.ChordLabOpen() && cp.mode == static_cast<uint8_t>(ChordPlayMode::Arp), "launchkey: Arp off = knobs back, CHORD LAB closed, the chords keep ARP");
                 dk.Handle(cc(lk::kArpCc, 127), app, 35.6); dk.Handle(cc(lk::kArpCc, 0), app, 35.7);   // a press: on, then the release
