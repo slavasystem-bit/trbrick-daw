@@ -1,7 +1,7 @@
 #pragma once
 // C2 (CHORD LAB v2): the PLAY layer, the one performer of the chord track. A chord step says WHAT sounds (its notes and its length);
 // the scene's ChordPlay says HOW: STACK, ARP, STRUM or RHYTHM, at a RATE, with a GATE, over OCTAVES, in an ORDER, with or without
-// SMOOTH VOICES. The sequencer asks for the events of a chord one tick at a time (ChordPerfEvents with a window), the CHORD LAB
+// SMOOTH VOICES, and for ARP / RHYTHM a STEPS pattern of rests. The sequencer asks for the events of a chord one tick at a time (ChordPerfEvents with a window), the CHORD LAB
 // draws the same events, and the selftest checks them. Pure functions, no allocation: safe on the audio thread.
 #include "Types.h"
 #include <algorithm>
@@ -141,10 +141,11 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
         }
         case ChordPlayMode::Rhythm:
             for (int k = firstHit(rate); k * rate < span && k * rate < hi; ++k) {
+                if (!c.play.StepPlays(k)) continue;   // STEPS: a rest (the hit before let go at its gate)
                 const double t = k * rate;
                 put(t, -1, 0, false);   // the hit before lets go (a release before a start at the same moment)
                 for (int i = 0; i < n; ++i) put(t, i, c.notes[static_cast<size_t>(i)], true);
-                put(std::min(t + rate * gate, span), -1, 0, false);
+                put(std::min((k + gate) * rate, span), -1, 0, false);   // (k + gate) * rate: at GATE 100 % exactly the next hit's k * rate (review of PR 142)
             }
             break;
         case ChordPlayMode::Arp: {
@@ -159,13 +160,15 @@ inline void ChordPerfEvents(const ChordPerf& c, double lo, double hi, F&& emit) 
                         case 1: idx = len - 1 - k % len; break;
                         case 2: { const int period = 2 * (len - 1); const int m = k % period; idx = m < len ? m : period - m; break; }
                         case 3: idx = static_cast<int>(PerfHash(c.strike, static_cast<uint32_t>(k)) % static_cast<uint32_t>(len)); break;
+                        case 4: { const int m = k % (2 * (len - 1)); idx = (m & 1) ? m / 2 + 1 : 0; break; }   // PEDAL: 0 1 0 2 0 3 ...
                         default: idx = k % len; break;
                     }
                 }
+                if (!c.play.StepPlays(k)) continue;   // STEPS: a rest
                 const double t = k * rate;
                 const int v = k % kMaxChordVoices;
                 put(t, v, seq[idx], true);
-                put(std::min(t + rate * gate, span), v, seq[idx], false);
+                put(std::min((k + gate) * rate, span), v, seq[idx], false);
             }
             break;
         }

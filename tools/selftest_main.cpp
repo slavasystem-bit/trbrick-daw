@@ -2844,6 +2844,58 @@ int main(int argc, char** argv) {
         check(ChordPerfVoice(cmaj, 3, dbl, nullptr, 0, out) == 6 && out[5] == 79, "c2 play: OCTAVES 2 doubles a STACK chord an octave up (6 voices)");
         check(ChordPlay{}.IsDefault() && !ChordPlay{1, 1, 100, 1, 0, false}.IsDefault(), "c2 play: the default is STACK, gate 100 %, 1 octave, as written");
 
+        // format 25: PEDAL, the triplet rates and STEPS
+        {
+            ChordPerf pd = c; pd.play = ChordPlay{}; pd.play.mode = 1; pd.play.order = 4; pd.play.octaves = 2; pd.rate = 1.0; pd.play.gate = 50;
+            std::vector<int> ps; ChordPerfEvents(pd, 0.0, 16.0, [&](const ChordPerfEvent& e) { if (e.on) ps.push_back(e.note); });
+            check(ps.size() == 16 && ps[0] == 57 && ps[1] == 60 && ps[2] == 57 && ps[3] == 64 && ps[4] == 57 && ps[5] == 69 && ps[9] == 76 && ps[10] == 57 && ps[11] == 60,
+                  "arp pedal: PEDAL plays the lowest note between all the others (57 60 57 64 57 69 .. 57 76, then again)");
+            ChordPerf one = pd; one.count = 1;
+            int n1 = 0; bool all57 = true; ChordPerfEvents(one, 0.0, 16.0, [&](const ChordPerfEvent& e) { if (e.on) { ++n1; all57 = all57 && (e.note == 57 || e.note == 69); } });
+            check(n1 == 16 && all57, "arp pedal: one note (two octaves) still plays every hit");
+            check(std::fabs(ChordPerfRateSteps(ChordPlay{1, 5, 100, 1, 0, false}, 4) - 4.0 / 6.0) < 1e-9 && std::fabs(ChordPerfRateSteps(ChordPlay{1, 6, 100, 1, 0, false}, 4) - 4.0 / 3.0) < 1e-9,
+                  "arp triplets: 1/16T is 6 hits a beat, 1/8T 3 hits a beat (on the 1/16 grid)");
+            bool order = true; for (int k = 0; k + 1 < kNumChordPlayRates; ++k) order = order && ChordPlayRateBeats(ChordPlayRateAt(k)) < ChordPlayRateBeats(ChordPlayRateAt(k + 1));
+            for (int r = 0; r < kNumChordPlayRates; ++r) order = order && ChordPlayRateAt(ChordPlayRateRank(r)) == r;
+            check(order, "arp triplets: the rate list in musical order goes from the shortest to the longest, and back to the same rate");
+            ChordPerf tr = c; tr.play = ChordPlay{}; tr.play.mode = 1; tr.play.rate = 5; tr.rate = ChordPerfRateSteps(tr.play, 4);
+            std::vector<ChordPerfEvent> tw, tt;
+            ChordPerfEvents(tr, 0.0, 17.0, [&](const ChordPerfEvent& e) { tw.push_back(e); });
+            for (int t = 0; t < 17; ++t) ChordPerfEvents(tr, t, t + 1.0, [&](const ChordPerfEvent& e) { tt.push_back(e); });
+            int tOn = 0; for (const ChordPerfEvent& e : tw) if (e.on) ++tOn;
+            bool tsame = tw.size() == tt.size(); for (size_t i = 0; tsame && i < tw.size(); ++i) tsame = tw[i].at == tt[i].at && tw[i].on == tt[i].on && tw[i].note == tt[i].note;
+            check(tOn == 24 && tsame, "arp triplets: ARP 1/16T is 24 notes in a bar, the same whole or one tick at a time");
+            ChordPerf sp = c; sp.play = ChordPlay{}; sp.play.mode = 1; sp.play.gate = 50; sp.play.stepLen = 8; sp.play.stepMask = 0xFF & ~(1u << 3) & ~(1u << 6); sp.rate = 1.0;
+            std::vector<ChordPerfEvent> se; ChordPerfEvents(sp, 0.0, 17.0, [&](const ChordPerfEvent& e) { se.push_back(e); });
+            std::vector<double> ons; std::vector<int> sn; for (const ChordPerfEvent& e : se) if (e.on) { ons.push_back(e.at); sn.push_back(e.note); }
+            check(ons.size() == 12 && ons[3] == 4.0 && ons[5] == 7.0 && ons[6] == 8.0 && sn[3] == 60 && sn[2] == 64,
+                  "arp steps: STEPS 8 with steps 4 and 7 off rests there (12 of 16 hits), and the note after a rest is the one that hit would have had");
+            int offs = 0; for (const ChordPerfEvent& e : se) if (!e.on) ++offs;
+            check(offs == 12, "arp steps: every note that plays is released");
+            ChordPerf rr = sp; rr.play.mode = 3;
+            int rOn2 = 0; ChordPerfEvents(rr, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) ++rOn2; });
+            check(rOn2 == 12 * 3, "arp steps: RHYTHM follows STEPS too (the chord rests on the off steps)");
+            for (int rt : {5, 6}) {   // review of PR 142: at GATE 100 % a triplet RHYTHM hit must not be cut by the release of the hit before
+                ChordPerf rg = c; rg.play = ChordPlay{}; rg.play.mode = 3; rg.play.rate = static_cast<uint8_t>(rt); rg.play.gate = 100; rg.rate = ChordPerfRateSteps(rg.play, 4);
+                std::vector<ChordPerfEvent> ev;
+                for (int t = 0; t < 17; ++t) ChordPerfEvents(rg, t, t + 1.0, [&](const ChordPerfEvent& e) { ev.push_back(e); });
+                int cut = 0, hits = 0; double lastOn = -1.0;
+                for (const ChordPerfEvent& e : ev) {
+                    if (e.on) { if (e.at != lastOn) ++hits; lastOn = e.at; }
+                    else if (lastOn >= 0.0 && e.at > lastOn && e.at < lastOn + rg.rate * 0.5) ++cut;
+                }
+                ChordPerf ag = rg; ag.play.mode = 1;
+                int acut = 0; std::array<double, kMaxChordVoices> von; von.fill(-1.0);
+                for (int t = 0; t < 17; ++t) ChordPerfEvents(ag, t, t + 1.0, [&](const ChordPerfEvent& e) {
+                    const size_t v = static_cast<size_t>(std::max<int>(0, e.voice));
+                    if (e.on) von[v] = e.at; else if (von[v] >= 0.0 && e.at < von[v] + ag.rate * 0.5) ++acut;
+                });
+                check(cut == 0 && acut == 0 && hits == (rt == 5 ? 24 : 12), std::string("arp triplets: RHYTHM / ARP ") + ChordPlayRateName(rt) + " at GATE 100 % holds every hit to the next one");
+            }
+            ChordPlay cl; cl.stepLen = 1; cl.Clamp(); ChordPlay ch; ch.stepLen = 40; ch.rate = 9; ch.order = 9; ch.Clamp();
+            check(cl.stepLen == 0 && ch.stepLen == 16 && ch.rate == kNumChordPlayRates - 1 && ch.order == 4 && cl.StepPlays(5), "arp steps: STEPS 1 means off, longer than 16 is 16");
+        }
+
         // the sequencer plays through it
         Project pp;
         Pattern& sc = pp.patterns[0]; sc.bpm = 120.0f; sc.masterLength = 16; sc.stepsPerBeat = 4; sc.swing = 0.0f;
@@ -2868,6 +2920,21 @@ int main(int argc, char** argv) {
         std::vector<std::pair<double, int>> arp; for (const auto& e : ev1) if (e.isChord) arp.push_back({e.timeSeconds, e.notes[0]});
         check(arp.size() == 16 && arp[0].second == 57 && arp[1].second == 60 && arp[2].second == 64 && arp[3].second == 57 && std::fabs(arp[1].first - 0.125) < 0.01 && std::fabs(arp[15].first - 1.875) < 0.01,
               "c2 play: ARP 1/16 at 120 BPM plays 16 notes in the bar, one every 1/8 s, up the chord");
+        {   // format 25: 1/16T with STEPS through the sequencer, and the step that sounds is told to the screen
+            sc.chordPlay = ChordPlay{}; sc.chordPlay.mode = 1; sc.chordPlay.rate = 5; sc.chordPlay.gate = 50; sc.chordPlay.order = 4;
+            sc.chordPlay.stepLen = 3; sc.chordPlay.stepMask = 0b011;   // note, note, rest
+            pe.Capture().Start(); ps.Play();
+            int maxHit = -2; bool sawHit = false;
+            for (int d = 0; d < static_cast<int>(1.99 * kSampleRate); d += 256) {
+                ps.RenderAndAdvance(pbuf.data(), 256, kSampleRate);
+                const int h = ps.PerfHitNow(0); maxHit = std::max(maxHit, h); sawHit = sawHit || h >= 0;
+            }
+            ps.Stop();
+            std::vector<std::pair<double, int>> tn; for (const auto& e : pe.Capture().Events()) if (e.isChord) tn.push_back({e.timeSeconds, e.notes[0]});
+            check(tn.size() == 16 && tn[0].second == 57 && tn[1].second == 60 && tn[2].second == 64 && tn[3].second == 57 && std::fabs(tn[3].first - 4.0 / 12.0) < 0.01 && std::fabs(tn[1].first - 1.0 / 12.0) < 0.01 && std::fabs(tn[2].first - 3.0 / 12.0) < 0.01,
+                  "arp steps: 1/16T PEDAL with STEPS x x - at 120 BPM plays 16 of the 24 triplets of the bar, the rests keep the PEDAL order");
+            check(sawHit && maxHit >= 20 && ps.PerfHitNow(0) == -1, "arp steps: the sounding hit is told while the chord plays (for the STEPS row) and is -1 after a stop");
+        }
         sc.chordPlay = ChordPlay{}; sc.chordPlay.mode = 2; sc.chordPlay.rate = 1;
         auto ev2 = run(0.5);
         std::vector<double> strum; for (const auto& e : ev2) if (e.isChord) strum.push_back(e.timeSeconds);
@@ -2931,6 +2998,21 @@ int main(int argc, char** argv) {
         const std::string ptxt((std::istreambuf_iterator<char>(pin)), std::istreambuf_iterator<char>());
         size_t nPlay = 0; for (size_t at = ptxt.find("chordPlay="); at != std::string::npos; at = ptxt.find("chordPlay=", at + 1)) ++nPlay;
         check(nPlay == 1, "c2 play: a scene with the default PLAY writes nothing");
+        {   // format 25: PEDAL, a triplet rate and STEPS come back; a line of an older file (6 fields) has STEPS off
+            ChordPlay np{1, 6, 70, 2, 4, false}; np.stepLen = 12; np.stepMask = 0x0B6D;
+            pp.patterns[0].chordPlay = np; pp.patterns[0].chord2Play = np; pp.patterns[0].chord2Play.stepLen = 0;
+            check(SaveProject(pp, "selftest_tmp_safety/chordplay25.t8proj"), "arp steps: save");
+            Project l25;
+            check(LoadProject(l25, "selftest_tmp_safety/chordplay25.t8proj") && l25.patterns[0].chordPlay == np && l25.patterns[0].chord2Play.stepLen == 0 &&
+                  l25.patterns[0].chord2Play.order == 4 && l25.patterns[0].chord2Play.rate == 6 && LastLoadFixedValues() == 0,
+                  "arp steps: PEDAL, 1/8T and STEPS are saved with the scene (both chord tracks) and come back");
+            std::ofstream o("selftest_tmp_safety/chordplay24.t8proj");
+            o << "[project]\nformat=24\n[pattern0]\nchordPlay=1,2,60,1,0,0\n[end]\n";
+            o.close();
+            Project l24;
+            check(LoadProject(l24, "selftest_tmp_safety/chordplay24.t8proj") && l24.patterns[0].chordPlay.stepLen == 0 && l24.patterns[0].chordPlay.stepMask == 0xFFFF && l24.patterns[0].chordPlay.rate == 2,
+                  "arp steps: a format 24 chordPlay line loads with STEPS off");
+        }
     }
 
     // ---- Chord bank at the app level: seeding, editing, undo, progressions, key follow -----

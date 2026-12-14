@@ -255,6 +255,7 @@ void Sequencer::PerfStop(int lane, double at) {
     ev.isDrum = false; ev.isChordVoice = true; ev.chordVoice = -1; ev.chordOn = false; ev.chordLane = static_cast<int8_t>(lane);
     ScheduleHit(at, ev);
     Lane(lane).perfOn = false;
+    Lane(lane).perfHit.store(-1, std::memory_order_relaxed);
 }
 
 void Sequencer::PerfEmit(int lane) {
@@ -269,7 +270,9 @@ void Sequencer::PerfEmit(int lane) {
         ScheduleHit(e.at - lo, ev);
     });
     ++L.perfTick;
-    if (lo > L.perf.span + 1.0) L.perfOn = false;   // every release is out
+    const double rate = std::max(0.25, L.perf.rate);
+    L.perfHit.store(lo < L.perf.span ? static_cast<int>(std::max(0.0, lo + 0.999) / rate) : -1, std::memory_order_relaxed);   // the hit sounding at this tick's end
+    if (lo > L.perf.span + 1.0) { L.perfOn = false; L.perfHit.store(-1, std::memory_order_relaxed); }   // every release is out
 }
 
 // One chord starts: the plain way (one stack, held for lenSteps, ratchets, ties), or performed through the scene's PLAY layer.

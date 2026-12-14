@@ -766,18 +766,29 @@ inline const char* ChordPlayModeName(int m) {
     static const char* const k[kNumChordPlayModes] = {"STACK", "ARP", "STRUM", "RHYTHM"};
     return k[std::clamp(m, 0, kNumChordPlayModes - 1)];
 }
-constexpr int kNumChordPlayRates = 5;
+// Rates are saved by index, so new ones are added at the end: 5 = 1/16T, 6 = 1/8T (format 25). Lists show them in musical order
+// (ChordPlayRateAt / ChordPlayRateRank): 1/32, 1/16T, 1/16, 1/8T, 1/8, 1/4, 1/2.
+constexpr int kNumChordPlayRates = 7;
 inline const char* ChordPlayRateName(int r) {
-    static const char* const k[kNumChordPlayRates] = {"1/32", "1/16", "1/8", "1/4", "1/2"};
+    static const char* const k[kNumChordPlayRates] = {"1/32", "1/16", "1/8", "1/4", "1/2", "1/16T", "1/8T"};
     return k[std::clamp(r, 0, kNumChordPlayRates - 1)];
 }
 inline double ChordPlayRateBeats(int r) {   // a quarter note is one beat
-    static const double k[kNumChordPlayRates] = {0.125, 0.25, 0.5, 1.0, 2.0};
+    static const double k[kNumChordPlayRates] = {0.125, 0.25, 0.5, 1.0, 2.0, 1.0 / 6.0, 1.0 / 3.0};
     return k[std::clamp(r, 0, kNumChordPlayRates - 1)];
 }
-constexpr int kNumChordPlayOrders = 4;
+inline int ChordPlayRateAt(int rank) {   // the rate at place `rank` of the musical order, shortest first
+    static const int k[kNumChordPlayRates] = {0, 5, 1, 6, 2, 3, 4};
+    return k[std::clamp(rank, 0, kNumChordPlayRates - 1)];
+}
+inline int ChordPlayRateRank(int r) {   // the place of rate `r` in the musical order
+    static const int k[kNumChordPlayRates] = {0, 2, 4, 5, 6, 1, 3};
+    return k[std::clamp(r, 0, kNumChordPlayRates - 1)];
+}
+// PEDAL (format 25): the lowest note comes back between all the others, 1-3-1-5-1-8
+constexpr int kNumChordPlayOrders = 5;
 inline const char* ChordPlayOrderName(int o) {
-    static const char* const k[kNumChordPlayOrders] = {"UP", "DOWN", "UP-DN", "RND"};
+    static const char* const k[kNumChordPlayOrders] = {"UP", "DOWN", "UP-DN", "RND", "PEDAL"};
     return k[std::clamp(o, 0, kNumChordPlayOrders - 1)];
 }
 struct ChordPlay {
@@ -787,8 +798,14 @@ struct ChordPlay {
     uint8_t octaves = 1;   // 1..3: ARP climbs this many octaves; the other modes double the chord this many octaves up (6 voices at most)
     uint8_t order = 0;     // ARP and STRUM: UP / DOWN / UP-DN / RND
     bool smooth = false;   // SMOOTH VOICES: each chord takes the inversion nearest the chord before it
+    // STEPS (format 25), ARP and RHYTHM: the hits of a chord follow a pattern of stepLen steps (0 = off, every hit plays; 2..16).
+    // Bit i of stepMask = step i plays; a cleared bit is a rest. The pattern starts again with each chord; a rest does not move the ARP
+    // order on (after it comes the note that hit would have had).
+    uint8_t stepLen = 0;
+    uint16_t stepMask = 0xFFFF;
+    bool StepPlays(int hit) const { return stepLen < 2 || ((stepMask >> (hit % stepLen)) & 1u) != 0; }
     bool IsDefault() const { return mode == 0 && gate == 100 && octaves == 1 && !smooth; }
-    bool operator==(const ChordPlay& o) const { return mode == o.mode && rate == o.rate && gate == o.gate && octaves == o.octaves && order == o.order && smooth == o.smooth; }
+    bool operator==(const ChordPlay& o) const { return mode == o.mode && rate == o.rate && gate == o.gate && octaves == o.octaves && order == o.order && smooth == o.smooth && stepLen == o.stepLen && stepMask == o.stepMask; }
     bool operator!=(const ChordPlay& o) const { return !(*this == o); }
     void Clamp() {
         mode = static_cast<uint8_t>(std::min<int>(mode, kNumChordPlayModes - 1));
@@ -796,6 +813,7 @@ struct ChordPlay {
         gate = static_cast<uint8_t>(std::clamp<int>(gate, 10, 100));
         octaves = static_cast<uint8_t>(std::clamp<int>(octaves, 1, 3));
         order = static_cast<uint8_t>(std::min<int>(order, kNumChordPlayOrders - 1));
+        stepLen = static_cast<uint8_t>(stepLen < 2 ? 0 : std::min<int>(stepLen, 16));
     }
 };
 

@@ -288,7 +288,7 @@ inline Knob ReadArp(const ChordPlay& cp, int i) {
     char b[16];
     switch (i) {
         case 0: r.norm = cp.mode / static_cast<float>(kNumChordPlayModes - 1); r.text = ChordPlayModeName(cp.mode); break;
-        case 1: r.norm = cp.rate / static_cast<float>(kNumChordPlayRates - 1); r.text = ChordPlayRateName(cp.rate); break;
+        case 1: r.norm = ChordPlayRateRank(cp.rate) / static_cast<float>(kNumChordPlayRates - 1); r.text = ChordPlayRateName(cp.rate); break;   // musical order (triplets between)
         case 2: r.norm = (cp.gate - 10) / 90.0f; std::snprintf(b, sizeof b, "%d%%", cp.gate); r.text = b; break;
         case 3: r.norm = (cp.octaves - 1) / 2.0f; std::snprintf(b, sizeof b, "%d OCT", cp.octaves); r.text = b; break;
         case 4: r.norm = cp.order / static_cast<float>(kNumChordPlayOrders - 1); r.text = ChordPlayOrderName(cp.order); break;
@@ -327,6 +327,7 @@ inline void DrawArp(Bitmap& bm, const ChordPlay& cp, int i) {
             case 1: lv = levels - 1 - h % levels; break;
             case 2: { const int c = h % cyc; lv = c < levels ? c : cyc - c; break; }
             case 3: lv = static_cast<int>((h * 7 + 3) % levels); break;
+            case 4: lv = (h & 1) ? (levels > 1 ? (h / 2) % (levels - 1) + 1 : 0) : 0; break;   // PEDAL: the lowest note between the others
             default: lv = h % levels; break;
         }
         block(4 + h * 10, lv, gw);
@@ -2585,7 +2586,7 @@ public:
         auto step = [&](uint8_t& v, int n) { v = static_cast<uint8_t>(std::clamp(static_cast<int>(v) + steps, 0, n - 1)); };
         switch (i) {
             case 0: step(cp.mode, kNumChordPlayModes); break;
-            case 1: step(cp.rate, kNumChordPlayRates); break;
+            case 1: { uint8_t rk = static_cast<uint8_t>(ChordPlayRateRank(cp.rate)); step(rk, kNumChordPlayRates); cp.rate = static_cast<uint8_t>(ChordPlayRateAt(rk)); break; }   // musical order
             case 3: { uint8_t o = static_cast<uint8_t>(cp.octaves - 1); step(o, 3); cp.octaves = static_cast<uint8_t>(o + 1); break; }
             case 4: step(cp.order, kNumChordPlayOrders); break;
             default: cp.smooth = steps > 0; break;

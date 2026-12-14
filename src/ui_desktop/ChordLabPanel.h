@@ -72,6 +72,7 @@ private:
     LabMelody mel_;                      // the notes under the place WHAT FITS is about
     bool soundView_ = false;             // ALL KNOBS...: the whole chord instrument in the place of the lab (BACK TO THE JAM returns)
     int adviceMode_ = 0;                 // C2: BEST / SMOOTH / MORE TENSION / NEW COLOUR
+    int stepPaint_ = -1;                 // PLAY STEPS: while a drag paints, 1 = notes, 0 = rests
     int adviceSel_ = 0;                  // the card whose sentence is shown
     bool abBefore_ = false;              // C2: A BEFORE is being heard (the draft waits in abSlot_)
     int abSlot_ = 0;

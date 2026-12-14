@@ -678,13 +678,13 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
     for (int i = 0; i < 3; ++i) Text(dl, ImVec2(a.x + i * (cw + 6.0f), fy), vis::kTextDim, labels[i], 11.0f);
     {
         ImGui::SetCursorScreenPos(ImVec2(a.x, fy + 16));
-        float v = cp.rate;
-        ValueSpec sp; sp.lo = 0; sp.hi = kNumChordPlayRates - 1; sp.step = 0.05f; sp.wheel = 1; sp.def = 1; sp.integer = true; sp.text = ChordPlayRateName(cp.rate);
+        float v = static_cast<float>(ChordPlayRateRank(cp.rate));   // format 25: the field walks the rates in musical order (1/16T between 1/32 and 1/16)
+        ValueSpec sp; sp.lo = 0; sp.hi = kNumChordPlayRates - 1; sp.step = 0.05f; sp.wheel = 1; sp.def = static_cast<float>(ChordPlayRateRank(1)); sp.integer = true; sp.text = ChordPlayRateName(cp.rate);
         const ValueResult r = ValueField("##prate", &v, sp, cw, !stack);
         if (r.started) commitStep();
-        if (r.changed) { cp.rate = static_cast<uint8_t>(std::lround(v)); changed = true; }
+        if (r.changed) { cp.rate = static_cast<uint8_t>(ChordPlayRateAt(static_cast<int>(std::lround(v)))); changed = true; }
         if (r.cancelled) cancelled = true;
-        if (ImGui::IsItemHovered()) Hint(stack ? "RATE is for ARP, STRUM and RHYTHM." : "ARP / RHYTHM: one hit every %s note.  STRUM: the time from the first note to the last.", ChordPlayRateName(cp.rate));
+        if (ImGui::IsItemHovered()) Hint(stack ? "RATE is for ARP, STRUM and RHYTHM." : "ARP / RHYTHM: one hit every %s note (T = triplet: 3 in the time of 2).  STRUM: the time from the first note to the last.", ChordPlayRateName(cp.rate));
     }
     {
         ImGui::SetCursorScreenPos(ImVec2(a.x + cw + 6.0f, fy + 16));
@@ -711,17 +711,74 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
     ImGui::SetCursorScreenPos(ImVec2(a.x, oy + 16));
     {
         int ord = cp.order;
-        static const char* const kOrd[kNumChordPlayOrders] = {"UP", "DOWN", "UP-DN", "RND"};
+        static const char* const kOrd[kNumChordPlayOrders] = {"UP", "DOWN", "UP-DN", "RND", "PEDAL"};
         ImGui::BeginDisabled(!(arp || cp.mode == static_cast<uint8_t>(ChordPlayMode::Strum)));
-        if (Segmented("##pord", &ord, kOrd, kNumChordPlayOrders, (w - 9.0f) / 4.0f)) { cp.order = static_cast<uint8_t>(ord); changed = true; commitStep(); }
+        if (Segmented("##pord", &ord, kOrd, kNumChordPlayOrders, (w - 2.0f * (kNumChordPlayOrders - 1)) / kNumChordPlayOrders)) { cp.order = static_cast<uint8_t>(ord); changed = true; commitStep(); }
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("ARP and STRUM: which note comes first. UP-DN strums go down every second chord; RND is the same for the same chord every time.");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("ARP and STRUM: which note comes first. UP-DN strums go down every second chord; RND is the same for the same chord every time. PEDAL (ARP): the lowest note comes back between all the others, 1-3-1-5-1-8 (STRUM plays it as UP).");
     }
     ImGui::SetCursorScreenPos(ImVec2(a.x, oy + 52));
     {
         bool sm = cp.smooth;
         if (Check(sm ? "SMOOTH VOICES \xC2\xB7 ON" : "SMOOTH VOICES \xC2\xB7 OFF", &sm, w)) { cp.smooth = sm; changed = true; commitStep(); }
         if (ImGui::IsItemHovered()) Hint("Each chord takes the inversion nearest the chord before it, so the voices move as little as they can.");
+    }
+    // format 25: STEPS, a pattern of notes and rests for ARP / RHYTHM (the mockup mockups/arp_pedal_steps/)
+    const float sy = oy + 84.0f;
+    const bool stepsUse = arp || cp.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm);
+    {
+        const char* kStepsHint = "STEPS: the ARP / RHYTHM pattern repeats every %d hits and starts again with each chord. Click a step: note or rest. Drag: paint. Right-click: ALL ON / INVERT / CLEAR. OFF = every hit plays.";
+        Text(dl, ImVec2(a.x, sy + 4), stepsUse ? vis::kTextDim : ColorAlpha(vis::kTextDim, 140), "STEPS", 11.0f);
+        ImGui::SetCursorScreenPos(ImVec2(a.x + 46.0f, sy));
+        float v = cp.stepLen < 2 ? 1.0f : static_cast<float>(cp.stepLen);
+        ValueSpec sp; sp.lo = 1; sp.hi = 16; sp.step = 0.05f; sp.wheel = 1; sp.def = 1; sp.integer = true; sp.text = cp.stepLen < 2 ? "OFF" : nullptr;
+        const ValueResult r = ValueField("##psteps", &v, sp, 70.0f, stepsUse);
+        if (r.started) commitStep();
+        if (r.changed) { const int n = static_cast<int>(std::lround(v)); cp.stepLen = static_cast<uint8_t>(n < 2 ? 0 : n); changed = true; }
+        if (r.cancelled) cancelled = true;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(kStepsHint, std::max<int>(2, cp.stepLen));
+        if (cp.stepLen >= 2) Text(dl, ImVec2(a.x + 126.0f, sy + 4), ColorAlpha(vis::kTextDim, 140), "click: note / rest", 11.0f);
+        const int n = cp.stepLen >= 2 ? cp.stepLen : 8;
+        const bool live = stepsUse && cp.stepLen >= 2;
+        const float cy = sy + 36.0f, ch = 20.0f, gap = 3.0f;
+        const float cellW = (w - gap * (n - 1)) / n;
+        const int hitNow = live && app.sequencer.IsPlaying() && app.sequencer.PlayPatternIndex() == scene ? app.sequencer.PerfHitNow(app.chordLane) : -1;
+        for (int i = 0; i < n; ++i) {
+            const float x0 = a.x + i * (cellW + gap);
+            char num[4]; std::snprintf(num, sizeof num, "%d", i + 1);
+            Text(dl, ImVec2(x0 + cellW * 0.5f - TextW(num, 9.5f) * 0.5f, cy - 14.0f), ColorAlpha(vis::kTextDim, live ? 200 : 90), num, 9.5f);
+            const bool on = cp.StepPlays(i);
+            ImU32 col = on ? vis::kViolet : vis::kCell;
+            if (!live) col = on ? ColorAlpha(vis::kViolet, 70) : ColorAlpha(vis::kCell, 120);
+            dl->AddRectFilled(ImVec2(x0, cy), ImVec2(x0 + cellW, cy + ch), col, 3.0f);
+            if (!on) dl->AddRect(ImVec2(x0, cy), ImVec2(x0 + cellW, cy + ch), vis::kLine, 3.0f);
+            if (hitNow >= 0 && hitNow % n == i) dl->AddRect(ImVec2(x0, cy), ImVec2(x0 + cellW, cy + ch), vis::kPlaying, 3.0f, 0, 2.0f);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(a.x, cy));
+        ImGui::BeginDisabled(!live);
+        ImGui::InvisibleButton("##pstepcells", ImVec2(w, ch));
+        ImGui::EndDisabled();
+        auto cellAt = [&]() { return std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - a.x) / (cellW + gap)), 0, n - 1); };
+        if (live && ImGui::IsItemActivated()) {   // a click: this step flips, a drag paints the same on the steps it crosses (one undo step)
+            const int i = cellAt();
+            stepPaint_ = cp.StepPlays(i) ? 0 : 1;
+            commitStep();
+        }
+        if (live && ImGui::IsItemActive() && stepPaint_ >= 0) {
+            const int i = cellAt();
+            const uint16_t bit = static_cast<uint16_t>(1u << i);
+            const uint16_t m = stepPaint_ ? static_cast<uint16_t>(cp.stepMask | bit) : static_cast<uint16_t>(cp.stepMask & ~bit);
+            if (m != cp.stepMask) { cp.stepMask = m; changed = true; }
+        }
+        if (!ImGui::IsItemActive()) stepPaint_ = -1;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(live ? kStepsHint : (stepsUse ? "STEPS is OFF: every hit plays. Set STEPS to 2..16 to make rests." : "STEPS is for ARP and RHYTHM."), n);
+        if (live && ImGui::BeginPopupContextItem("##pstepsmenu")) {
+            const uint16_t all = static_cast<uint16_t>((1u << n) - 1u);
+            if (ImGui::MenuItem("ALL ON")) { commitStep(); cp.stepMask = 0xFFFF; changed = true; }
+            if (ImGui::MenuItem("INVERT")) { commitStep(); cp.stepMask = static_cast<uint16_t>((cp.stepMask & ~all) | (~cp.stepMask & all)); changed = true; }
+            if (ImGui::MenuItem("CLEAR")) { commitStep(); cp.stepMask = static_cast<uint16_t>(cp.stepMask & ~all); changed = true; }
+            ImGui::EndPopup();
+        }
     }
     ImGui::PopID();
     if (started) {
@@ -736,7 +793,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
     }
 
     // what the chord of this place sounds like through PLAY (the same events the sequencer plays), over up to two bars
-    const float py = oy + 92.0f, ph = std::min(110.0f, h - (py - a.y) - 22.0f);
+    const float py = sy + 66.0f, ph = std::min(110.0f, h - (py - a.y) - 22.0f);
     if (ph < 40.0f) return py;
     const ImVec2 pa(a.x, py), pb(a.x + w, py + ph);
     dl->AddRectFilled(pa, pb, IM_COL32(22, 24, 31, 255), 6.0f);
@@ -782,8 +839,24 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         const float yc = midY + (static_cast<float>(lo + hi) * 0.5f - nb.note) * rowH;
         dl->AddRectFilled(ImVec2(x0, yc - rowH * 0.42f), ImVec2(std::max(x0 + 2.0f, x1 - 1.0f), yc + rowH * 0.42f), vis::kViolet, 2.0f);
     }
+    if (c.play.stepLen >= 2 && (c.play.mode == static_cast<uint8_t>(ChordPlayMode::Arp) || c.play.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm)))
+        for (int k = 0; k * c.rate < c.span; ++k) {   // STEPS: the rests, dashed on the lowest row, so the rhythm reads at a glance
+            if (c.play.StepPlays(k)) continue;
+            const double t0 = k * c.rate, t1 = std::min(c.span, t0 + c.rate * std::clamp<int>(c.play.gate, 10, 100) / 100.0);
+            const float x0 = ix0 + (ix1 - ix0) * static_cast<float>(t0 / c.span), x1 = ix0 + (ix1 - ix0) * static_cast<float>(t1 / c.span);
+            const float yc = midY + (static_cast<float>(hi - lo) * 0.5f) * rowH;
+            for (float x = x0; x < x1 - 1.0f; x += 4.0f) {
+                dl->AddLine(ImVec2(x, yc - rowH * 0.42f), ImVec2(std::min(x + 2.0f, x1 - 1.0f), yc - rowH * 0.42f), vis::kLineHi, 1.0f);
+                dl->AddLine(ImVec2(x, yc + rowH * 0.42f), ImVec2(std::min(x + 2.0f, x1 - 1.0f), yc + rowH * 0.42f), vis::kLineHi, 1.0f);
+            }
+        }
     char cap[96];
-    std::snprintf(cap, sizeof cap, "%s \xC2\xB7 %s", LabChordFromNotes(st.chordNotes.data(), st.chordSize).name.c_str(), ChordPlayModeName(ChordPlayOf(pat, app.chordLane).mode));
+    {
+        const ChordPlay& pc = ChordPlayOf(pat, app.chordLane);
+        const bool arpC = pc.mode == static_cast<uint8_t>(ChordPlayMode::Arp), stepsC = pc.stepLen >= 2 && (arpC || pc.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm));
+        std::snprintf(cap, sizeof cap, "%s \xC2\xB7 %s%s%s%s", LabChordFromNotes(st.chordNotes.data(), st.chordSize).name.c_str(), ChordPlayModeName(pc.mode),
+                      arpC && pc.order == 4 ? " \xC2\xB7 PEDAL" : "", stepsC ? " \xC2\xB7 " : "", stepsC ? (std::to_string(pc.stepLen) + " STEPS").c_str() : "");
+    }
     Text(dl, ImVec2(pa.x, pb.y + 4), vis::kTextDim, cap, 11.0f);
     return pb.y + 20.0f;
 }
