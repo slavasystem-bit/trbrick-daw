@@ -368,6 +368,7 @@ int main(int argc, char** argv) {
                 cp.gate = static_cast<uint8_t>(10 + R(91)); cp.octaves = static_cast<uint8_t>(1 + R(3));
                 cp.order = static_cast<uint8_t>(R(kNumChordPlayOrders)); cp.smooth = R(2) != 0;
                 cp.stepLen = static_cast<uint8_t>(R(3) == 0 ? 0 : 2 + R(15)); cp.stepMask = static_cast<uint16_t>(R(65536));   // format 25: STEPS
+                cp.rotate = static_cast<uint8_t>(R(3) == 0 ? 0 : R(16));   // format 26: ROTATE
                 if (R(6) == 0) cp = ChordPlay{};
                 break; }
             case 75: {   // C2: a chord clicked in CHORD LAB while the loop plays (queued for the next beat; a stop drops it)

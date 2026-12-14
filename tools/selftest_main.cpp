@@ -2892,6 +2892,32 @@ int main(int argc, char** argv) {
                 });
                 check(cut == 0 && acut == 0 && hits == (rt == 5 ? 24 : 12), std::string("arp triplets: RHYTHM / ARP ") + ChordPlayRateName(rt) + " at GATE 100 % holds every hit to the next one");
             }
+            {   // format 26: ROTATE moves the whole figure (notes and rests) around its loop, like EUCLID's ROTATE
+                ChordPerf r0 = sp; r0.play.order = 4;   // PEDAL, STEPS 8 with steps 4 and 7 off
+                ChordPerf r1 = r0; r1.play.rotate = 1;
+                std::vector<std::pair<double, int>> a0, a1;
+                ChordPerfEvents(r0, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) a0.push_back({e.at, e.note}); });
+                ChordPerfEvents(r1, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) a1.push_back({e.at, e.note}); });
+                bool shifted = !a0.empty() && !a1.empty();   // what r0 plays at hit k, r1 plays at hit k + 1
+                for (const auto& x : a0) {
+                    bool found = false;
+                    for (const auto& y : a1) if (std::fabs(y.first - (x.first + 1.0)) < 1e-9 && y.second == x.second) found = true;
+                    if (x.first + 1.0 < 16.0 && !found) shifted = false;
+                }
+                check(shifted && a1.size() >= 5 && a1[0].second == 64 && a1[3].first == 3.0 && a1[4].first == 5.0,
+                      "arp rotate: ROTATE 1 plays the figure one hit later round the loop, like EUCLID (notes in ORDER and the STEPS rests; the first hit = the loop's last)");
+                ChordPerf r8 = r0; r8.play.rotate = 8;
+                std::vector<std::pair<double, int>> a8; ChordPerfEvents(r8, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) a8.push_back({e.at, e.note}); });
+                bool restsSame = a8.size() == a0.size(); for (size_t i = 0; restsSame && i < a8.size(); ++i) restsSame = a8[i].first == a0[i].first;
+                check(restsSame, "arp rotate: ROTATE by the STEPS length keeps the rests where they were");
+                ChordPerf r9 = r0; r9.play.rotate = 9;   // ROTATE 9 on STEPS 8 = ROTATE 1, as the field and the Launchkey show it
+                std::vector<std::pair<double, int>> a9; ChordPerfEvents(r9, 0.0, 17.0, [&](const ChordPerfEvent& e) { if (e.on) a9.push_back({e.at, e.note}); });
+                check(a9 == a1, "arp rotate: ROTATE past the STEPS length plays what the shown value (ROTATE % STEPS) says");
+                ChordPlay rc; rc.rotate = 40; rc.Clamp();
+                check(rc.rotate == 15, "arp rotate: ROTATE is 0..15");
+                ChordPlay neg; neg.stepLen = 8; neg.stepMask = 0x7F;
+                check(!neg.StepPlays(-1) && neg.StepPlays(-2), "arp rotate: a hit before the first counts from the end of the STEPS loop");
+            }
             ChordPlay cl; cl.stepLen = 1; cl.Clamp(); ChordPlay ch; ch.stepLen = 40; ch.rate = 9; ch.order = 9; ch.Clamp();
             check(cl.stepLen == 0 && ch.stepLen == 16 && ch.rate == kNumChordPlayRates - 1 && ch.order == 4 && cl.StepPlays(5), "arp steps: STEPS 1 means off, longer than 16 is 16");
         }
@@ -2999,13 +3025,13 @@ int main(int argc, char** argv) {
         size_t nPlay = 0; for (size_t at = ptxt.find("chordPlay="); at != std::string::npos; at = ptxt.find("chordPlay=", at + 1)) ++nPlay;
         check(nPlay == 1, "c2 play: a scene with the default PLAY writes nothing");
         {   // format 25: PEDAL, a triplet rate and STEPS come back; a line of an older file (6 fields) has STEPS off
-            ChordPlay np{1, 6, 70, 2, 4, false}; np.stepLen = 12; np.stepMask = 0x0B6D;
+            ChordPlay np{1, 6, 70, 2, 4, false}; np.stepLen = 12; np.stepMask = 0x0B6D; np.rotate = 5;
             pp.patterns[0].chordPlay = np; pp.patterns[0].chord2Play = np; pp.patterns[0].chord2Play.stepLen = 0;
             check(SaveProject(pp, "selftest_tmp_safety/chordplay25.t8proj"), "arp steps: save");
             Project l25;
             check(LoadProject(l25, "selftest_tmp_safety/chordplay25.t8proj") && l25.patterns[0].chordPlay == np && l25.patterns[0].chord2Play.stepLen == 0 &&
                   l25.patterns[0].chord2Play.order == 4 && l25.patterns[0].chord2Play.rate == 6 && LastLoadFixedValues() == 0,
-                  "arp steps: PEDAL, 1/8T and STEPS are saved with the scene (both chord tracks) and come back");
+                  "arp steps: PEDAL, 1/8T, STEPS and ROTATE are saved with the scene (both chord tracks) and come back");
             std::ofstream o("selftest_tmp_safety/chordplay24.t8proj");
             o << "[project]\nformat=24\n[pattern0]\nchordPlay=1,2,60,1,0,0\n[end]\n";
             o.close();
@@ -10180,8 +10206,12 @@ int main(int argc, char** argv) {
                       lk::KnobPicture(app, kChordTrackIndex, lk::kArpStepsSlot, abm), "launchkey: ARP knob 7 = STEPS (its picture, OFF / 2..16), not a MORE job");
                 dk.Handle(cc(0x55 + 6, 64 - 6), app, 34.47008);
                 check(cp.stepLen == 0, "launchkey: STEPS back below 2 = OFF");
-                dk.Handle(cc(0x55 + 7, 64 + 10), app, 34.47009);
-                check(app.EditedPatch(true, 0).cutoffHz == cut0, "launchkey: ARP knob 8 is free");
+                dk.Handle(cc(0x55 + 7, 64 + 6), app, 34.47009);   // format 26: knob 8 = ROTATE, 2 hits after 6 detents
+                check(cp.rotate == 2 && lk::ReadKnob(app, 0, lk::kArpRotateSlot).text == "2" && lk::ArpIndex(lk::kArpRotateSlot) == 7 && !lk::IsMoreSlot(lk::kArpRotateSlot) &&
+                      lk::KnobPicture(app, kChordTrackIndex, lk::kArpRotateSlot, abm) && app.EditedPatch(true, 0).cutoffHz == cut0, "launchkey: ARP knob 8 = ROTATE (its picture), not a sound knob");
+                dk.Handle(cc(0x55 + 7, 64 - 9), app, 34.47010);
+                check(cp.rotate == 15, "launchkey: ROTATE goes round the loop (2 - 3 = 15 of 16)");
+                cp.rotate = 0;
                 dk.Handle(cc(lk::kArpCc, 0), app, 35.5);   // a state report: off
                 check(!dk.ArpOn() && !app.ChordLabOpen() && cp.mode == static_cast<uint8_t>(ChordPlayMode::Arp), "launchkey: Arp off = knobs back, CHORD LAB closed, the chords keep ARP");
                 dk.Handle(cc(lk::kArpCc, 127), app, 35.6); dk.Handle(cc(lk::kArpCc, 0), app, 35.7);   // a press: on, then the release

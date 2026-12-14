@@ -153,7 +153,7 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
         if (title[0] != 0) header(title);
         for (int s = from; s < to; ++s) {
             char b[48];
-            const int knobNo = s == lk::kArpStepsSlot ? lk::kArpKnobs + 1 : s < lk::kLfoSlot0 ? s % 8 + 1 : s < lk::kArpSlot0 ? s - lk::kLfoSlot0 + 1 : s < lk::kLfoXSlot0 ? s - lk::kArpSlot0 + 1
+            const int knobNo = s == lk::kArpStepsSlot ? lk::kArpKnobs + 1 : s == lk::kArpRotateSlot ? lk::kArpKnobs + 2 : s < lk::kLfoSlot0 ? s % 8 + 1 : s < lk::kArpSlot0 ? s - lk::kLfoSlot0 + 1 : s < lk::kLfoXSlot0 ? s - lk::kArpSlot0 + 1
                              : s < lk::kSongSlot0 ? s - lk::kLfoXSlot0 + 3 : s < lkscreens::kSeqSlot0 ? s - lk::kSongSlot0 + 1
                              : lkscreens::IsMoreSlot(s) ? 0 : (s - lkscreens::kSeqSlot0) % 8 + 1;   // the knob it is on its page (MORE: on the person's pages)
             if (knobNo > 0) std::snprintf(b, sizeof b, "%d %s", knobNo, names[static_cast<size_t>(s)].c_str());
@@ -167,7 +167,7 @@ inline void DrawScreenEditor(AppState& app, ScreenEditorUi& ui) {
     slotItems("LFO (FUNC)", lk::kLfoSlot0, lk::kArpSlot0);
     slotItems("", lk::kLfoXSlot0, lk::kSongSlot0);   // LFO knobs 3-8 right under 1-2
     slotItems("ARP (FUNC ON CHORD)", lk::kArpSlot0, lk::kLfoXSlot0);
-    slotItems("", lk::kArpStepsSlot, lk::kArpStepsSlot + 1);   // knob 7 STEPS (its slot number is after the MORE jobs)
+    slotItems("", lk::kArpStepsSlot, lk::kArpRotateSlot + 1);   // knobs 7 STEPS, 8 ROTATE (their slot numbers are after the MORE jobs)
     slotItems("SONG (FUNC)", lk::kSongSlot0, lkscreens::kSeqSlot0);
     slotItems("SEQ PADS: STEP", lkscreens::kSeqSlot0, lkscreens::kSeqSlot0 + 8);
     slotItems("SEQ PADS: FUNC", lkscreens::kSeqSlot0 + 8, lkscreens::kMoreSlot0);

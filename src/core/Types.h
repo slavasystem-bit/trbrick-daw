@@ -803,9 +803,12 @@ struct ChordPlay {
     // order on (after it comes the note that hit would have had).
     uint8_t stepLen = 0;
     uint16_t stepMask = 0xFFFF;
-    bool StepPlays(int hit) const { return stepLen < 2 || ((stepMask >> (hit % stepLen)) & 1u) != 0; }
+    // ROTATE (format 26), ARP and RHYTHM: the whole figure (the notes in ORDER and the STEPS rests) moves this many hits later
+    // around its loop, like EUCLID's ROTATE: hit k plays what hit k - rotate played (the first hits: the end of the loop). 0..15.
+    uint8_t rotate = 0;
+    bool StepPlays(int hit) const { return stepLen < 2 || ((stepMask >> (((hit % stepLen) + stepLen) % stepLen)) & 1u) != 0; }
     bool IsDefault() const { return mode == 0 && gate == 100 && octaves == 1 && !smooth; }
-    bool operator==(const ChordPlay& o) const { return mode == o.mode && rate == o.rate && gate == o.gate && octaves == o.octaves && order == o.order && smooth == o.smooth && stepLen == o.stepLen && stepMask == o.stepMask; }
+    bool operator==(const ChordPlay& o) const { return mode == o.mode && rate == o.rate && gate == o.gate && octaves == o.octaves && order == o.order && smooth == o.smooth && stepLen == o.stepLen && stepMask == o.stepMask && rotate == o.rotate; }
     bool operator!=(const ChordPlay& o) const { return !(*this == o); }
     void Clamp() {
         mode = static_cast<uint8_t>(std::min<int>(mode, kNumChordPlayModes - 1));
@@ -814,6 +817,7 @@ struct ChordPlay {
         octaves = static_cast<uint8_t>(std::clamp<int>(octaves, 1, 3));
         order = static_cast<uint8_t>(std::min<int>(order, kNumChordPlayOrders - 1));
         stepLen = static_cast<uint8_t>(stepLen < 2 ? 0 : std::min<int>(stepLen, 16));
+        rotate = static_cast<uint8_t>(std::min<int>(rotate, 15));
     }
 };
 
