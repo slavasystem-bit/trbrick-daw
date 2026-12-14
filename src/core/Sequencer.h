@@ -523,6 +523,8 @@ public:
     }
     bool LiveChordQueued(int lane = 0) const { return Lane(lane).liveQ.load(); }
     uint32_t LiveChordSerial(int lane = 0) const { return Lane(lane).liveSerial.load(); }
+    // STEPS (format 25): which hit of the performed chord was scheduled last (the step of the STEPS row that sounds), -1 = none
+    int PerfHitNow(int lane = 0) const { return Lane(lane).perfHit.load(std::memory_order_relaxed); }
     int LiveChordStart(int lane = 0) const { return Lane(lane).liveStart.load(); }
     int LiveChordLen(int lane = 0) const { return Lane(lane).liveLen.load(); }      // how long it sounds (it may hold over the loop restart)
     int LiveChordRecLen(int lane = 0) const { return Lane(lane).liveRecLen.load(); }   // what REC writes: up to the loop end, never past it
@@ -641,6 +643,8 @@ private:
         std::array<int8_t, kMaxChordVoices> perfPrev{};   // the chord before, as voiced (SMOOTH VOICES)
         int perfPrevCount = 0;
         uint32_t perfStrikes = 0;
+        // format 25 (STEPS): the hit of the performed chord in the tick just scheduled, for the STEPS row of CHORD LAB; -1 = none
+        std::atomic<int> perfHit{-1};
         // C2: a chord queued from CHORD LAB (QueueLiveChord), and where the last one started
         std::atomic<bool> liveQ{false};
         std::array<int8_t, 6> liveQNotes{};
@@ -656,7 +660,7 @@ private:
         int sceneCur = 0;
         int baseTick = 0;                  // tick at which the playing chord scene started (its step 0)
         std::atomic<int> pendingScene{-1};
-        void ResetNotes() { noteOffScheduled = false; heldCount = 0; perfOn = false; }
+        void ResetNotes() { noteOffScheduled = false; heldCount = 0; perfOn = false; perfHit.store(-1, std::memory_order_relaxed); }
     };
     std::array<ChordLane, kNumChordTracks> cl_;
     ChordLane& Lane(int lane) { return cl_[lane == 1 ? 1u : 0u]; }
