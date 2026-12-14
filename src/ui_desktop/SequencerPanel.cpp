@@ -262,7 +262,9 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         }
 
         // ---- label: type bar + name (click selects) + M + S ------------
-        const float btnW = 22.0f, btnH = rowH - 6.0f;
+        // DECKS squeezes the rows (the deck strip comes out of them): the M / S buttons then take the whole row so their letter still fits
+        const bool tight = rowH < 18.0f;
+        const float btnW = 22.0f, btnH = tight ? rowH - 1.0f : rowH - 6.0f, btnY = tight ? 0.0f : 3.0f;
         float nameW = kLabelW - btnW * 2 - 10.0f;
         ImGui::SetCursorPos(ImVec2(origin.x, ry));
         if (ImGui::InvisibleButton("##name", ImVec2(nameW, rowH - 1.0f))) {
@@ -322,10 +324,10 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
                         nameBuf);
         }
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-        ImGui::SetCursorPos(ImVec2(origin.x + nameW + 2.0f, ry + 3.0f));
+        ImGui::SetCursorPos(ImVec2(origin.x + nameW + 2.0f, ry + btnY));
         if (ToggleButton("M", rowMuted, ImVec2(btnW, btnH), ToggleRed())) ToggleTrackMute(app, row);
         if (ImGui::IsItemHovered()) Hint(onBrick ? "M: this instrument is off in this brick - the same switch as its bar in WHO PLAYS." : "M: mute this instrument in this scene.");
-        ImGui::SetCursorPos(ImVec2(origin.x + nameW + 2.0f + btnW + 4.0f, ry + 3.0f));
+        ImGui::SetCursorPos(ImVec2(origin.x + nameW + 2.0f + btnW + 4.0f, ry + btnY));
         if (ToggleButton("S", rowSolo, ImVec2(btnW, btnH))) ToggleTrackSolo(app, row);
         if (ImGui::IsItemHovered()) Hint(onBrick ? "S: only this instrument plays in this brick (all the others go off in WHO PLAYS). Press again to bring back what was playing." : "S: solo this instrument in this scene.");
         ImGui::PopStyleVar();
