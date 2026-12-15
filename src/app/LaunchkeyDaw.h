@@ -2376,7 +2376,7 @@ public:
         Pattern& pat = app.CurrentPattern();
         Track& t = app.StepTrack(pat, track);
         const int len = std::min(lk::kSeqMaxStep, TrackLoopSteps(t, pat)), pages = (len + 15) / 16;
-        auto undoOnce = [&]() { if (knob != seqUndoKnob_ || now - seqUndoAt_ > 0.8) app.PushUndo(); seqUndoKnob_ = knob; seqUndoAt_ = now; };
+        auto undoOnce = [&]() { if (now - seqUndoAt_ > 0.8) app.PushUndo(); seqUndoAt_ = now; };   // one step per gesture, also when two SEQ knobs turn together (like the sound knobs)
         if (seqFunc_) {   // the instrument's knobs
             switch (knob) {
                 case 0:   // HUMANIZE %: applied in Update once the knob rests
@@ -2998,7 +2998,7 @@ private:
     bool seqFunc_ = false;        // FUNC: the instrument's knobs (HUMANIZE, SWING, LENGTH)
     std::array<int, 8> seqAcc_{}; // list knobs' detents not yet a whole step
     int lastKeyNote_ = -1;        // the last key played (a new step on a synth takes it)
-    double seqUndoAt_ = -100.0; int seqUndoKnob_ = -1;
+    double seqUndoAt_ = -100.0;
     // HUMANIZE (like the LANE panel's button, the person 2026-12-09): the knob sets a percent, half a second after the last detent
     // the instrument's notes get a random push in time and velocity, always from the notes as they were before (not piled up).
     struct Humanize {
