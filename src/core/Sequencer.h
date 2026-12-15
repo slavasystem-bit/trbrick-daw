@@ -528,7 +528,7 @@ public:
     // ends every free chord.
     bool FreeChordOn(const int8_t* notes, int count, float velocity, int lane = 0);
     void FreeChordOff(int lane = 0);
-    bool FreeChordActive(int lane = 0) const { return Lane(lane).perfFree; }
+    bool FreeChordActive(int lane = 0) const { return Lane(lane).perfFree; }   // under the scene lock (tests); not for the screen without it
     bool LiveChordQueued(int lane = 0) const { return Lane(lane).liveQ.load(); }
     uint32_t LiveChordSerial(int lane = 0) const { return Lane(lane).liveSerial.load(); }
     // STEPS (format 25): which hit of the performed chord was scheduled last (the step of the STEPS row that sounds), -1 = none
