@@ -361,7 +361,7 @@ void HeaderPanel::DrawPartsLocked(AppState& app, Pattern& pat, unsigned parts) {
     // button in the tab row shows a dot while the chain is on.
     // ---- UNDO -----------------------------------------------------------
     if (parts & kHdrUndo) {
-    lead(10);
+    lead(-1.0f);   // the default gap, as before the split
     if (ImGui::Button("UNDO")) app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO");
     }
 }

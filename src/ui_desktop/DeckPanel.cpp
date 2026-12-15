@@ -48,20 +48,36 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
         ImGui::AlignTextToFramePadding();
         ImGui::Text("SCENE %02d", scene + 1);
     }
+    const bool pending = app.SceneKitPending(scene);
+    char kitText[96];
+    std::snprintf(kitText, sizeof(kitText), "kit %s%s", app.SceneKitName(scene).c_str(), pending ? "  loading..." : "");
+    bool showKit = true;
+    int tempoWords = 2;   // deck B: 2 = "TEMPO 124 > 120", 1 = "124 > 120", 0 = no tempo text
+    if (deckB) {   // a narrow deck (the Pi touch layout): the kit name, then the word TEMPO, then the numbers give way, so JUMP / RAMP / KEEP and GO never overlap
+        char tt[48]; std::snprintf(tt, sizeof(tt), "TEMPO %.0f > %.0f", app.DeckABpm(), pat.bpm);
+        const float fixedW = 6.0f + (46.0f + 48.0f + 70.0f) + 10.0f + 84.0f + 2.0f;
+        const float room = o.x + w - (ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x);
+        const float kitW = 10.0f + ImGui::CalcTextSize(kitText).x, tempoW = 12.0f + ImGui::CalcTextSize(tt).x, wordW = ImGui::CalcTextSize("TEMPO ").x;
+        showKit = kitW + tempoW + fixedW <= room;
+        if (!showKit) tempoWords = tempoW + fixedW <= room ? 2 : tempoW - wordW + fixedW <= room ? 1 : 0;
+    }
+    if (showKit) {
     ImGui::SameLine(0, 10);
     ImGui::SetCursorPosY(ty);
     ImGui::AlignTextToFramePadding();
-    const bool pending = app.SceneKitPending(scene);
-    ImGui::TextDisabled("kit %s%s", app.SceneKitName(scene).c_str(), pending ? "  loading..." : "");
+    ImGui::TextDisabled("%s", kitText);
     if (ImGui::IsItemHovered()) Hint(pending ? "The kit of this scene is still being read from disk. GO waits until it is ready, so the sound does not break." : "The kit of this scene. Every scene keeps its own sound.");
+    }
     if (deckB) {   // TEMPO: what the next scene does with the tempo on GO (JUMP = its own, KEEP = the one that plays)
         const float from = app.DeckABpm(), to = pat.bpm;
         const bool same = std::fabs(from - to) < 0.05f;
         ImGui::SameLine(0, 12);
         ImGui::SetCursorPosY(ty);
         ImGui::AlignTextToFramePadding();
-        if (same) ImGui::TextDisabled("TEMPO %.0f", to);
-        else ImGui::Text("TEMPO %.0f > %.0f", from, to);
+        const char* word = tempoWords == 2 ? "TEMPO " : "";
+        if (tempoWords == 0) ImGui::Dummy(ImVec2(0, 0));
+        else if (same) ImGui::TextDisabled("%s%.0f", word, to);
+        else ImGui::Text("%s%.0f > %.0f", word, from, to);
         if (ImGui::IsItemHovered()) Hint(same ? "Both scenes have the same tempo." : "The tempo that plays now > the tempo of the next scene.");
         ImGui::SameLine(0, 6);
         ImGui::SetCursorPosY(ty);

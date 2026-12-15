@@ -169,10 +169,14 @@ void DrawStepsGrid(AppState& app, ShellPanels& p, float h) {
 void DrawLive(AppState& app, ShellPanels& p, float h) {
     ShellPanels::Touch& t = p.touch;
     const float sp = ImGui::GetStyle().ItemSpacing.y;
-    const float chainH = 104.0f;   // the SCENES row, the CHORDS row and VIEW / CLICK under them (as on the Mac)
-    BeginBox("TouchChain", chainH, ImVec2(8, 6));
-    p.chainPanel.Draw(app);
-    EndBox();
+    // the SCENES row, the CHORDS row and VIEW / CLICK under them (as on the Mac); the SONG sheet takes their place while it is open,
+    // so the 12 rows of the grid always fit
+    const float chainH = t.songSheet ? 0.0f : 104.0f;
+    if (!t.songSheet) {
+        BeginBox("TouchChain", chainH, ImVec2(8, 6));
+        p.chainPanel.Draw(app);
+        EndBox();
+    }
 
     // VIEW: DECKS is the LIVE view DECKS here (the Mac switches it in the scene strip; both stay in step)
     if (app.liveDecks && t.liveView != 4) t.liveView = 4;
@@ -189,7 +193,7 @@ void DrawLive(AppState& app, ShellPanels& p, float h) {
     }
     ImGui::PopFont();
 
-    const float rest = std::max(120.0f, h - chainH - ImGui::GetFrameHeight() - 2 * sp);
+    const float rest = std::max(120.0f, h - chainH - ImGui::GetFrameHeight() - (t.songSheet ? 1 : 2) * sp);
     if (app.grooveViewOpen) {   // GROOVE (SONG sheet) takes the place of the view, as it takes the mixer's place on the Mac
         LiveLayout layout;
         layout.rowH = std::max(18.0f, (rest - 70.0f) / kNumTracks);
@@ -360,13 +364,14 @@ void DrawMix(AppState& app, ShellPanels& p, float h) {
 void DrawTrack(AppState& app, ShellPanels& p, float h) {
     const float sp = ImGui::GetStyle().ItemSpacing.y;
     const bool emptyTrack = app.project.songChainLength == 0;
-    const float inspH = emptyTrack ? 0.0f : BricksPanel::InspectorHeight();
+    // the inspector is wider than 7" with a brick open: it scrolls sideways (the scrollbar gets its own room under it)
+    const float inspH = emptyTrack ? 0.0f : BricksPanel::InspectorHeight() + ImGui::GetStyle().ScrollbarSize;
     const float stripH = std::max(150.0f, h - inspH - (emptyTrack ? 0.0f : sp));
     BeginBox("TouchBricks", stripH, ImVec2(10, 6));
     p.bricksPanel.Draw(app, p.chainPanel, true);
     EndBox();
     if (!emptyTrack) {
-        BeginBox("TouchInspector", inspH, ImVec2(10, 5));
+        BeginBox("TouchInspector", inspH, ImVec2(10, 5), ImGuiWindowFlags_HorizontalScrollbar);
         p.bricksPanel.DrawInspector(app, p.chainPanel);
         EndBox();
     }
