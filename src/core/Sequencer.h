@@ -521,6 +521,14 @@ public:
         L.liveQVel = velocity;
         L.liveQ.store(L.liveQCount > 0);
     }
+    // FREE PLAY: a chord from the keys while the transport is STOPPED, performed through the edited scene's PLAY layer (ARP, STRUM,
+    // RHYTHM, STACK with a short GATE) on a clock of its own at the scene's tempo, starting at the key press and lasting while the key
+    // is held. Call under the scene lock. FreeChordOn: false = nothing started (playing, or the scene's PLAY is a plain held stack:
+    // the caller auditions the chord instead). FreeChordOff lets go of the lane's free chord (nothing when there is none). Play()
+    // ends every free chord.
+    bool FreeChordOn(const int8_t* notes, int count, float velocity, int lane = 0);
+    void FreeChordOff(int lane = 0);
+    bool FreeChordActive(int lane = 0) const { return Lane(lane).perfFree; }
     bool LiveChordQueued(int lane = 0) const { return Lane(lane).liveQ.load(); }
     uint32_t LiveChordSerial(int lane = 0) const { return Lane(lane).liveSerial.load(); }
     // STEPS (format 25): which hit of the performed chord was scheduled last (the step of the STEPS row that sounds), -1 = none
@@ -617,6 +625,7 @@ private:
     int globalTick_ = 0;
     int sceneBaseTick_ = 0;   // tick at which the playing scene was launched: step conditions count the passes from here
     double samplesIntoStep_ = 0.0; // how far we are into the current step's duration
+    double freeSamples_ = 0.0;     // FREE PLAY (stopped): how far the free clock is into its current step
 
     // Step-probability roll (see Step::probability in Types.h). Owned here
     // rather than reusing AppState's UI-thread RngEngine() since FireTick
@@ -647,6 +656,7 @@ private:
         // Written on the audio thread once per tick in PerfEmit (so it runs up to one tick plus the output latency ahead of what is
         // heard), and set to -1 by PerfStop / ResetNotes and once the chord's last release is out. Display only, never read back.
         std::atomic<int> perfHit{-1};
+        bool perfFree = false;       // the perf is a FREE PLAY chord (keys, transport stopped), timed by freeSamples_, not by the ticks
         // C2: a chord queued from CHORD LAB (QueueLiveChord), and where the last one started
         std::atomic<bool> liveQ{false};
         std::array<int8_t, 6> liveQNotes{};
@@ -662,7 +672,7 @@ private:
         int sceneCur = 0;
         int baseTick = 0;                  // tick at which the playing chord scene started (its step 0)
         std::atomic<int> pendingScene{-1};
-        void ResetNotes() { noteOffScheduled = false; heldCount = 0; perfOn = false; perfHit.store(-1, std::memory_order_relaxed); }
+        void ResetNotes() { noteOffScheduled = false; heldCount = 0; perfOn = false; perfFree = false; perfHit.store(-1, std::memory_order_relaxed); }
     };
     std::array<ChordLane, kNumChordTracks> cl_;
     ChordLane& Lane(int lane) { return cl_[lane == 1 ? 1u : 0u]; }
@@ -670,6 +680,10 @@ private:
     void StartChord(const Pattern& p, int lane, std::array<int8_t, 6> notes, int count, int lenSteps, float velocity, double off, int ratchet, bool slideFirst);
     void PerfEmit(int lane);               // schedules the events of the lane's perf that fall in its tick perfTick, then moves on one tick
     void PerfStop(int lane, double at);    // ends the chord being performed: every voice lets go at `at` (steps into this tick)
+    // Sets up the lane's perf for a chord (SMOOTH VOICES against the chord before, OCTAVES) and plays its first tick (start = steps into it).
+    void PerfBegin(int lane, const ChordPlay& cpl, int stepsPerBeat, const int8_t* notes, int count, double span, float velocity, double start);
+    void DropPendingChordVoices(int lane);   // forgets the lane's scheduled chord-voice events (a free chord let go mid-tick)
+    void RenderFree(float* out, int numFrames, int sampleRate);   // stopped with a FREE PLAY chord: the free clock drives its perf
 
     // A ratcheted step (Step::ratchet > 1) needs extra retriggers fired
     // partway through its own duration, not just at the step boundary.
