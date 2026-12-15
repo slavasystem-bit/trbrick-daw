@@ -153,6 +153,8 @@ void MenuBar::Draw(AppState& app) {
             if (Item("CHORD LAB", "C", "Jam with chords over the running scene (on LIVE) or over the open brick (on TRACK).", true, app.ToolOpen(AppState::Tool::ChordLab))) app.ToggleTool(AppState::Tool::ChordLab);
             if (Item("MASTER FX", "F", "Project-wide delay / reverb / distortion / sidechain and the master chain.", true, app.ToolOpen(AppState::Tool::MasterFx))) app.ToggleTool(AppState::Tool::MasterFx);
             ImGui::Separator();
+            if (Item("Touch Layout", nullptr, "The layout of the 7-inch touch screen: big buttons, six tabs at the bottom (LIVE, SOUND, CHORDS, MIX, TRACK, MENU). Its MENU tab switches back.", true, app.touchLayout))
+                app.touchLayout = !app.touchLayout;
             if (ImGui::BeginMenu("Interface Size")) {
                 for (int z = 0; z < AppState::kNumUiZoom; ++z) {
                     char zl[24];

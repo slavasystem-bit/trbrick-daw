@@ -807,6 +807,11 @@ struct AppState {
     static constexpr int kNumUiZoom = 7;
     static constexpr float kUiZoomValues[kNumUiZoom] = {0.0f, 0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f};
     int uiZoomIdx = 0;
+    // Pi stage E3: the touch layout (big buttons, six tabs at the bottom) for the 7" touch display; also on the Mac from View.
+    // Remembered in ui_settings.cfg (layout=touch); --touch / --desktop override it for one run. Its AUTO size enlarges
+    // to the logical size the touch screens are drawn for (kTouchW x kTouchH), so a 1280 x 720 screen shows them at 125 %.
+    bool touchLayout = false;
+    static constexpr float kTouchW = 1024.0f, kTouchH = 576.0f;
     // v26: hides the CHAIN + CHORDS rows of the LIVE screen (CHAIN toggle button) to give the instrument editor more room.
 
     // ---- Chord bank ----------------------------------------------------------

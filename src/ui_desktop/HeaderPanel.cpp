@@ -25,7 +25,6 @@ void Label(const char* text) {
     ImGui::TextDisabled("%s", text);
     ImGui::SameLine();
 }
-void Gap(float w = 10.0f) { ImGui::SameLine(0, w); }
 } // namespace
 
 // C1 (UI-1): MASTER FX is a tool like MIX LAB and CHORD LAB: main draws it in the room under the header (key F, Esc closes).
@@ -151,6 +150,14 @@ float HeaderPanel::DrawDropouts(AppState& app, float rightX) {
     return leftX;
 }
 
+// Pi touch layout (E3): the same controls, split over the top bar and the SONG sheet. Same ids as Draw (one "HeaderPanel" scope).
+void HeaderPanel::DrawParts(AppState& app, unsigned parts) {
+    SceneLock lock(app.sequencer.PatternMutex(), "HEADER");
+    ImGui::PushID("HeaderPanel");
+    DrawPartsLocked(app, app.CurrentPattern(), parts);
+    ImGui::PopID();
+}
+
 void HeaderPanel::Draw(AppState& app) {
     SceneLock lock(app.sequencer.PatternMutex(), "HEADER");
     Pattern& pat = app.CurrentPattern();
@@ -159,20 +166,33 @@ void HeaderPanel::Draw(AppState& app) {
     // Vertically centre the single row inside the fixed-height child.
     float h = ImGui::GetWindowHeight();
     ImGui::SetCursorPosY(std::max(0.0f, (h - ImGui::GetFrameHeight()) * 0.5f));
+    DrawPartsLocked(app, pat, kHdrAll);
+    DrawMeters(app);
+    ImGui::PopID();
+}
+
+// The header controls named in `parts`, left to right in one row (the scene lock is held by the caller).
+void HeaderPanel::DrawPartsLocked(AppState& app, Pattern& pat, unsigned parts) {
+    bool first = true;
+    auto lead = [&](float gap) { if (!first) ImGui::SameLine(0, gap); first = false; };   // every part but the first sits after the one before
 
     // ---- PLAY -----------------------------------------------------------
+    if (parts & kHdrPlay) {
+    lead(-1.0f);
     bool playing = app.sequencer.IsPlaying();
-    if (ToggleButton(playing ? "STOP###PLAY" : "PLAY###PLAY", playing, ImVec2(64, 0), TogglePlaying())) app.TransportToggle();
+    if (ToggleButton(playing ? "STOP###PLAY" : "PLAY###PLAY", playing, ImVec2(64 * partScale_, 0), TogglePlaying())) app.TransportToggle();
+    }
 
     // ---- REC ------------------------------------------------------------
-    ImGui::SameLine();
+    if (parts & kHdrRec) {
+    lead(-1.0f);
     bool rec = app.recorder.IsRecording();
     ToggleColors recCol = ToggleRed();
     recCol.off = ImVec4(0.22f, 0.12f, 0.12f, 1.0f);
     char recBuf[32];
     if (rec) std::snprintf(recBuf, sizeof(recBuf), "REC %.0fs", app.recorder.ElapsedSeconds());
     else std::snprintf(recBuf, sizeof(recBuf), "REC");
-    if (ToggleButton(recBuf, rec, ImVec2(rec ? 78.0f : 56.0f, 0), recCol)) app.SetStatus(app.recorder.Toggle());
+    if (ToggleButton(recBuf, rec, ImVec2((rec ? 78.0f : 56.0f) * partScale_, 0), recCol)) app.SetStatus(app.recorder.Toggle());
     {   // v44.40: an outline and a dot, so REC is not mistaken for the (now red) kick
         const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
         ImDrawList* rdl = ImGui::GetWindowDrawList();
@@ -182,14 +202,16 @@ void HeaderPanel::Draw(AppState& app) {
     if (ImGui::IsItemHovered()) {
         Hint(rec ? "Stop recording the live set" : "Record the whole live set to a WAV file");
     }
+    }
 
     // ---- BPM ------------------------------------------------------------
-    Gap(18);
+    if (parts & kHdrBpm) {
+    lead(18);
     Label("BPM");
     {
         float bpm = pat.bpm;
         ValueSpec sp; sp.lo = 20.0f; sp.hi = 300.0f; sp.step = 0.5f; sp.wheel = 1.0f; sp.def = 120.0f; sp.integer = false; sp.fmt = "%.0f";
-        const ValueResult r = ValueField("##bpm", &bpm, sp, 64);
+        const ValueResult r = ValueField("##bpm", &bpm, sp, 64 * partScale_);
         if (r.started) app.PushUndo();
         const bool keptHere = app.sequencer.TempoKept() && app.EditIsPlaying();
         if (r.changed) { pat.bpm = std::clamp(bpm, 20.0f, 300.0f); if (keptHere) app.sequencer.EndTempoKeep(); }   // a tempo set by hand is heard
@@ -202,9 +224,11 @@ void HeaderPanel::Draw(AppState& app) {
             if (ImGui::IsItemHovered()) Hint("The tempo that plays is %.0f BPM, not this scene's own %.0f: it was launched with TEMPO: KEEP, or a RAMP to the next scene is gliding. Change BPM to hear its own tempo again.", app.sequencer.PlayBpm(), pat.bpm);
         }
     }
+    }
 
     // ---- PATTERN --------------------------------------------------------
-    Gap();
+    if (parts & kHdrScene) {
+    lead(10);
     const bool onTrack = app.activeTab == 1 && app.project.songChainLength > 0;
     Label(onTrack ? "BRICK" : "SCENE");
     if (ImGui::ArrowButton("##ptnPrev", ImGuiDir_Left)) StepScene(app, -1, true);
@@ -220,11 +244,12 @@ void HeaderPanel::Draw(AppState& app) {
     ImGui::SameLine(0, 4);
     if (ImGui::ArrowButton("##ptnNext", ImGuiDir_Right)) StepScene(app, 1, true);
     if (ImGui::IsItemHovered()) Hint(onTrack ? "Next brick (its own notes open in the editor)." : "Next scene.");
+    }
 
     // ---- LAUNCH quantize (when a scene change takes effect) ----------------
     // C1 (UI-9): only on LIVE; TRACK plays bricks in order, LAUNCH is about clicking scenes
-    if (app.ShownTab() != 1) {
-        Gap(8);
+    if ((parts & kHdrLaunch) && app.ShownTab() != 1) {
+        lead(8);
         Label("LAUNCH");
         static const char* const kLaunchNames[Sequencer::kNumLaunchQuant] = {"NOW", "BEAT", "BAR", "LOOP"};
         int lq = app.sequencer.LaunchQuantize();
@@ -233,7 +258,8 @@ void HeaderPanel::Draw(AppState& app) {
     }
 
     // ---- KEY / SCALE (shared with the RANDOM / CHORDS generators) -------
-    Gap();
+    if (parts & kHdrKey) {
+    lead(10);
     Label("KEY");
     int key = std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1);
     ImGui::SetNextItemWidth(58);
@@ -262,14 +288,16 @@ void HeaderPanel::Draw(AppState& app) {
             Hint("This scene's chords were written in %s %s.\nThey stay as they are -- use CHORDS > ADJUST CHORDS TO SCALE to move them.",
                               kKeyNames[std::clamp<int>(app.ChordsSrcKey(pat), 0, kNumKeys - 1)], kScaleNames[std::clamp<int>(app.ChordsSrcScale(pat), 0, kNumScales - 1)]);
     }
+    }
 
     // ---- LENGTH / SWING -------------------------------------------------
-    Gap();
+    if (parts & kHdrLen) {
+    lead(10);
     Label("LEN");
     // v44.2: the value is applied when the drag / typing ends, so growing the pattern repeats it once from the old length
     // (dragging through 17, 18, 19 ... must not tile from every intermediate length)
-    static bool lenEditing = false;
-    static int lenEditVal = 16;
+    bool& lenEditing = lenEditing_;
+    int& lenEditVal = lenEditVal_;
     {
         float lenF = static_cast<float>(lenEditing ? lenEditVal : pat.masterLength);
         ValueSpec sp; sp.lo = 1.0f; sp.hi = static_cast<float>(kMaxSteps); sp.step = 0.2f; sp.wheel = 1.0f; sp.def = 16.0f; sp.integer = true;
@@ -288,7 +316,9 @@ void HeaderPanel::Draw(AppState& app) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%.4gb", PatternBars(lp));
     }
-    Gap(10);
+    }
+    if (parts & kHdrSwing) {
+    lead(10);
     Label("SWING");
     {
         float swingPct = std::round(pat.swing * 100.0f);
@@ -298,10 +328,11 @@ void HeaderPanel::Draw(AppState& app) {
         if (r.changed) pat.swing = std::clamp(swingPct, 0.0f, 75.0f) / 100.0f;
         if (r.cancelled) app.DropLastUndo();
     }
+    }
     // ---- GROOVE (a property of the whole pattern, so it sits next to the swing) + RESET -----------------
     // v44.3: the button opens the groove window in place of the mixer (any track selected); choose there, then BAKE.
-    Gap(8);
-    {
+    if (parts & kHdrGroove) {
+    lead(8);
         const bool staged = !app.stagedGroove.IsFlat();
         if (ToggleButton(staged && !app.grooveViewOpen ? "GROOVE *" : "GROOVE", app.grooveViewOpen, ImVec2(0, 0), ToggleTab())) app.grooveViewOpen = !app.grooveViewOpen;
         if (ImGui::IsItemHovered()) Hint("Groove of the whole scene: opens the groove window in place of the mixer.\nChoose a groove and an amount there, then BAKE writes it into the steps.%s",
@@ -313,7 +344,8 @@ void HeaderPanel::Draw(AppState& app) {
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) Hint("Straight again: swing 0, every track back on the scene swing, no groove chosen.\nAlways available; Undo brings the feel back. (Grooves already baked into steps stay.)");
     }
-    Gap(10);
+    if (parts & kHdrGrid) {
+    lead(10);
     Label("GRID");
     ImGui::SetNextItemWidth(66);
     if (ChoiceBegin("##grid", GridLabel(ClampGrid(pat.stepsPerBeat)))) {
@@ -324,12 +356,18 @@ void HeaderPanel::Draw(AppState& app) {
     }
     if (ImGui::IsItemHovered()) Hint("Step grid of this scene: 1/16 (default), 1/32, 1/16 triplets, 1/8 triplets.\nSwitching the grid converts the scene (notes stay where they are in time).\nThe triplet grids move every note to the nearest step in time\n(tempo and feel stay put; 16ths between the triplet steps snap). The length keeps its number of bars. Undoable.\nInstruments with a GRID of their own (in their title strip) keep it.");
 
+    }
     // C1 (UI-9): no MASTER button here any more: the chain switch is CHAIN ON / OFF in MASTER FX (key F), and the MASTER FX
     // button in the tab row shows a dot while the chain is on.
-    Gap(10);
     // ---- UNDO -----------------------------------------------------------
-    ImGui::SameLine();
+    if (parts & kHdrUndo) {
+    lead(10);
     if (ImGui::Button("UNDO")) app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO");
+    }
+}
+
+// The master scope, the loudness readout and the status / CLIP text at the right end of the desktop header row.
+void HeaderPanel::DrawMeters(AppState& app) {
 
     // ---- live scope of the master bus (only if there is room) ----------
     {
@@ -394,7 +432,6 @@ void HeaderPanel::Draw(AppState& app) {
 
     // Needed so ImGui accepts the SetCursorPos() calls above as content.
     ImGui::Dummy(ImVec2(0, 0));
-    ImGui::PopID();
 }
 
 float HeaderPanel::DrawLcd(AppState& app, float rightX) {

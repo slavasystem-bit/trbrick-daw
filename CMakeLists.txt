@@ -165,6 +165,7 @@ set(T8_UI_SOURCES
     src/ui_desktop/SidechainPanel.cpp
     src/ui_desktop/ChordLabPanel.cpp
     src/ui_desktop/Shell.cpp
+    src/ui_desktop/TouchShell.cpp
 )
 # ---- platform module: sound output and MIDI, one implementation per system ----
 # The shared code only sees src/platform/AudioOut.h and MidiInput.h; this picks the files behind them:

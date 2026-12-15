@@ -37,8 +37,8 @@ static void CloseOrphanPopups(AppState& app) {
     }
 }
 
-void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
-    ImGuiIO& io = ImGui::GetIO();
+// What every frame does before the screen is drawn, whichever layout draws it (the Mac shell or the touch shell).
+void ShellFrameBegin(AppState& app) {
     CloseOrphanPopups(app);
     interaction::ClaimArrowsForHoveredValue();   // C3: the value under the mouse takes Up / Down this frame (before anything reads them)
     HandleShortcuts(app);
@@ -60,6 +60,36 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
                 : app.tool == AppState::Tool::MasterFx ? "MASTER FX" : app.activeTab == 1 ? "TRACK" : "LIVE";
         lc.panelTab.clear(); lc.nextKey.clear(); lc.nextLabel.clear();
     }
+}
+
+// The info line (U2) along the bottom edge of the current window: what is under the mouse or finger, and how to use it.
+void DrawShellInfoLine(float height, float fontSize) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    const ImVec2 a(wp.x + 6.0f, wp.y + ws.y - 4.0f - height), b(wp.x + ws.x - 6.0f, wp.y + ws.y - 4.0f);
+    ImGui::PushFont(nullptr, fontSize);
+    if (midilearn::On()) { Hint("%s", midilearn::ModeText().c_str()); HintGestures(""); }   // MIDI MAP: the mode speaks, whatever is under the mouse
+    DrawInfoLine(dl, a, b, ImGui::GetTime());
+    ImGui::PopFont();
+}
+
+// U2: one cursor rule for the whole program -- the hand on everything that can be pressed, unless the control chose its
+// own cursor (resize arrows on a number, the text cursor in a field). Menus and lists keep the arrow, like macOS menus.
+void ShellFrameCursor() {
+    ImGuiContext* g = ImGui::GetCurrentContext();
+    if (ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow && g->HoveredId != 0 && !g->HoveredIdIsDisabled && !ImGui::GetIO().WantTextInput &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+}
+
+void DrawAppFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
+    if (app.touchLayout) DrawTouchShellFrame(app, p, fonts);
+    else DrawShellFrame(app, p, fonts);
+}
+
+void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
+    ImGuiIO& io = ImGui::GetIO();
+    ShellFrameBegin(app);
 
     ImGui::PushFont(fonts.uiRegular);
 
@@ -473,29 +503,12 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
 
     DrawDocumentDialogs(app);   // U8b: Save changes? / name / Open / recovery
     midilearn::DrawMenu();      // MIDI LEARN: the right-click menu of a knob
-    {   // the info line: what is under the mouse, and how to use it (U2). Drawn into the bottom strip of the shell.
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-        const ImVec2 a(wp.x + 6.0f, wp.y + ws.y - 4.0f - kInfoLineHeight), b(wp.x + ws.x - 6.0f, wp.y + ws.y - 4.0f);
-        ImGui::PushFont(nullptr, 14.0f);
-        if (midilearn::On()) { Hint("%s", midilearn::ModeText().c_str()); HintGestures(""); }   // MIDI MAP: the mode speaks, whatever is under the mouse
-        DrawInfoLine(dl, a, b, ImGui::GetTime());
-        ImGui::PopFont();
-    }
+    DrawShellInfoLine(kInfoLineHeight, 14.0f);   // the info line: what is under the mouse, and how to use it (U2)
     ImGui::End(); // ##Shell
     DrawHelpScreen(app);
 
     ImGui::PopFont();
-
-    // U2: one cursor rule for the whole program -- the hand on everything that can be pressed, unless the control chose its
-    // own cursor (resize arrows on a number, the text cursor in a field). Menus and lists keep the arrow, like macOS menus.
-    {
-        ImGuiContext* g = ImGui::GetCurrentContext();
-        if (ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow && g->HoveredId != 0 && !g->HoveredIdIsDisabled && !io.WantTextInput &&
-            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    }
-
+    ShellFrameCursor();
 }
 
 } // namespace t8::desktop

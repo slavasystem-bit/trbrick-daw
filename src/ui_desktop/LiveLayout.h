@@ -12,6 +12,12 @@ struct LiveLayout {
     float footerH = 28.0f;   // strip below the rows (hint / master volume)
     float padX = 8.0f;       // child-window inner padding, horizontal
     float padY = 6.0f;       // child-window inner padding, vertical
+    // Pi touch layout (E3): the step grid may show only some rows (DRUMS / MELODY pages) with a wider name column and
+    // bigger M / S buttons. The rows are counted in screen order (TrackDisplayPos); numRows < 0 = all of them.
+    float labelW = 152.0f;   // name + M + S column of the step grid
+    float msW = 22.0f;       // width of the M and S buttons
+    int firstRow = 0;
+    int numRows = -1;
 };
 
 } // namespace t8::desktop

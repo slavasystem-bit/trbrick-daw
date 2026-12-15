@@ -75,7 +75,9 @@ fi
 [ -n "${TRB_NO_LAUNCH:-}" ] && exit 0
 
 # ---- 3. start on the whole screen ----------------------------------------------------------------------------------
-ARGS=(--fullscreen); [ -n "${TRB_WINDOW:-}" ] && ARGS=()
+# --touch: the touch layout (E3) for the 7" screen; TRB_DESKTOP=1 starts the Mac layout instead
+ARGS=(--fullscreen --touch); [ -n "${TRB_WINDOW:-}" ] && ARGS=(--touch)
+[ -n "${TRB_DESKTOP:-}" ] && ARGS=("${ARGS[@]/--touch/--desktop}")
 for attempt in 1 2 3 4; do
     "$BUILD/trbrick_daw" "${ARGS[@]}"
     code=$?
