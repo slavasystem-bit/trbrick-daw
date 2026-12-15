@@ -31,7 +31,6 @@ constexpr float kTouchGap = 14.0f, kTouchDangerGap = 32.0f;
 constexpr float kTopH = 50.0f;      // the top bar: PLAY, REC, BPM, SCENE, SONG, DSP, UNDO, REDO
 constexpr float kTabsH = 52.0f;     // the six tabs at the bottom
 constexpr float kInfoH = 26.0f;     // the info line above the tabs
-constexpr float kRowH = 36.0f;      // a row of view switches (STEPS / NOTES ..., MIXER / MIX LAB ...)
 constexpr float kTouchFont = 15.0f; // text of the touch shell's own buttons (the panels keep their own sizes)
 
 const char* const kTabNames[6] = {"LIVE", "SOUND", "CHORDS", "MIX", "TRACK", "MENU"};
