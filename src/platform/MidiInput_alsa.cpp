@@ -8,6 +8,9 @@
 //     subscribed to its port, and so is the system's announce port (a device plugged in or out wakes Poll at once);
 //   - the control client ("TR-Brick Control", port "TR-Brick Out"): only the screen thread uses it, to list ports, to make and
 //     remove the subscriptions, and to send to the Launchkey's DAW port (DAW mode, pad lights, the screen's SysEx).
+//     Its port is subscribed to the DAW port: a USB device's sequencer port opens its MIDI output only while someone is
+//     subscribed to it, so a message sent straight to the port with no subscription is dropped without an error (the first
+//     run on a Raspberry Pi: the Launchkey heard nothing, no DAW mode, no screen).
 // Which port a message came from (keys or DAW) is looked up in a table of atomics the screen thread writes, so the reader never
 // takes a lock. The reader stops on a byte written to a pipe it polls, and Stop joins it: no handler call after Stop returns.
 #include "platform/MidiInput.h"
@@ -39,6 +42,7 @@ struct MidiInput::Impl {
     int readerClient = -1, readerPort = -1;
     int controlClient = -1, outPort = -1;
     int dawClient = -1, dawPort = -1;
+    bool dawLinked = false;               // TR-Brick Out is subscribed to the DAW port (see the top of the file)
     snd_midi_event_t* decoder = nullptr;   // reader thread
     snd_midi_event_t* encoder = nullptr;   // screen thread
     Handler handler = nullptr;
@@ -75,6 +79,18 @@ struct MidiInput::Impl {
         uint8_t bytes[16];
         const long n = snd_midi_event_decode(decoder, bytes, sizeof bytes, ev);
         if (n > 0) handler(ctx, kind, bytes, static_cast<int>(n));
+    }
+
+    // Subscribes TR-Brick Out to the DAW port. EBUSY = it already is. Screen thread.
+    bool LinkDaw() {
+        if (dawClient < 0 || outPort < 0) return false;
+        const int err = snd_seq_connect_to(control, outPort, dawClient, dawPort);
+        if (err < 0 && err != -EBUSY) { std::fprintf(stderr, "MIDI: cannot send to %d:%d: %s\n", dawClient, dawPort, snd_strerror(err)); return false; }
+        return true;
+    }
+    void UnlinkDaw() {   // the port may be gone already (the system then dropped the subscription itself): errors are ignored
+        if (dawLinked && dawClient >= 0 && outPort >= 0) (void)snd_seq_disconnect_to(control, outPort, dawClient, dawPort);
+        dawLinked = false;
     }
 
     void Run() {
@@ -143,6 +159,7 @@ void MidiInput::Stop() {
         m.thread.join();   // no handler call after this
     }
     if (m.control) {
+        m.UnlinkDaw();
         for (const Impl::Conn& c : m.conns) {
             snd_seq_addr_t src{static_cast<unsigned char>(c.client), static_cast<unsigned char>(c.port)};
             snd_seq_addr_t dst{static_cast<unsigned char>(m.readerClient), static_cast<unsigned char>(m.readerPort)};
@@ -161,6 +178,7 @@ void MidiInput::Stop() {
     for (const Impl::Conn& c : m.conns) m.SetKind(c.client, c.port, PortKind::None);
     m.conns.clear();
     m.dawClient = m.dawPort = -1;
+    m.dawLinked = false;
     m.readerClient = m.readerPort = m.controlClient = m.outPort = -1;
     connected_.clear(); hasKeys_ = hasDaw_ = hasDawOut_ = false;
 }
@@ -192,7 +210,7 @@ bool MidiInput::Poll(bool force) {
                 Impl::Conn c; c.client = client; c.port = port; c.kind = kind; c.name = name;
                 want.push_back(c);
             }
-            if (kind == PortKind::Daw && dawClient < 0 && (caps & SND_SEQ_PORT_CAP_WRITE)) { dawClient = client; dawPort = port; }   // we send to it
+            if (kind == PortKind::Daw && dawClient < 0 && (caps & SND_SEQ_PORT_CAP_WRITE) && (caps & SND_SEQ_PORT_CAP_SUBS_WRITE)) { dawClient = client; dawPort = port; }   // we send to it
         }
     }
     auto same = [](const Impl::Conn& a, const Impl::Conn& b) { return a.client == b.client && a.port == b.port && a.kind == b.kind && a.name == b.name; };
@@ -227,10 +245,15 @@ bool MidiInput::Poll(bool force) {
     }
     m.conns = now;
     if (dawClient != m.dawClient || dawPort != m.dawPort) {
+        m.UnlinkDaw();
         m.dawClient = dawClient; m.dawPort = dawPort; changed = true;
-        if (dawClient >= 0) std::fprintf(stderr, "MIDI: sending to %d:%d\n", dawClient, dawPort);
+        m.dawLinked = m.LinkDaw();
+        if (m.dawLinked) std::fprintf(stderr, "MIDI: sending to %d:%d\n", dawClient, dawPort);
+    } else if (m.dawClient >= 0 && !m.dawLinked) {   // it failed before: try again (every 2 s at most)
+        m.dawLinked = m.LinkDaw();
+        if (m.dawLinked) { changed = true; std::fprintf(stderr, "MIDI: sending to %d:%d\n", m.dawClient, m.dawPort); }
     }
-    hasDawOut_ = m.dawClient >= 0 && m.outPort >= 0;
+    hasDawOut_ = m.dawLinked;
     if (!changed) return false;
     hasKeys_ = hasDaw_ = false;
     connected_.clear();
@@ -244,7 +267,7 @@ bool MidiInput::Poll(bool force) {
 
 bool MidiInput::SendDaw(const uint8_t* bytes, int len) {
     Impl& m = *impl_;
-    if (!m.control || m.outPort < 0 || m.dawClient < 0 || !bytes || len <= 0 || len > 1280) return false;   // the largest: a screen picture, 1225 bytes
+    if (!m.control || m.outPort < 0 || !m.dawLinked || !bytes || len <= 0 || len > 1280) return false;   // the largest: a screen picture, 1225 bytes
     snd_midi_event_reset_encode(m.encoder);
     bool sent = false;
     for (long at = 0; at < len;) {
