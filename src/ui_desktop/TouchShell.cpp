@@ -25,6 +25,9 @@
 namespace t8::desktop {
 namespace {
 
+// Finger rule (sem 2026-12-15): buttons that do different things never sit edge to edge. Parts of one switch (segments, tabs)
+// may touch; different actions keep kTouchGap; an action that throws work away (UNDO ALL, DELETE ...) keeps kTouchDangerGap.
+constexpr float kTouchGap = 14.0f, kTouchDangerGap = 32.0f;
 constexpr float kTopH = 50.0f;      // the top bar: PLAY, REC, BPM, SCENE, SONG, DSP, UNDO, REDO
 constexpr float kTabsH = 52.0f;     // the six tabs at the bottom
 constexpr float kInfoH = 26.0f;     // the info line above the tabs
@@ -94,10 +97,10 @@ void DrawTopBar(AppState& app, ShellPanels& p) {
     const float right = ImGui::GetWindowContentRegionMax().x;
     const float btnW = 74.0f, redoW = 50.0f;
     const ImVec2 here = ImGui::GetCursorScreenPos();
-    ImGui::SameLine(right - btnW - redoW - 6.0f);
+    ImGui::SameLine(right - btnW - redoW - kTouchGap);
     if (ImGui::Button("UNDO###touchUndo", ImVec2(btnW, 0))) app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO");
     if (ImGui::IsItemHovered()) Hint("Undo the last change (Cmd+Z on the Mac).");
-    ImGui::SameLine(0, 6);
+    ImGui::SameLine(0, kTouchGap);
     if (ImGui::Button("REDO###touchRedo", ImVec2(redoW, 0))) app.SetStatus(app.Redo() ? app.lastUndoLabel : "NOTHING TO REDO");
     if (ImGui::IsItemHovered()) Hint("Redo what was undone (Cmd+Shift+Z on the Mac).");
     const float undoLeft = ImGui::GetItemRectMin().x - btnW - 6.0f;
@@ -154,7 +157,12 @@ void DrawStepsGrid(AppState& app, ShellPanels& p, float h) {
     LiveLayout layout;
     layout.labelW = 190.0f;
     layout.msW = 32.0f;
+    layout.msGap = 12.0f;   // M and S do different things: finger room
     layout.padX = 8.0f; layout.padY = 4.0f;
+    {   // the hint line under the rows is in the info line here; only an empty scene keeps it (its STARTER GROOVE button)
+        SceneLock lock(app.sequencer.PatternMutex(), "TOUCH STEPS");
+        layout.footerH = app.CurrentPatternIsEmpty() ? 28.0f : 2.0f;
+    }
     if (t.stepsPage == 0) { layout.firstRow = 0; layout.numRows = kNumTracks; }   // ALL 12, the main grid (sem 2026-12-15)
     else { layout.firstRow = t.stepsPage == 1 ? 0 : kNumDrumTracks; layout.numRows = t.stepsPage == 1 ? kNumDrumTracks : kNumTracks - kNumDrumTracks; }
     const float overhead = layout.padY * 2 + layout.headerH + layout.footerH + 4.0f;
@@ -275,8 +283,12 @@ void DrawSound(AppState& app, ShellPanels& p, float h) {
     }
     ImGui::PopFont();
     const float rest = std::max(120.0f, h - ImGui::GetFrameHeight() - 6.0f - ImGui::GetStyle().ItemSpacing.y);
-    BeginBox("TouchContext", rest, ImVec2(10, 6), ImGuiWindowFlags_HorizontalScrollbar);   // the Mac rows of knobs are wider than 7": they scroll sideways (part 2: pages of 8 big knobs)
+    // the tabs stand under PRESET + OUTPUT here (sem 2026-12-15: no sideways scrolling while there is room below); a row that is
+    // still too wide can scroll sideways as a last resort
+    BeginBox("TouchContext", rest, ImVec2(10, 6), ImGuiWindowFlags_HorizontalScrollbar);
+    p.contextPanel.SetStacked(true);
     p.contextPanel.Draw(app, ArrowKeys(app));
+    p.contextPanel.SetStacked(false);
     EndBox();
     p.bottomPanel.DrawBrowsers(app);
 }
@@ -287,7 +299,7 @@ void DrawChords(AppState& app, ShellPanels& p, float h) {
     ImGui::BeginChild("TouchChordLab", ImVec2(0, h), ImGuiChildFlags_Borders, kFixed);
     ImGui::PopStyleColor();
     {   // the draft strip (A BEFORE | B DRAFT, KEEP, UNDO ALL) on top, as in the tool strip of the Mac
-        const DraftAct act = DrawDraftStrip(p.chordLabPanel.DraftView(app));
+        const DraftAct act = DrawDraftStrip(p.chordLabPanel.DraftView(app), kTouchGap, kTouchDangerGap);
         if (act != DraftAct::None) p.chordLabPanel.DraftDo(app, act);
     }
     p.chordLabPanel.SetSoundBody([&](AppState& a) {   // the SOUND view: the instrument block of the chord track
@@ -334,7 +346,7 @@ void DrawMix(AppState& app, ShellPanels& p, float h) {
     if (ImGui::IsItemHovered()) Hint("MIXER: level, pan and mute of every instrument. MIX LAB: where they fight for the same frequencies. MASTER FX: delay, reverb, sidechain and the master chain.");
     if (t.mixView == 1) {
         ImGui::SameLine(0, 18);
-        const DraftAct act = DrawDraftStrip(p.mixLabPanel.DraftView(app));
+        const DraftAct act = DrawDraftStrip(p.mixLabPanel.DraftView(app), kTouchGap, kTouchDangerGap);
         if (act != DraftAct::None) p.mixLabPanel.DraftDo(app, act);
     }
     ImGui::PopFont();
@@ -413,6 +425,20 @@ void DrawTouchShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& font
         if (app.uiTabRequest == 1) { t.tab = kTrack; app.OpenTool(AppState::Tool::None); }   // THROW ONTO THE TRACK and friends
         else if (app.uiTabRequest == 2 && t.tab == kTrack) t.tab = kLive;
         app.uiTabRequest = 0;
+        // The DAW screen follows the Launchkey (sem, PR 134): the Mac shows the instrument block, the grid and the labs at once,
+        // here the tab that holds what was touched comes up. CHORD LAB keeps its own sound column (PLAY · SOUND).
+        const bool wantSound = !midimap::G().wantPanelTab.empty() || app.openChannelTab || app.touchFollow == 1;
+        if (app.touchFollow == 4) { t.tab = kChords; p.chordLabPanel.ShowNarrowPlay(); }
+        else if (app.touchFollow == 2 || app.touchFollow == 3) {
+            t.tab = kLive;
+            if (!app.liveDecks) t.liveView = 0;   // the decks stay up when they are on
+            if (app.touchFollow == 3 && !app.liveDecks) t.liveView = app.seqCursorTrack < kNumDrumTracks ? 2 : 1;   // HUMANIZE: drums' VEL lane / the roll's VEL
+            app.grooveViewOpen = false;
+        } else if (wantSound) {
+            if (t.tab == kChords) p.chordLabPanel.ShowNarrowPlay();
+            else t.tab = kSound;
+        }
+        app.touchFollow = 0;
         if (app.tool != ToolFor(t)) app.OpenTool(ToolFor(t));
         t.lastTool = static_cast<int>(app.tool);
         ShowTab(app, t.tab == kTrack ? 1 : 2);

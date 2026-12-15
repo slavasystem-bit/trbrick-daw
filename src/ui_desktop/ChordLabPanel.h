@@ -26,6 +26,7 @@ public:
     // C2 part 3: the short SOUND column under PLAY (main passes the context panel); returns true for ALL KNOBS...
     void SetSoundColumn(std::function<bool(AppState&, ImVec2, float)> f) { soundColumn_ = std::move(f); }   // the panel is not shown: stops a chord that is being auditioned
 
+    void ShowNarrowPlay() { narrowRight_ = 1; }   // E3: the Launchkey ARP brings PLAY Â· SOUND up in the narrow (touch) layout
 private:
     struct Blk { int start = 0, len = 1; };
 

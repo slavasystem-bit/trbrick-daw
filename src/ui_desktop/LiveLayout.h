@@ -16,6 +16,7 @@ struct LiveLayout {
     // bigger M / S buttons. The rows are counted in screen order (TrackDisplayPos); numRows < 0 = all of them.
     float labelW = 152.0f;   // name + M + S column of the step grid
     float msW = 22.0f;       // width of the M and S buttons
+    float msGap = 4.0f;      // room between M and S (touch: wider, two different actions under a finger)
     int firstRow = 0;
     int numRows = -1;
 };

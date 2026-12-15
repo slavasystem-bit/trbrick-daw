@@ -55,7 +55,8 @@ inline float DraftStripWidth() {
 }
 
 // Draws the strip with its left edge at the cursor, on the current line. Returns what was pressed.
-inline DraftAct DrawDraftStrip(const DraftStripView& v) {
+// gap / dangerGap: the room between the parts and before UNDO ALL (the touch layout keeps finger-size room, E3).
+inline DraftAct DrawDraftStrip(const DraftStripView& v, float gap = draft_detail::kGap, float dangerGap = draft_detail::kGap) {
     using namespace draft_detail;
     DraftAct act = DraftAct::None;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -84,7 +85,7 @@ inline DraftAct DrawDraftStrip(const DraftStripView& v) {
     }
 
     // A / B: only what is heard changes
-    ImGui::SameLine(0, kGap);
+    ImGui::SameLine(0, gap);
     ImGui::BeginDisabled(!v.hasDraft);
     if (ToggleButton("A BEFORE", v.hasDraft && v.hearingA, ImVec2(W(kAbW, "A BEFORE"), 0), ToggleTab()) && !v.hearingA) act = DraftAct::HearA;
     ImGui::EndDisabled();
@@ -98,7 +99,7 @@ inline DraftAct DrawDraftStrip(const DraftStripView& v) {
         Hint(v.hasDraft ? "B DRAFT: hear %s. A new change always goes into the draft." : "There is no draft yet: your first change starts one (B = %s).", v.draftIs);
 
     // KEEP
-    ImGui::SameLine(0, kGap);
+    ImGui::SameLine(0, gap);
     char keep[48]; std::snprintf(keep, sizeof keep, "KEEP IN %s###keep", v.keepWhere);
     ImGui::BeginDisabled(!v.canKeep);
     if (Outlined(keep, ImVec2(W(kKeepW, "KEEP IN SCENE 16"), 0), vis::kOn)) act = DraftAct::Keep;
@@ -107,7 +108,7 @@ inline DraftAct DrawDraftStrip(const DraftStripView& v) {
         Hint(v.canKeep ? "%s One undo step; UNDO ALL still takes it back." : "Nothing to keep yet: make a change and a draft starts.", v.keepDoes);
 
     // UNDO ALL
-    ImGui::SameLine(0, kGap);
+    ImGui::SameLine(0, dangerGap);
     ImGui::BeginDisabled(v.undoSteps == 0 && !v.hasDraft);
     if (Outlined("UNDO ALL", ImVec2(W(kUndoW, "UNDO ALL"), 0), vis::kDanger)) act = DraftAct::UndoAll;
     ImGui::EndDisabled();

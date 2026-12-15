@@ -185,7 +185,7 @@ void HeaderPanel::DrawPartsLocked(AppState& app, Pattern& pat, unsigned parts) {
 
     // ---- REC ------------------------------------------------------------
     if (parts & kHdrRec) {
-    lead(-1.0f);
+    lead(partScale_ > 1.0f ? 16.0f : -1.0f);   // touch (bigger parts): PLAY and REC never edge to edge
     bool rec = app.recorder.IsRecording();
     ToggleColors recCol = ToggleRed();
     recCol.off = ImVec4(0.22f, 0.12f, 0.12f, 1.0f);

@@ -1866,6 +1866,7 @@ public:
                 static const char* kScreen[4] = {"PADS = INSTRUMENTS", "PADS = LIVE MUTES", "PADS = SCN + CHORD", "PADS = SEQ"};
                 seqHeld_ = -1;
                 if (mode == 1 && app.activeTab != 2) app.uiTabRequest = 2;   // the LIVE mutes: the LIVE tab comes up in the DAW
+                if (mode != 0) app.touchFollow = 2;   // touch: mutes, scenes and SEQ are on LIVE's step grid
                 app.SetStatus(kStatus[mode]);
                 // Every pad page has its own picture at rest: straight to it, no text screen (the person, 2026-12-09; SEQ too)
                 if (!overviewOn_)
@@ -2383,7 +2384,7 @@ public:
                     hum_.pct = std::clamp(hum_.pct + delta, 0, 60); hum_.pending = true; hum_.at = now; return;
                 case 1: {   // the instrument's own SWING (left of 0 % = back to the scene's)
                     undoOnce();
-                    app.detailOpen = true;   // the instrument block's OUTPUT shows SWING
+                    app.detailOpen = true; app.touchFollow = 1;   // the instrument block's OUTPUT shows SWING
                     float sw = t.swing >= 0.0f ? t.swing : pat.swing;
                     sw += delta * 0.01f;
                     t.swing = sw < 0.0f ? -1.0f : std::min(sw, 0.75f);
@@ -2391,7 +2392,7 @@ public:
                 }
                 case 2: {   // LENGTH in steps (its own length from now on, like the TRACK panel's LEN)
                     undoOnce();
-                    app.detailOpen = true;   // the instrument block's OUTPUT shows STEPS
+                    app.detailOpen = true; app.touchFollow = 1;   // the instrument block's OUTPUT shows STEPS
                     if (!t.useOwnLength) { t.length = TrackLoopSteps(t, pat); t.useOwnLength = true; }
                     t.length = std::clamp(t.length + delta, 1, kMaxSteps);
                     seqPage_ = std::min(seqPage_, (std::min(lk::kSeqMaxStep, t.length) + 15) / 16 - 1);
@@ -2474,7 +2475,7 @@ public:
     // track's STEPS / EUCLID = the instrument block (OUTPUT: STEPS, SWING) and its row; the master's DRIVE / delay / reverb = MASTER FX.
     // Master VOLUME, the LIVE filter, SONG and the scene's LEN are in the header already.
     static void ShowInDaw(AppState& app, int k) {
-        if (lk::IsTrackLenSlot(k) || lk::IsEuclidSlot(k)) { app.detailOpen = true; return; }
+        if (lk::IsTrackLenSlot(k) || lk::IsEuclidSlot(k)) { app.detailOpen = true; app.touchFollow = 1; return; }
         const int i = k - lk::kMoreSlot0;
         if (lk::IsProjectSlot(k) && i != lk::kMoreVolume && i != lk::kMoreFilter && !app.ToolOpen(AppState::Tool::MasterFx)) app.OpenTool(AppState::Tool::MasterFx);
     }
@@ -2512,7 +2513,7 @@ public:
         for (int i = 0; i < kMaxSteps; ++i) hum_.written[static_cast<size_t>(i)] = t.steps[static_cast<size_t>(i)];
         app.SetStatus("LAUNCHKEY SEQ: HUMANIZE " + std::to_string(hum_.pct) + "% (VELOCITY ONLY, THE TIMING STAYS)");
         // the DAW shows it (sem 2026-12-11): the instrument's VELOCITY lane (LANES of a drum / the piano roll's VEL) with this amount
-        app.seqCursorTrack = hum_.track; app.detailOpen = true;
+        app.seqCursorTrack = hum_.track; app.detailOpen = true; app.touchFollow = 3;
         app.grooveViewOpen = false; app.deskLanesClosed = false; app.deskRollClosed = false;
         app.showVelocityLane = std::max(2, hum_.pct);
     }
@@ -2587,7 +2588,7 @@ public:
         if (on) {
             browse_.kind = 0;
             if (!IsChordTrackIndex(app.seqCursorTrack)) app.seqCursorTrack = app.ChordTi();   // CHORD 2: the ARP of the chord track in use
-            app.detailOpen = true;
+            app.detailOpen = true; app.touchFollow = 4;
             arpOpenedLab_ = !app.ChordLabOpen();
             if (arpOpenedLab_) app.OpenTool(AppState::Tool::ChordLab);
             const ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), app.chordLane);
@@ -2731,7 +2732,7 @@ private:
     void SelectTrack(AppState& app, int t) {
         browse_.kind = 0;   // another instrument: a waiting choice is dropped
         app.seqCursorTrack = std::clamp(t, 0, kNumTracks - 1);
-        app.detailOpen = true;   // its sound controls come up in the DAW
+        app.detailOpen = true; app.touchFollow = 1;   // its sound controls come up in the DAW
         app.SetStatus("LAUNCHKEY: " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(app.seqCursorTrack)])));
     }
     static void ScenePad(AppState& app, int scene) {
