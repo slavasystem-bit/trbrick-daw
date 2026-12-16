@@ -10,8 +10,8 @@
 #   3. gives the Launchkey's screen pictures a bigger MIDI buffer (/etc/modprobe.d/trbrick-midi.conf);
 #   4. in /boot/firmware/config.txt: usb_max_current_enable=1 (full USB current from a power bank / USB-C PD supply that
 #      the Pi cannot recognise); a backup config.txt.trbrick-backup is kept first;
-#   5. puts the launcher in ~/TR-Brick/launch.sh, a TR-Brick icon on the Desktop and starts TR-Brick when the Pi starts
-#      (~/.config/autostart/trbrick.desktop; delete that file to stop it);
+#   5. puts the launcher in ~/TR-Brick/launch.sh and a TR-Brick icon on the Desktop and in the menu (tools/pi/desktop.sh);
+#      TR-Brick does not start by itself with the Pi (TRB_AUTOSTART=1 ./install.sh turns that on);
 #   6. builds the program once (about 5-10 minutes the first time).
 # Your projects and recordings live in ~/Documents/TR-Brick and are never touched.
 # Running it again is safe: every step checks whether it was already done.
@@ -53,26 +53,14 @@ else
     echo "   $CFG not found: skipped (add usb_max_current_enable=1 by hand, see docs/PI_SETUP.md)"
 fi
 
-say "5/6 Launcher, Desktop icon, start with the Pi"
-mkdir -p "$ROOT" "$HOME/.config/autostart" "$HOME/Desktop"
+say "5/6 Launcher and Desktop icon"
+mkdir -p "$ROOT"
 cp "$CLONE/tools/pi/launch.sh" "$ROOT/launch.sh" && chmod +x "$ROOT/launch.sh"
-ENTRY="[Desktop Entry]
-Type=Application
-Name=TR-Brick
-Comment=TR-Brick DAW
-Exec=$ROOT/launch.sh
-Icon=audio-x-generic
-Terminal=false
-Categories=AudioVideo;Audio;"
-echo "$ENTRY" > "$HOME/Desktop/TR-Brick.desktop" && chmod +x "$HOME/Desktop/TR-Brick.desktop"
-if [ -z "${TRB_NO_AUTOSTART:-}" ]; then
-    printf '%s\nX-GNOME-Autostart-enabled=true\n' "$ENTRY" > "$HOME/.config/autostart/trbrick.desktop"
-    echo "   TR-Brick will start by itself when the Pi starts (to stop that: rm ~/.config/autostart/trbrick.desktop)"
-fi
+bash "$CLONE/tools/pi/desktop.sh" || echo "   the Desktop icon could not be made: run bash $CLONE/tools/pi/desktop.sh later"
 
 say "6/6 Building TR-Brick (the first time takes 5-10 minutes)"
 TRB_NO_LAUNCH=1 TRB_OFFLINE=1 "$ROOT/launch.sh" || fail "The build failed. Send the end of ~/TR-Brick/launch.log to the chat."
 
 echo ""
-echo "== Done. Restart the Pi (sudo reboot): TR-Brick starts on its own."
+echo "== Done. Restart the Pi (sudo reboot), then start TR-Brick with its Desktop icon."
 echo "   Then choose the sound card once: Settings > Audio (DAC Pro or AudioBox)."
