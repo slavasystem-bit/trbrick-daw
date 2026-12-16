@@ -23,4 +23,11 @@ Launchkey та MIDI LEARN з файла `midi_map.txt`).
 Скрипт попросить вставити той рядок `ssh av@...` і **один раз** пароль від Mac (може ще попросити пароль від Pi, щоб
 поставити програму rsync). Наприкінці має бути `== Done`. Далі перезапустіть TR-Brick.
 
+## Як побачити, що файли переїхали
+
+- Поки копіювання триває довше 2 секунд, на екрані віконце «Copying your new files from the Mac. Please wait...».
+- Якщо щось прийшло, з'являється коротке повідомлення «TR-Brick: N new file(s) from the Mac».
+- У Terminal: `tail -n 5 ~/TR-Brick/launch.log`. Там рядок `files from the Mac: up to date (N new or changed)`
+  або `the Mac (...) is not reachable`, якщо Mac спав чи був в іншій мережі.
+
 Вимкнути: `rm ~/TR-Brick/sync.txt`. Що відбувалося під час запуску, записано в `~/TR-Brick/launch.log`.

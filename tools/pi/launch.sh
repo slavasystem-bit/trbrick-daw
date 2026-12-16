@@ -93,10 +93,17 @@ if [ -z "${TRB_NO_SYNC:-}" ] && [ -s "$SYNC" ] && command -v rsync >/dev/null; t
                 | zenity --progress --pulsate --no-cancel --auto-close --title=TR-Brick --width=460 2>/dev/null &
             PROGRESS=$!
         fi
-        timeout 3600 rsync -rlt --update --partial --exclude '.DS_Store' --exclude '._*' -e "$SSHC" "$mac:Documents/TR-Brick/" "$DATA/"
+        STATS="$ROOT/sync-last.txt"
+        timeout 3600 rsync -rlt --update --partial --stats --exclude '.DS_Store' --exclude '._*' -e "$SSHC" "$mac:Documents/TR-Brick/" "$DATA/" > "$STATS"
         code=$?
         [ -n "$PROGRESS" ] && kill "$PROGRESS" 2>/dev/null
-        if [ "$code" = 0 ]; then echo "-- files from the Mac: up to date"
+        # how many files came (rsync 3: "Number of regular files transferred: 12"; older: "Number of files transferred: 12")
+        got="$(grep -E 'Number of (regular )?files transferred' "$STATS" | head -n 1 | sed -E 's/.*: *//; s/[^0-9]//g')"
+        if [ "$code" = 0 ]; then
+            echo "-- files from the Mac: up to date (${got:-0} new or changed)"
+            if [ "${got:-0}" -gt 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null; then
+                timeout 10 zenity --notification --text="TR-Brick: $got new file(s) from the Mac" 2>/dev/null &
+            fi
         else note "Not all files came from the Mac (code $code). TR-Brick starts with what is on the Pi. (Details: ~/TR-Brick/launch.log)"; fi
     else
         echo "-- the Mac ($mac) is not reachable: starting with the files already on the Pi"
