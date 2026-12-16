@@ -1,5 +1,8 @@
-## Pi: the on-screen keyboard comes up for text fields
+## Pi: a keyboard on the screen for text fields
 
-- Typing a project name (or any text field) on the Pi touch screen asks squeekboard to show itself over D-Bus
-  (`sm.puri.OSK0 SetVisible`) and puts it away after (`src/platform/ScreenKeyboard.h`, Linux only). TR-Brick runs
-  as an X11 window there, so the keyboard did not come up by itself. macOS: unchanged.
+- The touch layout draws its own big keyboard along the bottom while a text field is typed in (a project name,
+  a search ...): letters, digits, SHIFT, DEL, SPACE, CANCEL, DONE (`src/ui_desktop/TouchKeyboard.h`). Its taps are taken
+  in main's event loop before ImGui, so they never count as a click outside a dialog. On the Pi the system keyboard
+  (squeekboard) opened behind the full-screen window.
+- The desktop layout on Linux asks squeekboard to show itself over D-Bus instead (`src/platform/ScreenKeyboard.h`).
+  macOS: unchanged.

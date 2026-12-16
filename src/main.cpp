@@ -40,6 +40,7 @@
 #include "ui_desktop/InfoLine.h"
 #include "ui_desktop/HelpScreen.h"
 #include "ui_desktop/DocumentDialogs.h"
+#include "ui_desktop/TouchKeyboard.h"
 #include "imgui_internal.h"
 #include "AppBootstrap.h" // FileExists/IsDir/CurrentDir/ChdirToProjectRoot/AudioCallback
 
@@ -455,6 +456,9 @@ int main(int argc, char** argv) {
                 if (e.type == SDL_MOUSEMOTION) { e.motion.x = static_cast<Sint32>(e.motion.x / uiZoom); e.motion.y = static_cast<Sint32>(e.motion.y / uiZoom); }
                 else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { e.button.x = static_cast<Sint32>(e.button.x / uiZoom); e.button.y = static_cast<Sint32>(e.button.y / uiZoom); }
             }
+            // E3: a tap on the touch layout's own keyboard is the keyboard's, ImGui does not see it (no click outside a dialog)
+            if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.button == SDL_BUTTON_LEFT &&
+                touchkbd::HandleButton(static_cast<float>(e.button.x), static_cast<float>(e.button.y), e.type == SDL_MOUSEBUTTONDOWN)) continue;
             ImGui_ImplSDL2_ProcessEvent(&e);
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_SPACE && e.key.repeat == 0) ++app.spaceDownsRaw;   // see HandleShortcuts
             if (e.type == SDL_QUIT) app.RequestDoc(AppState::DocAction::Quit);   // U8b: asks Save / Don't Save / Cancel when something is unsaved
@@ -654,8 +658,11 @@ int main(int argc, char** argv) {
             if (ImGui::GetIO().WantTextInput != typing) {
                 typing = ImGui::GetIO().WantTextInput;
                 if (typing) SDL_StartTextInput();
-                t8::platform::ShowScreenKeyboard(typing);
+                if (!app.touchLayout) t8::platform::ShowScreenKeyboard(typing);   // the system keyboard: the desktop layout in a window
             }
+            // the touch layout draws its own keyboard: the system one opens behind the full-screen window on the Pi
+            touchkbd::SetVisible(app.touchLayout && typing);
+            touchkbd::Draw();
         }
         ImGui::Render();
         if (uiTarget) {
