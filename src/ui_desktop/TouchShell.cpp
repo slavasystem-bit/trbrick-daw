@@ -406,6 +406,9 @@ void DrawMenu(AppState& app, ShellPanels& p, float h) {
     ImGui::Dummy(ImVec2(1, 12));
     if (ImGui::Button("DESKTOP LAYOUT###touchToDesktop", ImVec2(220, 44))) app.touchLayout = false;
     if (ImGui::IsItemHovered()) Hint("Back to the Mac layout (all panels side by side). View > Touch Layout brings this one back.");
+    ImGui::SameLine(0, kTouchGap);
+    if (ImGui::Button("MINIMIZE###touchMinimize", ImVec2(220, 44))) app.minimizeRequested = true;
+    if (ImGui::IsItemHovered()) Hint("Hide TR-Brick (it keeps playing) to use the rest of the Pi; its icon in the taskbar brings it back.");
     ImGui::PopFont();
     EndBox();
 }
