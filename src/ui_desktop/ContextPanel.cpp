@@ -346,7 +346,13 @@ void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
     FloatCell(app, "tsw", "SWING", t.swing < 0.0f ? -0.01f : t.swing, -0.01f, 0.75f, 0.01f, buf,
               [&](float v) { if (!tripletGrid) t.swing = v < 0.0f ? -1.0f : std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 0.75f); }, tripletGrid, -0.01f, true);
     if (tripletGrid && ImGui::IsItemHovered()) Hint("SWING is not used on the %s grid of this instrument: triplets have their own shuffle. It comes back on a 1/16 or 1/32 grid.", GridLabel(TrackGrid(t, pat)));
-    BlockEnd(true);
+    BlockEnd(!stacked_);
+    if (stacked_) {   // the touch layout: the tabs go under PRESET + OUTPUT and get the whole width (no knob row runs off the screen)
+        ImGui::NewLine();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 2.0f), ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + 2.0f), vis::kLine, 1.0f);
+        ImGui::Dummy(ImVec2(1, 6));
+    }
 }
 
 // ===========================================================================

@@ -38,9 +38,25 @@ struct ShellPanels {
     SoundPanel soundPanel;
     BottomPanel bottomPanel;
     int lastSelTrack = -1;   // the piano roll / lanes reopen when another track is selected
+    // Pi touch layout (TouchShell.cpp): which of the six bottom tabs is open and what each shows
+    struct Touch {
+        int tab = 0;          // 0 LIVE, 1 SOUND, 2 CHORDS, 3 MIX, 4 TRACK, 5 MENU
+        int liveView = 0;     // LIVE: 0 STEPS, 1 NOTES, 2 LANES, 3 PERFORM, 4 DECKS
+        int stepsPage = 0;    // STEPS: 0 ALL 12 (the main grid), 1 DRUMS, 2 MELODY
+        int mixView = 0;      // MIX: 0 MIXER, 1 MIX LAB, 2 MASTER FX
+        bool songSheet = false;   // the SONG sheet (key, scale, length, swing, grid, launch, groove) is open
+        int lastTool = 0;     // the tool open last frame (a key opening CHORD LAB / MIX LAB / MASTER FX moves to its tab)
+    } touch;
 };
 
-// Draws one frame of the screen. Call between ImGui::NewFrame() and ImGui::Render().
+// Draws one frame of the screen in the layout chosen (app.touchLayout). Call between ImGui::NewFrame() and ImGui::Render().
+void DrawAppFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts);
+// The Mac layout (Shell.cpp) and the touch layout of the 7" Pi screen (TouchShell.cpp): the same panels, placed differently.
 void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts);
+void DrawTouchShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts);
+// Shared by both layouts: the per-frame work before drawing, the info line at the bottom of the current window, the hand cursor.
+void ShellFrameBegin(AppState& app);
+void DrawShellInfoLine(float height, float fontSize);
+void ShellFrameCursor();
 
 } // namespace t8::desktop

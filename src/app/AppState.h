@@ -807,6 +807,11 @@ struct AppState {
     static constexpr int kNumUiZoom = 7;
     static constexpr float kUiZoomValues[kNumUiZoom] = {0.0f, 0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f};
     int uiZoomIdx = 0;
+    // Pi stage E3: the touch layout (big buttons, six tabs at the bottom) for the 7" touch display; also on the Mac from View.
+    // Remembered in ui_settings.cfg (layout=touch); --touch / --desktop override it for one run. Its AUTO size enlarges
+    // to the logical size the touch screens are drawn for (kTouchW x kTouchH), so a 1280 x 720 screen shows them at 125 %.
+    bool touchLayout = false;
+    static constexpr float kTouchW = 1024.0f, kTouchH = 576.0f;
     // v26: hides the CHAIN + CHORDS rows of the LIVE screen (CHAIN toggle button) to give the instrument editor more room.
 
     // ---- Chord bank ----------------------------------------------------------
@@ -1228,6 +1233,9 @@ struct AppState {
     int trackEditMode = 0;  // v44.24: the bottom of TRACK: 0 = NOTES, 1 = SOUND, 2 = MIX
     int activeTab = 2;      // v44.22: the tab that is shown (1 = TRACK, 2 = LIVE); main sets it every frame. TRACK edits the notes of a brick, LIVE those of a live scene
     int tabBeforeLab = 2;   // v44.41: the tab MIX LAB (3) was opened from, so LIVE / TRACK treat the way back like a normal change
+    // E3: where the touch layout goes for a Launchkey action (the Mac shows all of these at once; the touch shell clears it):
+    // 1 SOUND (the instrument block), 2 LIVE steps, 3 LIVE notes / lanes of the selected instrument, 4 CHORDS (PLAY)
+    int touchFollow = 0;
     int uiTabRequest = 2;   // v44.12: the program opens on LIVE (jam first; THROW ONTO THE TRACK moves you to TRACK)
     // Moves brick `from` so it ends up at index `to` (the others shift); one undo step.
     bool MoveChainStep(int from, int to) {

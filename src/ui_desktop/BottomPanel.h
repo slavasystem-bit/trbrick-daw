@@ -23,6 +23,8 @@ class BottomPanel {
 public:
     void Draw(AppState& app);
     void DrawBrowsers(AppState& app);   // v44.26: the kit browser, the beat browser and the kit audition (also needed on TRACK)
+    // Pi touch layout (E3, PERFORM): RANDOM / KIT on top, the LIVE block under it (the Mac puts them side by side).
+    void DrawStacked(AppState& app);
 
 private:
     void DrawRandomKit(AppState& app);

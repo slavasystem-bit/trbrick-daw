@@ -5800,7 +5800,7 @@ int main(int argc, char** argv) {
         {   // v44.38: source checks for the screens
             const std::string sq = slurp("src/ui_desktop/SequencerPanel.cpp"), sh = slurp("src/ui_desktop/Shortcuts.cpp");
             check(sq.find("const bool onBrick = app.BrickOfSlot(app.project.currentPattern) >= 0;") != std::string::npos && sq.find("ToggleButton(\"M\", rowMuted") != std::string::npos && sq.find("ToggleButton(\"S\", rowSolo") != std::string::npos, "v44.38: on a brick the M and S buttons show and write WHO PLAYS");
-            check(sq.find("const float kLabelW = 152.0f") != std::string::npos, "v44.38: the name column of the sequencer is wide enough for ClosedHH / OpenHH next to the pictogram");
+            check(sq.find("const float kLabelW = layout.labelW") != std::string::npos && slurp("src/ui_desktop/LiveLayout.h").find("float labelW = 152.0f;") != std::string::npos, "v44.38: the name column of the sequencer is wide enough for ClosedHH / OpenHH next to the pictogram");
             check(sh.find("ImGuiKey_Tab") != std::string::npos && sh.find("app.uiTabRequest = app.activeTab == 1 ? 2 : 1;") != std::string::npos, "v44.38: the Tab key goes between LIVE and TRACK");
             check(br.find("page_ == 3") == std::string::npos ? br.find("} else {\n        // PARAM (v44.38)") != std::string::npos : true, "v44.38: the PARAM page exists");
             check(br.find("\"##ppick\"") != std::string::npos && br.find("kLaneParam0") != std::string::npos && gl.find("Glyph::Param") != std::string::npos && gl.find("kParam") != std::string::npos, "v44.38: the PARAM page has a searchable picker, its pictogram and colour, and a lane row under the bricks");
@@ -9633,7 +9633,15 @@ int main(int argc, char** argv) {
         check(keys.find("const bool dragging = ImGui::IsAnyItemActive();") != std::string::npos && keys.find("if (!dragging && ImGui::IsKeyPressed(ImGuiKey_Escape, false))") != std::string::npos && keys.find("!shift && !dragging)") != std::string::npos, "c1 ui-1: Esc during a drag puts the value back instead of closing the tool; M / C / F wait for the drag to end");
         check(menu.find("\"MIX LAB\", \"M\"") != std::string::npos && menu.find("\"CHORD LAB\", \"C\"") != std::string::npos && menu.find("\"MASTER FX\", \"F\"") != std::string::npos, "c1 ui-1: View lists the tools with their keys");
         check(keys.find("ImGuiKey_P") == std::string::npos && keys.find("app.PitchSet(0.0f); app.SetStatus(\"PITCH 0.0%\")") == std::string::npos && keys.find("const bool opt = io.KeyAlt && !cmd;") != std::string::npos, "c1 ui-4: PITCH has no hidden keyboard mode (Option+arrows; Return always plays from the brick)");
-        check(head.find("ToggleButton(\"MASTER\"") == std::string::npos && head.find("if (app.ShownTab() != 1) {") != std::string::npos, "c1 ui-9: no MASTER button in the header, LAUNCH only on LIVE");
+        check(head.find("ToggleButton(\"MASTER\"") == std::string::npos && head.find("if ((parts & kHdrLaunch) && app.ShownTab() != 1) {") != std::string::npos, "c1 ui-9: no MASTER button in the header, LAUNCH only on LIVE");
+        {   // Pi stage E3: the touch layout is a second shell over the SAME panels (one code, two layouts)
+            const std::string ts = slurp("src/ui_desktop/TouchShell.cpp"), sh2 = slurp("src/ui_desktop/Shell.cpp"), mainSrc = slurp("src/main.cpp");
+            check(ts.find("p.seqPanel.Draw(app, layout)") != std::string::npos && ts.find("p.contextPanel.Draw(app") != std::string::npos && ts.find("p.chordLabPanel.Draw(app") != std::string::npos
+                  && ts.find("p.mixPanel.Draw(app, layout)") != std::string::npos && ts.find("p.bricksPanel.Draw(app, p.chainPanel, true)") != std::string::npos, "e3: the touch shell draws the same panels as the Mac shell");
+            check(ts.find("ShellFrameBegin(app);") != std::string::npos && sh2.find("ShellFrameBegin(app);") != std::string::npos && sh2.find("if (app.touchLayout) DrawTouchShellFrame(app, p, fonts);") != std::string::npos, "e3: both layouts share the per-frame work; one call picks the layout");
+            check(mainSrc.find("DrawAppFrame(app, shell, fonts)") != std::string::npos && mainSrc.find("a == \"--touch\"") != std::string::npos && mainSrc.find("layout=") != std::string::npos, "e3: --touch / --desktop and the remembered layout");
+            check(ts.find("\"ALL 12\", \"DRUMS\", \"MELODY\"") != std::string::npos, "e3: the step grid shows all 12 rows first (sem 2026-12-15), DRUMS / MELODY as big rows");
+        }
         AppState a;
         check(a.tool == AppState::Tool::None, "c1: no tool is open at start");
         a.ToggleTool(AppState::Tool::MixLab); a.ToggleTool(AppState::Tool::ChordLab);

@@ -907,11 +907,14 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
         return;
     }
     // C2: HARMONY and THE LOOP on the left, WHAT FITS in the middle, PLAY and under it the short SOUND column on the right
-    const float playW = std::clamp(W * 0.22f, 260.0f, 400.0f);
-    const float leftW = std::clamp((W - playW) * 0.57f, 480.0f, 900.0f);
-    const float midX = leftW + 20.0f, playX = W - playW, midW = std::max(280.0f, playX - 20.0f - midX);
+    // Narrow (the Pi touch layout, about 1000 points): WHAT FITS and PLAY + SOUND share the right column, a switch on top of it
+    // picks which one is shown (approved mockup pi_touch_v3, CHORDS).
+    const bool narrow = W < kNarrowW;
+    const float playW = narrow ? 0.0f : std::clamp(W * 0.22f, 260.0f, 400.0f);
+    const float leftW = narrow ? std::clamp(W * 0.55f, 480.0f, 900.0f) : std::clamp((W - playW) * 0.57f, 480.0f, 900.0f);
+    const float midX = leftW + 20.0f, playX = narrow ? midX : W - playW, midW = narrow ? W - midX : std::max(280.0f, playX - 20.0f - midX);
     dl->AddLine(ImVec2(o.x + midX - 10, o.y + top), ImVec2(o.x + midX - 10, o.y + H - 4), vis::kLine, 1.0f);
-    dl->AddLine(ImVec2(o.x + playX - 10, o.y + top), ImVec2(o.x + playX - 10, o.y + H - 4), vis::kLine, 1.0f);
+    if (!narrow) dl->AddLine(ImVec2(o.x + playX - 10, o.y + top), ImVec2(o.x + playX - 10, o.y + H - 4), vis::kLine, 1.0f);
 
     Track& jt = JamTrack(app);   // A BEFORE: the bank is off, so this is the scene's own chord track (shown, not edited)
     const std::vector<Blk> blocks = Blocks(jt);
@@ -1355,15 +1358,28 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
         } else dragRow_ = dragCol_ = -1;
     }
 
-    // ---- 3 WHAT FITS
-    DrawWhatFits(app, dl, ImVec2(o.x + midX, o.y + top + 4.0f), midW, H - top - 8.0f, jt, blocks, slot);
+    // ---- 3 WHAT FITS, 4 PLAY, 5 SOUND
+    float colTop = top + 4.0f;
+    bool showFits = true, showPlay = true;
+    if (narrow) {
+        ImGui::SetCursorScreenPos(ImVec2(o.x + midX, o.y + colTop));
+        static const char* const kRight[2] = {"WHAT FITS", "PLAY \xC2\xB7 SOUND"};
+        Segmented("##narrowRight", &narrowRight_, kRight, 2, 0.0f);
+        if (ImGui::IsItemHovered()) Hint("WHAT FITS: chords that fit the selected place of the loop. PLAY \xC2\xB7 SOUND: how the chords play (STACK, ARP, STRUM, RHYTHM) and the chord instrument.");
+        colTop += ImGui::GetFrameHeight() + 8.0f;
+        showFits = narrowRight_ == 0; showPlay = !showFits;
+    }
+    const float colW = narrow ? midW : playW;
+    if (showFits) DrawWhatFits(app, dl, ImVec2(o.x + midX, o.y + colTop), midW, H - colTop - 4.0f, jt, blocks, slot);
     const float soundH = soundColumn_ ? 112.0f : 0.0f;
-    const float playEnd = DrawPlay(app, dl, ImVec2(o.x + playX, o.y + top + 4.0f), playW - 2.0f, H - top - 8.0f - soundH, jt, blocks, slot);
-    if (soundColumn_) {   // 5 SOUND: the preset and six knobs of the chord instrument, under PLAY
-        const ImVec2 sa(o.x + playX, std::min(playEnd + 12.0f, o.y + H - soundH));
-        Text(dl, sa, vis::kTextDim, "SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f);
-        dl->AddLine(ImVec2(sa.x + TextW("SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f) + 8, sa.y + 7), ImVec2(sa.x + playW - 2.0f, sa.y + 7), vis::kLine, 1.0f);
-        if (soundColumn_(app, ImVec2(sa.x, sa.y + 22.0f), playW - 2.0f)) { soundView_ = true; app.seqCursorTrack = app.ChordTi(); }
+    if (showPlay) {
+        const float playEnd = DrawPlay(app, dl, ImVec2(o.x + playX, o.y + colTop), colW - 2.0f, H - colTop - 4.0f - soundH, jt, blocks, slot);
+        if (soundColumn_) {   // 5 SOUND: the preset and six knobs of the chord instrument, under PLAY
+            const ImVec2 sa(o.x + playX, std::min(playEnd + 12.0f, o.y + H - soundH));
+            Text(dl, sa, vis::kTextDim, "SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f);
+            dl->AddLine(ImVec2(sa.x + TextW("SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f) + 8, sa.y + 7), ImVec2(sa.x + colW - 2.0f, sa.y + 7), vis::kLine, 1.0f);
+            if (soundColumn_(app, ImVec2(sa.x, sa.y + 22.0f), colW - 2.0f)) { soundView_ = true; app.seqCursorTrack = app.ChordTi(); }
+        }
     }
 
     ImGui::PopFont();

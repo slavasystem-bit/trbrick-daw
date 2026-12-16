@@ -127,13 +127,18 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
     // ---- geometry: exactly 16 steps always fit; paging brings the rest ----
     const int gridSpb = ClampGrid(pat.stepsPerBeat);
     const int kPageSteps = PageStepsFor(gridSpb), kGroup = GroupStepsFor(gridSpb);
-    const float kLabelW = 152.0f, kCellGap = 2.0f, kGroupGap = 6.0f;
+    const float kLabelW = layout.labelW, kCellGap = 2.0f, kGroupGap = 6.0f;
     ImVec2 origin = ImGui::GetCursorPos();
     float innerW = ImGui::GetContentRegionAvail().x;
     float cellW = CellWidthFor(innerW, kLabelW, kCellGap, kGroupGap, kPageSteps, kGroup);
     cellW = std::max(10.0f, cellW);
     const float rowH = layout.rowH;
     const float rowsTop = origin.y + layout.headerH;
+    // the rows shown (all on the Mac; a page of them in the touch layout), in screen order
+    const int firstRow = std::clamp(layout.firstRow, 0, kNumTracks - 1);
+    const int numRows = layout.numRows < 0 ? kNumTracks - firstRow : std::clamp(layout.numRows, 1, kNumTracks - firstRow);
+    auto rowShown = [&](int row) { const int d = TrackDisplayPos(row); return d >= firstRow && d < firstRow + numRows; };
+    auto rowY = [&](int row) { return rowsTop + static_cast<float>(TrackDisplayPos(row) - firstRow) * rowH; };   // CHORD 2 (data track 11) is drawn right after CHORD
 
     int maxLen = pat.masterLength;
     for (int ti = 0; ti < kNumTracks; ++ti) {   // an own length on an own grid (format 23) is counted in the scene's steps here
@@ -214,11 +219,11 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         } else if (ImGui::IsWindowHovered() && !moveCandidate_) {
             for (int row = 0; row < kNumTracks && !gripPressed; ++row) {
                 const Track& t = app.StepTrack(pat, row);
-                if (t.type == TrackType::Drum) continue;
+                if (t.type == TrackType::Drum || !rowShown(row)) continue;
                 int trackLen = TrackLoopSteps(t, pat);
                 const RowGeom rg = rowGeom(t);
                 const float rGripW = std::min(gripW, rg.W() * 0.4f);
-                float y0 = win.y + rowsTop + TrackDisplayPos(row) * rowH - sy + 1.0f, y1 = y0 + rowH - 4.0f;
+                float y0 = win.y + rowY(row) - sy + 1.0f, y1 = y0 + rowH - 4.0f;
                 if (io.MousePos.y < y0 || io.MousePos.y > y1) continue;
                 for (int c = 0; c < rg.Count(); ++c) {
                     int col = rg.First() + c;
@@ -245,9 +250,10 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
     const bool cellsLocked = gripPressed || resizing_;
 
     for (int row = 0; row < kNumTracks; ++row) {
+        if (!rowShown(row)) continue;
         Track& t = app.StepTrack(pat, row);
         auto& mt = app.EditMixer().tracks[row];
-        float ry = rowsTop + TrackDisplayPos(row) * rowH;   // CHORD 2 (data track 11) is drawn right after CHORD
+        float ry = rowY(row);
         // v44.38: on a brick M and S are WHO PLAYS (one mute for everything); on a live scene the flags of the scene
         const bool onBrick = app.BrickOfSlot(app.project.currentPattern) >= 0;
         const bool rowMuted = onBrick ? app.TrackIsMuted(row) : mt.mute;
@@ -264,8 +270,8 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         // ---- label: type bar + name (click selects) + M + S ------------
         // DECKS squeezes the rows (the deck strip comes out of them): the M / S buttons then take the whole row so their letter still fits
         const bool tight = rowH < 18.0f;
-        const float btnW = 22.0f, btnH = tight ? rowH - 1.0f : rowH - 6.0f, btnY = tight ? 0.0f : 3.0f;
-        float nameW = kLabelW - btnW * 2 - 10.0f;
+        const float btnW = layout.msW, btnH = tight ? rowH - 1.0f : rowH - 6.0f, btnY = tight ? 0.0f : 3.0f;
+        float nameW = kLabelW - btnW * 2 - 6.0f - layout.msGap;
         ImGui::SetCursorPos(ImVec2(origin.x, ry));
         if (ImGui::InvisibleButton("##name", ImVec2(nameW, rowH - 1.0f))) {
             app.seqCursorTrack = row;
@@ -327,7 +333,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::SetCursorPos(ImVec2(origin.x + nameW + 2.0f, ry + btnY));
         if (ToggleButton("M", rowMuted, ImVec2(btnW, btnH), ToggleRed())) ToggleTrackMute(app, row);
         if (ImGui::IsItemHovered()) Hint(onBrick ? "M: this instrument is off in this brick - the same switch as its bar in WHO PLAYS." : "M: mute this instrument in this scene.");
-        ImGui::SetCursorPos(ImVec2(origin.x + nameW + 2.0f + btnW + 4.0f, ry + btnY));
+        ImGui::SetCursorPos(ImVec2(origin.x + nameW + 2.0f + btnW + layout.msGap, ry + btnY));
         if (ToggleButton("S", rowSolo, ImVec2(btnW, btnH))) ToggleTrackSolo(app, row);
         if (ImGui::IsItemHovered()) Hint(onBrick ? "S: only this instrument plays in this brick (all the others go off in WHO PLAYS). Press again to bring back what was playing." : "S: solo this instrument in this scene.");
         ImGui::PopStyleVar();
@@ -468,7 +474,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
     // REC MIDI count-in: 4 3 2 1 big over the grid (the app has no metronome; the Launchkey screen counts too)
     if (const int left = app.CountInLeft(); left > 0) {
         const float sy = ImGui::GetScrollY();
-        const ImVec2 g0(win.x + origin.x + kLabelW, win.y + rowsTop - sy), g1(win.x + origin.x + innerW, win.y + rowsTop - sy + kNumTracks * rowH);
+        const ImVec2 g0(win.x + origin.x + kLabelW, win.y + rowsTop - sy), g1(win.x + origin.x + innerW, win.y + rowsTop - sy + numRows * rowH);
         char d[4]; std::snprintf(d, sizeof d, "%d", left);
         const float fs = std::min(140.0f, (g1.y - g0.y) * 0.8f);
         const ImVec2 tsz = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0.0f, d);
@@ -478,7 +484,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
     }
 
     // ---- footer hint ------------------------------------------------------
-    ImGui::SetCursorPos(ImVec2(origin.x, rowsTop + kNumTracks * rowH + 4.0f));
+    ImGui::SetCursorPos(ImVec2(origin.x, rowsTop + numRows * rowH + 4.0f));
     if (app.CurrentPatternIsEmpty()) {   // v44.12: an empty scene offers a ready groove in place of the hint (the line keeps its height)
         if (MiniButton("STARTER GROOVE")) app.LoadStarterGroove();
         if (ImGui::IsItemHovered()) Hint("A slow, warm beat at 72 BPM to start from. Change anything.");
@@ -486,7 +492,7 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::TextDisabled("or click the squares to place hits  -  Space plays");
     } else {   // C5: the gestures are in the info line while the mouse is over the grid (no permanent sentence under it)
         const float sy = ImGui::GetScrollY();
-        AreaHint(ImVec2(win.x + origin.x, win.y + rowsTop - sy), ImVec2(win.x + ImGui::GetWindowWidth(), win.y + rowsTop - sy + kNumTracks * rowH),
+        AreaHint(ImVec2(win.x + origin.x, win.y + rowsTop - sy), ImVec2(win.x + ImGui::GetWindowWidth(), win.y + rowsTop - sy + numRows * rowH),
                  "Steps: click / drag = paint  -  drag a lit step = move (%s copies)  -  drag a note's right edge = length  -  right-click = options", interaction::OptionName());
         ImGui::Dummy(ImVec2(1.0f, ImGui::GetTextLineHeight()));   // the line keeps its height (nothing below moves)
     }
