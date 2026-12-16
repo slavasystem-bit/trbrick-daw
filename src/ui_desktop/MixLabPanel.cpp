@@ -305,6 +305,39 @@ void MixLabPanel::Draw(AppState& app, float width, float /*height*/) {
     }
     const float gap = 8.0f;
     const float topH = ImGui::GetContentRegionAvail().y;
+    narrow_ = width < kNarrowW;
+    if (narrow_) {   // E3 (Pi touch): the map gets the whole height (12 readable rows); the four boxes share the right column, one at a time
+        const float rW = std::clamp(width * 0.46f, 420.0f, 520.0f);
+        const float lW = width - rW - gap - 12.0f;
+        ImGui::BeginChild("MixMap", ImVec2(lW, topH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        DrawMap(app, lW, topH);
+        ImGui::EndChild();
+        ImGui::SameLine(0, gap);
+        ImGui::BeginGroup();
+        static const char* const kPages[4] = {"FIXES", "BALANCE", "WHO KEEPS", "CHANNEL"};
+        Segmented("##mixNarrow", &narrowPage_, kPages, 4, (rW - 12.0f) / 4.0f);
+        if (ImGui::IsItemHovered()) Hint("FIXES: the overlaps found and what to turn. BALANCE: the tonal balance of the whole mix. WHO KEEPS: who keeps the space when two collide. CHANNEL: level, pan and EQ of one instrument (tap a name on the map).");
+        const float boxH = ImGui::GetContentRegionAvail().y;
+        if (narrowPage_ == 0) {
+            const float abH = 112.0f;
+            ImGui::BeginChild("MixCards", ImVec2(rW, boxH - abH - gap), ImGuiChildFlags_Borders);
+            DrawCards(app, rW, boxH - abH - gap);
+            ImGui::EndChild();
+            ImGui::BeginChild("MixAB", ImVec2(rW, abH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            DrawAB(app, rW, abH);
+            ImGui::EndChild();
+        } else {
+            static const char* const kIds[4] = {"", "MixBal", "MixPrio", "MixChan"};
+            ImGui::BeginChild(kIds[narrowPage_], ImVec2(rW, boxH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            if (narrowPage_ == 1) DrawBalance(app, rW, boxH);
+            else if (narrowPage_ == 2) DrawPriority(app, rW, boxH);
+            else DrawChannel(app, rW, boxH);
+            ImGui::EndChild();
+        }
+        ImGui::EndGroup();
+        ImGui::PopFont();
+        return;
+    }
     const float rightW = std::clamp(width * 0.30f, 340.0f, 520.0f);
     const float leftW = width - rightW - gap - 12.0f;
     const float mapH = std::max(230.0f, topH * 0.62f);
@@ -353,7 +386,7 @@ void MixLabPanel::DrawMap(AppState& app, float w, float h) {
     const float nameW = 74.0f, padR = 14.0f;
     const float x0 = wp.x + nameW + 6.0f, x1 = wp.x + w - padR;
     const float plotY0 = wp.y + 26.0f;
-    const float rowH = std::clamp((h - 26.0f - 24.0f) * 0.40f / kNumTracks, 11.0f, 20.0f);
+    const float rowH = std::clamp((h - 26.0f - 24.0f) * (narrow_ ? 0.55f : 0.40f) / kNumTracks, narrow_ ? 16.0f : 11.0f, 20.0f);   // narrow (touch): bigger name rows
     const float stripsH = rowH * kNumTracks;
     const float plotY1 = wp.y + h - stripsH - 44.0f;
     const float pw = x1 - x0, ph = plotY1 - plotY0;
@@ -428,7 +461,7 @@ void MixLabPanel::DrawMap(AppState& app, float w, float h) {
         } else if (!sp.present[static_cast<size_t>(t)]) dl->AddText(ImVec2(x0 + 8.0f, ry + (rowH - 13.0f) * 0.5f), IM_COL32(110, 114, 130, 255), "silent in this scene");
         ImGui::SetCursorScreenPos(ImVec2(wp.x + 4.0f, ry));
         ImGui::PushID(100 + t);
-        if (ImGui::InvisibleButton("##sel", ImVec2(nameW + 2.0f, rowH)) && sp.present[static_cast<size_t>(t)]) chan_ = t;
+        if (ImGui::InvisibleButton("##sel", ImVec2(nameW + 2.0f, rowH)) && sp.present[static_cast<size_t>(t)]) { chan_ = t; if (narrow_) narrowPage_ = 3; }   // narrow: show it
         if (ImGui::IsItemHovered() && sp.present[static_cast<size_t>(t)]) Hint("Click to edit %s in CHANNEL (level, pan, EQ).", MixTrackName(t));
         ImGui::PopID();
         if (chan_ == t) dl->AddRect(ImVec2(wp.x + 4.0f, ry), ImVec2(x1, ry + rowH), ColorAlpha(c, 190), 2.0f);

@@ -105,11 +105,14 @@ int main(int argc, char** argv) {
     bool kitFolderExplicit = false;
     bool projectExplicit = false;
     bool fullscreen = false;   // --fullscreen: the whole screen, no window frame (the Raspberry Pi's touch display, tools/pi/)
+    int layoutArg = -1;        // --touch / --desktop: the layout for this run (else the one remembered in ui_settings.cfg)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--project" && i + 1 < argc) { projectPath = argv[++i]; projectExplicit = true; }
         else if (a == "--kit" && i + 1 < argc) { kitFolder = argv[++i]; kitFolderExplicit = true; }
         else if (a == "--fullscreen") fullscreen = true;
+        else if (a == "--touch") layoutArg = 1;
+        else if (a == "--desktop") layoutArg = 0;
     }
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
@@ -218,8 +221,10 @@ int main(int argc, char** argv) {
             if (line.rfind("decks=", 0) == 0) app.liveDecks = std::atoi(line.c_str() + 6) != 0;   // LIVE, VIEW: ONE | DECKS
             if (line.rfind("audiobuf=", 0) == 0) app.audioBufferChoice = audiosettings::ValidBuffer(std::atoi(line.c_str() + 9));   // N1: Settings > Audio
             if (line.rfind("audioout=", 0) == 0) app.audioOutputChoice = line.substr(9);
+            if (line.rfind("layout=", 0) == 0) app.touchLayout = line.substr(7) == "touch";   // E3: View > Touch Layout
         }
     }
+    if (layoutArg >= 0) app.touchLayout = layoutArg == 1;
     // v44.8: the very first launch of this version starts with the instrument block folded and the starter groove in scene 1
     // (a blank project only); the choice is remembered in ui_settings.cfg.
     const bool firstRunSettings = !hasDetailSetting;
@@ -234,6 +239,7 @@ int main(int argc, char** argv) {
     }
     std::string savedProject = lastProject;   // differs on the first frame when the setting is missing or stale, so it gets written
     int savedZoomIdx = app.uiZoomIdx;
+    bool savedTouch = app.touchLayout;
     bool savedDetail = app.detailOpen;
     bool savedNextBar = app.quantizeSwitches;
     bool savedClickOpens = app.clickOpens;
@@ -241,7 +247,7 @@ int main(int argc, char** argv) {
     std::string savedAudioOut = app.audioOutputChoice;
     auto writeUiSettings = [&]() {
         std::ofstream cf("ui_settings.cfg", std::ios::trunc);
-        cf << "zoom=" << app.uiZoomIdx << "\ndetail=" << (app.detailOpen ? 1 : 0) << "\nnextbar=" << (app.quantizeSwitches ? 1 : 0) << "\npitchrange=" << (app.pitchRange16 ? 16 : 8) << "\nclickopen=" << (app.clickOpens ? 1 : 0) << "\ndecks=" << (app.liveDecks ? 1 : 0) << "\naudiobuf=" << app.audioBufferChoice << "\naudioout=" << app.audioOutputChoice << "\nlastproject=" << app.projectPath << "\n";
+        cf << "zoom=" << app.uiZoomIdx << "\ndetail=" << (app.detailOpen ? 1 : 0) << "\nnextbar=" << (app.quantizeSwitches ? 1 : 0) << "\npitchrange=" << (app.pitchRange16 ? 16 : 8) << "\nclickopen=" << (app.clickOpens ? 1 : 0) << "\ndecks=" << (app.liveDecks ? 1 : 0) << "\naudiobuf=" << app.audioBufferChoice << "\naudioout=" << app.audioOutputChoice << "\nlayout=" << (app.touchLayout ? "touch" : "desktop") << "\nlastproject=" << app.projectPath << "\n";
     };
     if (firstRunSettings) writeUiSettings();
     float uiZoom = 1.0f;   // layout zoom of the previous frame (mouse positions are divided by it)
@@ -622,7 +628,9 @@ int main(int argc, char** argv) {
             SDL_GetWindowSize(window, &ww, &wh);
             {   // interface zoom: AUTO only ever shrinks, to keep every block on a small window
                 float z = AppState::kUiZoomValues[std::clamp(app.uiZoomIdx, 0, AppState::kNumUiZoom - 1)];
-                if (z <= 0.0f) z = std::clamp(std::min(ww / 1440.0f, wh / 880.0f), 0.55f, 1.0f);   // v44.45: the header needs 1440 points (at 1400 the UNDO field was cut)
+                if (z <= 0.0f && app.touchLayout)   // E3: the touch layout is drawn for 1024 x 576 points: AUTO enlarges it to the screen (125 % on 1280 x 720)
+                    z = std::clamp(std::min(ww / AppState::kTouchW, wh / AppState::kTouchH), 0.75f, 2.0f);
+                else if (z <= 0.0f) z = std::clamp(std::min(ww / 1440.0f, wh / 880.0f), 0.55f, 1.0f);   // v44.45: the header needs 1440 points (at 1400 the UNDO field was cut)
                 uiZoom = z;
                 io.DisplaySize = ImVec2(ww / uiZoom, wh / uiZoom);
             }
@@ -638,7 +646,7 @@ int main(int argc, char** argv) {
             }
         }
         ImGui::NewFrame();
-        DrawShellFrame(app, shell, fonts);
+        DrawAppFrame(app, shell, fonts);   // the Mac layout or the touch layout (E3)
 
         ImGui::Render();
         if (uiTarget) {
@@ -673,7 +681,8 @@ int main(int argc, char** argv) {
         }
         if (app.audioOutputsWanted) { app.audioOutputsWanted = false; refreshAudioOutputs(); }
         if (app.uiZoomIdx != savedZoomIdx || app.detailOpen != savedDetail || app.quantizeSwitches != savedNextBar || app.clickOpens != savedClickOpens || app.projectPath != savedProject
-            || app.audioBufferChoice != savedAudioBuf || app.audioOutputChoice != savedAudioOut) {
+            || app.audioBufferChoice != savedAudioBuf || app.audioOutputChoice != savedAudioOut || app.touchLayout != savedTouch) {
+            savedTouch = app.touchLayout;
             savedAudioBuf = app.audioBufferChoice;
             savedAudioOut = app.audioOutputChoice;
             savedNextBar = app.quantizeSwitches;

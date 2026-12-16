@@ -47,6 +47,9 @@ private:
     MixLab lab_;
     SidechainPanel sidechain_;
     int view_ = 0;                   // 0 FREQUENCIES, 1 SIDECHAIN
+    static constexpr float kNarrowW = 1150.0f;   // narrower than this (the Pi touch layout): the map takes the full height, one box at a time on the right
+    bool narrow_ = false;
+    int narrowPage_ = 0;             // narrow: 0 FIXES, 1 BALANCE, 2 ORDER (who keeps the space), 3 CHANNEL
     MixSpectra cur_, base_;          // cur_ = the latest analysis of the live state, base_ = before any fix
     MixReport curRep_, baseRep_;
     bool haveCur_ = false, haveBase_ = false;

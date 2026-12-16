@@ -60,6 +60,21 @@ void BottomPanel::Draw(AppState& app) {
     ImGui::PopID();
 }
 
+void BottomPanel::DrawStacked(AppState& app) {
+    ImGui::PushID("BottomPanel");   // the same ids as Draw
+    {
+        SceneLock lock(app.sequencer.PatternMutex(), "RANDOM / LIVE ROWS");
+        DrawRandomKit(app);
+        ImGui::Dummy(ImVec2(1, 4));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y), vis::kLine, 1.0f);
+        ImGui::Dummy(ImVec2(1, 6));
+        DrawLive(app);
+    }
+    DrawBrowsers(app);
+    ImGui::PopID();
+}
+
 // v44.26: the kit browser (and the audition) belong to every screen that has a KIT picker, not only to LIVE: the SOUND view of a drum
 // on TRACK asks for it with app.kitBrowserRequest too. Called once per frame by whichever screen is shown.
 void BottomPanel::DrawBrowsers(AppState& app) {

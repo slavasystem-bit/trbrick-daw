@@ -26,6 +26,7 @@ public:
     // C2 part 3: the short SOUND column under PLAY (main passes the context panel); returns true for ALL KNOBS...
     void SetSoundColumn(std::function<bool(AppState&, ImVec2, float)> f) { soundColumn_ = std::move(f); }   // the panel is not shown: stops a chord that is being auditioned
 
+    void ShowNarrowPlay() { narrowRight_ = 1; }   // E3: the Launchkey ARP brings PLAY Â· SOUND up in the narrow (touch) layout
 private:
     struct Blk { int start = 0, len = 1; };
 
@@ -70,6 +71,8 @@ private:
     int selBlock_ = -1;
     int srcMask_ = 1;                    // bit 0 BASS, bit 1 SYNTH 2, bit 2 SYNTH 3
     LabMelody mel_;                      // the notes under the place WHAT FITS is about
+    static constexpr float kNarrowW = 1150.0f;   // narrower than this (the Pi touch layout): WHAT FITS | PLAY share one column
+    int narrowRight_ = 0;                // narrow: 0 = WHAT FITS, 1 = PLAY + SOUND in the right column
     bool soundView_ = false;             // ALL KNOBS...: the whole chord instrument in the place of the lab (BACK TO THE JAM returns)
     int adviceMode_ = 0;                 // C2: BEST / SMOOTH / MORE TENSION / NEW COLOUR
     int stepPaint_ = -1;                 // PLAY STEPS: while a drag paints, 1 = notes, 0 = rests

@@ -19,6 +19,8 @@ public:
     static bool AnyCaptureActive(AppState& app);
     // "Cmd+" on macOS, "Ctrl+" elsewhere: the prefix of the shortcut texts shown in the menus.
     static const char* CmdPrefix();
+    // E3: the touch layout's MENU tab draws the same menus big, for a finger (font, item height, room).
+    void SetTouch(bool on) { touch_ = on; }
 
 private:
     void DrawVersionsDialog(AppState& app);
@@ -26,6 +28,7 @@ private:
     void DrawAudioDialog(AppState& app);
     void DrawMidiMapDialog(AppState& app);   // MIDI LEARN: Settings > MIDI Map... (the approved mockup midi_learn)
 
+    bool touch_ = false;
     bool openVersions_ = false, openBeats_ = false, openAudio_ = false, openMidiMap_ = false;
     int midiMapLayer_ = 0;                   // the page the table shows: knob pages 0-1, then pad pages
     bool midiResetArmed_ = false;            // RESET ALL asks for a second click

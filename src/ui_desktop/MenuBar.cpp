@@ -48,9 +48,10 @@ bool MenuBar::AnyCaptureActive(AppState& app) {
 
 void MenuBar::Draw(AppState& app) {
     using DA = AppState::DocAction;
-    ImGui::PushFont(nullptr, 14.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 4));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 5));
+    ImGui::PushFont(nullptr, touch_ ? 21.0f : 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, touch_ ? ImVec2(22, 12) : ImVec2(8, 4));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, touch_ ? ImVec2(18, 18) : ImVec2(8, 5));   // touch: menu rows a finger high
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, touch_ ? ImVec2(16, 12) : ImGui::GetStyle().WindowPadding);
     if (ImGui::BeginMenuBar()) {
         const bool untitled = app.IsUntitled();
         const bool cap = AnyCaptureActive(app);
@@ -153,6 +154,8 @@ void MenuBar::Draw(AppState& app) {
             if (Item("CHORD LAB", "C", "Jam with chords over the running scene (on LIVE) or over the open brick (on TRACK).", true, app.ToolOpen(AppState::Tool::ChordLab))) app.ToggleTool(AppState::Tool::ChordLab);
             if (Item("MASTER FX", "F", "Project-wide delay / reverb / distortion / sidechain and the master chain.", true, app.ToolOpen(AppState::Tool::MasterFx))) app.ToggleTool(AppState::Tool::MasterFx);
             ImGui::Separator();
+            if (Item("Touch Layout", nullptr, "The layout of the 7-inch touch screen: big buttons, six tabs at the bottom (LIVE, SOUND, CHORDS, MIX, TRACK, MENU). Its MENU tab switches back.", true, app.touchLayout))
+                app.touchLayout = !app.touchLayout;
             if (ImGui::BeginMenu("Interface Size")) {
                 for (int z = 0; z < AppState::kNumUiZoom; ++z) {
                     char zl[24];
@@ -196,7 +199,7 @@ void MenuBar::Draw(AppState& app) {
         }
         ImGui::EndMenuBar();
     }
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
     ImGui::PopFont();
 
     // The dialogs open from here, outside the menus, so their popup ids are the shell's own.
