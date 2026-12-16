@@ -665,6 +665,19 @@ int main(int argc, char** argv) {
             touchkbd::Draw();
         }
         ImGui::Render();
+        {   // Sharp text at a zoom that is not a whole number (the Pi's 125 %): ImGui bakes the glyphs at the real pixel density, but places
+            // them on whole LOGICAL points, which land between real pixels and get smeared by the texture filter. Every vertex that samples
+            // a texture (glyphs, pictures) is moved to the nearest real pixel; a glyph keeps its exact size (its width is whole pixels).
+            // Plain shapes (the white pixel) keep their place, so their soft edges stay as they are.
+            const float px = (uiTarget ? static_cast<float>(uiScale) : 1.0f) * uiZoom;
+            if (std::fabs(px - std::round(px)) > 0.01f) {
+                const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+                ImDrawData* dd = ImGui::GetDrawData();
+                for (ImDrawList* list : dd->CmdLists)
+                    for (ImDrawVert& v : list->VtxBuffer)
+                        if (v.uv.x != white.x || v.uv.y != white.y) { v.pos.x = std::round(v.pos.x * px) / px; v.pos.y = std::round(v.pos.y * px) / px; }
+            }
+        }
         if (uiTarget) {
             SDL_SetRenderTarget(sdlRenderer, uiTarget);
             SDL_SetRenderDrawColor(sdlRenderer, 21, 22, 28, 255);
