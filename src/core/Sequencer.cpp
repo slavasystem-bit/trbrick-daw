@@ -33,6 +33,8 @@ void Sequencer::Init(AudioEngine* engine, Project* project) {
 
 void Sequencer::Play() {
     SceneLock lock(patternMutex_, "Sequencer::Play");
+    for (int l = 0; l < kNumChordTracks; ++l)   // FREE PLAY chords end: the loop takes over the chord tracks
+        if (Lane(l).perfFree) { engine_->ChordNoteOff(l); Lane(l).ResetNotes(); }
     playing_ = true;
     globalTick_ = 0;
     for (ChordLane& L : cl_) L.baseTick = 0;
@@ -275,6 +277,104 @@ void Sequencer::PerfEmit(int lane) {
     if (lo > L.perf.span + 1.0) { L.perfOn = false; L.perfHit.store(-1, std::memory_order_relaxed); }   // every release is out
 }
 
+void Sequencer::PerfBegin(int lane, const ChordPlay& cpl, int stepsPerBeat, const int8_t* notes, int count, double span, float velocity, double start) {
+    ChordLane& L = Lane(lane);
+    L.noteOffScheduled = false;
+    L.heldCount = 0;
+    ChordPerf& c = L.perf;
+    c.play = cpl;
+    ChordPlay one = cpl; one.octaves = 1;   // the chord as voiced (SMOOTH VOICES), without the OCTAVES copies: the chord "before" next time
+    int8_t base[kMaxChordVoices];
+    const int baseN = ChordPerfVoice(notes, count, one, L.perfPrev.data(), L.perfPrevCount, base);
+    ChordPlay dbl = cpl; dbl.smooth = false;
+    c.count = ChordPerfVoice(base, baseN, dbl, nullptr, 0, c.notes.data());
+    L.perfPrevCount = baseN;
+    for (int k = 0; k < baseN; ++k) L.perfPrev[static_cast<size_t>(k)] = base[k];
+    c.span = span;
+    c.rate = ChordPerfRateSteps(cpl, stepsPerBeat);
+    c.velocity = velocity;
+    c.strike = L.perfStrikes++;
+    L.perfOn = true;
+    L.perfTick = 0;
+    L.perfStart = std::clamp(start, 0.0, 0.999);
+    PerfEmit(lane);
+}
+
+void Sequencer::DropPendingChordVoices(int lane) {
+    for (size_t i = 0; i < pendingRatchets_.size(); ) {   // erase never allocates
+        const RatchetEvent& e = pendingRatchets_[i];
+        if (e.isChordVoice && e.chordLane == lane) pendingRatchets_.erase(pendingRatchets_.begin() + static_cast<long>(i));
+        else ++i;
+    }
+}
+
+// FREE PLAY (sem 2026-12-15): with the transport stopped, a chord key plays the edited scene's PLAY layer at once, on its own clock.
+// The chord lasts while the key is held (its span is "endless": ~1e6 steps, about a day at 120 BPM), so ARP / RHYTHM run on and STRUM /
+// STACK hold until the key goes up; then everything lets go at once (FreeChordOff).
+bool Sequencer::FreeChordOn(const int8_t* notes, int count, float velocity, int lane) {
+    CheckSceneLock("FreeChordOn");
+    if (playing_.load() || !project_ || !engine_ || count <= 0) return false;
+    const Pattern& p = project_->patterns[static_cast<size_t>(PlayPatternIndex())];
+    const ChordPlay& cpl = ChordPlayOf(p, lane);
+    if (cpl.IsDefault() || ChordPlayIsHeldStack(cpl)) return false;
+    ChordLane& L = Lane(lane);
+    if (L.perfFree) { DropPendingChordVoices(lane); PerfStop(lane, 0.0); }   // a new key while one is held: the new chord takes over now
+    if (!Lane(1 - (lane == 1 ? 1 : 0)).perfFree) freeSamples_ = 0.0;   // the clock starts at the key press (unless the other chord track runs on it)
+    const double stepLen = std::max(1.0, SamplesPerStep(engine_->SampleRate()));
+    const double start = std::clamp(freeSamples_ / stepLen, 0.0, 0.999);
+    L.perfFree = true;
+    PerfBegin(lane, cpl, p.stepsPerBeat, notes, count, 1.0e6, velocity, start);
+    return true;
+}
+
+void Sequencer::FreeChordOff(int lane) {
+    CheckSceneLock("FreeChordOff");
+    ChordLane& L = Lane(lane);
+    if (!L.perfFree) return;
+    DropPendingChordVoices(lane);
+    PerfStop(lane, 0.0);   // fires at once: every voice of the lane lets go
+    L.perfFree = false;
+}
+
+void Sequencer::RenderFree(float* out, int numFrames, int sampleRate) {
+    auto fireDue = [&](double stepLen) {
+        for (size_t i = 0; i < pendingRatchets_.size(); ) {
+            const RatchetEvent ev = pendingRatchets_[i];
+            if (static_cast<double>(ev.fraction) * stepLen <= freeSamples_ + 0.5) {
+                pendingRatchets_.erase(pendingRatchets_.begin() + static_cast<long>(i));
+                if (!(ev.isChordVoice && ev.chordOn && !Lane(ev.chordLane).perfFree)) FireRatchetEvent(ev);   // never a start after a let-go
+            } else {
+                ++i;
+            }
+        }
+    };
+    int done = 0;
+    while (done < numFrames) {
+        const double stepLen = std::max(1.0, SamplesPerStep(sampleRate));
+        fireDue(stepLen);   // a key pressed between two callbacks: its first hit sounds at the start of this one
+        double next = stepLen;
+        for (const auto& ev : pendingRatchets_) {
+            const double t = static_cast<double>(ev.fraction) * stepLen;
+            if (t > freeSamples_ && t < next) next = t;
+        }
+        const int chunk = std::min(numFrames - done, std::max(1, static_cast<int>(std::ceil(next - freeSamples_))));
+        UpdateAutomation(sampleRate);
+        engine_->Render(out + static_cast<size_t>(done) * 2, chunk, SamplesPerSixteenth(sampleRate));
+        done += chunk;
+        freeSamples_ += chunk;
+        fireDue(stepLen);
+        if (freeSamples_ >= stepLen - 0.5) {
+            freeSamples_ = std::max(0.0, freeSamples_ - stepLen);
+            for (int l = 0; l < kNumChordTracks; ++l) {
+                ChordLane& L = Lane(l);
+                if (!L.perfFree) continue;
+                PerfEmit(l);
+                if (!L.perfOn) L.perfFree = false;
+            }
+        }
+    }
+}
+
 // One chord starts: the plain way (one stack, held for lenSteps, ratchets, ties), or performed through the scene's PLAY layer.
 void Sequencer::StartChord(const Pattern& p, int lane, std::array<int8_t, 6> cNotes, int cCount, int lenSteps, float velocity, double off, int ratchet, bool slideFirst) {
     ChordLane& L = Lane(lane);
@@ -296,25 +396,7 @@ void Sequencer::StartChord(const Pattern& p, int lane, std::array<int8_t, 6> cNo
     } else if (!cpl.IsDefault()) {
         // C2: the PLAY layer performs the chord over its length (ratchets are not used: RHYTHM is the way to re-strike)
         if (L.noteOffScheduled || L.heldCount > 0 || L.perfOn) PerfStop(lane, off);
-        L.noteOffScheduled = false;
-        L.heldCount = 0;
-        ChordPerf& c = L.perf;
-        c.play = cpl;
-        ChordPlay one = cpl; one.octaves = 1;   // the chord as voiced (SMOOTH VOICES), without the OCTAVES copies: the chord "before" next time
-        int8_t base[kMaxChordVoices];
-        const int baseN = ChordPerfVoice(cNotes.data(), cCount, one, L.perfPrev.data(), L.perfPrevCount, base);
-        ChordPlay dbl = cpl; dbl.smooth = false;
-        c.count = ChordPerfVoice(base, baseN, dbl, nullptr, 0, c.notes.data());
-        L.perfPrevCount = baseN;
-        for (int k = 0; k < baseN; ++k) L.perfPrev[static_cast<size_t>(k)] = base[k];
-        c.span = std::max(1, lenSteps);
-        c.rate = ChordPerfRateSteps(cpl, p.stepsPerBeat);
-        c.velocity = velocity;
-        c.strike = L.perfStrikes++;
-        L.perfOn = true;
-        L.perfTick = 0;
-        L.perfStart = std::clamp(off, 0.0, 0.999);
-        PerfEmit(lane);
+        PerfBegin(lane, cpl, p.stepsPerBeat, cNotes.data(), cCount, std::max(1, lenSteps), velocity, off);
         return;
     }
     if (L.perfOn) PerfStop(lane, off);   // back to the plain chord: the performed one lets go first
@@ -1266,6 +1348,9 @@ void Sequencer::RenderAndAdvance(float* out, int numFrames, int sampleRate) {
 
     if (!playing_) {
         ApplyRepeaterRequest(true);
+        bool freeOn = !pendingRatchets_.empty();
+        for (const ChordLane& L : cl_) freeOn = freeOn || L.perfFree;
+        if (freeOn) { RenderFree(out, numFrames, sampleRate); return; }
         UpdateAutomation(sampleRate);
         engine_->Render(out, numFrames, SamplesPerSixteenth(sampleRate));
         return;

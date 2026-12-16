@@ -25,9 +25,11 @@ public:
             t.drum.keyRoot = app.project.randomizerKeyRoot;
             t.drumVariant = TrackSampleVariant(tr);
         }
-        if (IsChordTrackIndex(t.track) && app.sequencer.IsPlaying()) {   // the played scene's PLAY layer (STACK held = auditioned, as before); CHORD 2 its own
+        if (IsChordTrackIndex(t.track)) {   // the played scene's PLAY layer (STACK held = auditioned, as before); CHORD 2 its own
             const ChordPlay& cp = ChordPlayOf(app.project.patterns[static_cast<size_t>(std::clamp(app.sequencer.PlayPatternIndex(), 0, kNumPatterns - 1))], ChordLaneOfTrack(t.track));
-            t.chordViaPlay = !cp.IsDefault() && !ChordPlayIsHeldStack(cp);
+            const bool performed = !cp.IsDefault() && !ChordPlayIsHeldStack(cp);
+            if (app.sequencer.IsPlaying()) t.chordViaPlay = performed;   // in time with the loop
+            else t.chordFree = performed;                                // stopped: FREE PLAY while the key is held
         }
         return t;
     }

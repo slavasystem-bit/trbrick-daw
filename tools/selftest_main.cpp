@@ -9993,7 +9993,68 @@ int main(int argc, char** argv) {
         }
         {   // the Launchkey Arp mockup: while the loop plays ARP (or STRUM / RHYTHM), a chord key goes through PLAY, in time
             app.CurrentPattern().chordPlay.mode = static_cast<uint8_t>(ChordPlayMode::Arp);
-            check(!kb.Build(app).chordViaPlay, "midi-keys: stopped, a chord key is only heard (no PLAY without the loop)");
+            check(!kb.Build(app).chordViaPlay && kb.Build(app).chordFree, "midi-keys: stopped, an ARP scene makes the chord keys FREE PLAY (not queued into the loop)");
+            {   // sem 2026-12-15: FREE PLAY, the PLAY modes from the keys with the transport stopped, on their own clock while the key is held
+                std::vector<float> sb(512 * 2);
+                auto run = [&](int blocks) { double e = 0; for (int i = 0; i < blocks; ++i) { app.sequencer.RenderAndAdvance(sb.data(), 512, kSampleRate); for (float v : sb) e += std::fabs(v); } return e; };
+                run(200);   // tails die
+                keys.SetSequencer(&app.sequencer);
+                keys.SetTarget(kb.Build(app));
+                app.engine.Capture().Start();
+                keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);
+                check(app.sequencer.FreeChordActive(0) && keys.HeldCount() == 1, "free-play: a chord key with the transport stopped starts the ARP at once, held");
+                const size_t first = app.engine.Capture().Events().size();
+                check(first >= 1, "free-play: the first arp note sounds on the key press (no wait for a beat)");
+                const double e1 = run(kSampleRate * 2 / 512);   // two seconds
+                int notes = 0; double lastT = -1.0; bool rising = true;
+                for (const auto& ev : app.engine.Capture().Events()) if (ev.isChord && ev.chordLane == 0) { ++notes; rising = rising && ev.timeSeconds >= lastT; lastT = ev.timeSeconds; }
+                const float bpm = app.CurrentPattern().bpm;
+                const double rateSec = ChordPerfRateSteps(app.CurrentPattern().chordPlay, app.CurrentPattern().stepsPerBeat) * 60.0 / bpm / ClampGrid(app.CurrentPattern().stepsPerBeat);
+                const int expect = static_cast<int>(2.0 / rateSec);
+                check(e1 > 1.0 && rising && notes >= expect - 1 && notes <= expect + 2, "free-play: the arp runs on its own clock at the scene's tempo while the key is held (" + std::to_string(notes) + " notes, ~" + std::to_string(expect) + " expected)");
+                check(!app.sequencer.IsPlaying(), "free-play: the transport stays stopped");
+                keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);
+                check(!app.sequencer.FreeChordActive(0) && keys.HeldCount() == 0, "free-play: the key up ends the free chord");
+                const size_t afterUp = app.engine.Capture().Events().size();
+                run(kSampleRate * 3 / 512);
+                check(app.engine.Capture().Events().size() == afterUp && run(16) < 1e-3, "free-play: nothing sounds after the key up (no hanging arp note)");
+                // a second key while one is held: the newer chord takes over, the older key's release leaves it alone
+                keys.OnMessage(msg(0x90, 60, 100), app.engine, sm);
+                run(20);
+                keys.OnMessage(msg(0x90, 67, 100), app.engine, sm);
+                keys.OnMessage(msg(0x80, 60, 0), app.engine, sm);
+                check(app.sequencer.FreeChordActive(0) && run(40) > 1.0, "free-play: releasing an older key keeps the newer free chord running");
+                // PLAY pressed while a free chord runs: the loop takes over, the free chord ends
+                app.TransportToggle();
+                check(app.sequencer.IsPlaying() && !app.sequencer.FreeChordActive(0), "free-play: Play ends the free chord (the loop takes over the chord track)");
+                app.TransportToggle();
+                keys.OnMessage(msg(0x80, 67, 0), app.engine, sm);
+                run(kSampleRate * 3 / 512);
+                check(!app.sequencer.FreeChordActive(0) && run(16) < 1e-3, "free-play: silent after Play / Stop and the key up");
+                // STRUM and RHYTHM too; CHORD 2 has its own
+                app.CurrentPattern().chordPlay.mode = static_cast<uint8_t>(ChordPlayMode::Rhythm);
+                keys.SetTarget(kb.Build(app));
+                app.engine.Capture().Start();
+                keys.OnMessage(msg(0x90, 62, 100), app.engine, sm);
+                run(kSampleRate / 512);
+                int hits = 0;
+                for (const auto& ev : app.engine.Capture().Events()) if (ev.isChord) ++hits;
+                check(app.sequencer.FreeChordActive(0) && hits >= 6, "free-play: RHYTHM re-strikes the chord from the key with the transport stopped");
+                keys.OnMessage(msg(0x80, 62, 0), app.engine, sm);
+                app.CurrentPattern().chordPlay.mode = static_cast<uint8_t>(ChordPlayMode::Arp);
+                app.seqCursorTrack = kChord2TrackIndex; keys.SetTarget(kb.Build(app));
+                check(!keys.Target().chordFree, "free-play: CHORD 2 follows its own PLAY (STACK here: a plain held chord)");
+                app.CurrentPattern().chord2Play.mode = static_cast<uint8_t>(ChordPlayMode::Strum);
+                keys.SetTarget(kb.Build(app));
+                keys.OnMessage(msg(0x90, 64, 100), app.engine, sm);
+                check(keys.Target().chordFree && app.sequencer.FreeChordActive(1) && !app.sequencer.FreeChordActive(0), "free-play: CHORD 2's STRUM plays free on CHORD 2");
+                keys.OnMessage(msg(0x80, 64, 0), app.engine, sm);
+                check(!app.sequencer.FreeChordActive(1), "free-play: its key up ends it");
+                app.CurrentPattern().chord2Play = ChordPlay{};
+                app.seqCursorTrack = kChordTrackIndex;
+                keys.SetSequencer(nullptr);
+                run(kSampleRate * 3 / 512);
+            }
             app.TransportToggle();
             keys.SetTarget(kb.Build(app));
             check(keys.Target().chordViaPlay, "midi-keys: the loop playing ARP = chord keys through PLAY");
