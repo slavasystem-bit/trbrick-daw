@@ -6,11 +6,13 @@
 #      ~/TR-Brick/choice.txt can name a pull request number to test instead of main ("main" or empty = main);
 #   2. if that version differs from the one built, builds the program (only what changed; a window says "please wait");
 #      if the build fails, the version that was built before is started and a window says so;
-#   3. starts TR-Brick on the whole screen. If it crashes, it is started again (up to 3 times in a row).
+#   3. if set up (tools/pi/sync-setup.sh, once), copies your new files from the Mac's ~/Documents/TR-Brick (Mac -> Pi only);
+#   4. starts TR-Brick on the whole screen. If it crashes, it is started again (up to 3 times in a row).
 # No internet: starts the version already built. A log of every start: ~/TR-Brick/launch.log.
 #
 # Switches (for setup and tests): TRB_HOME (default ~/TR-Brick), TRB_OFFLINE=1 (no GitHub), TRB_NO_LAUNCH=1 (build only),
-# TRB_CHOICE (main or a pull request number, overrides choice.txt), TRB_WINDOW=1 (a normal window, not the whole screen).
+# TRB_CHOICE (main or a pull request number, overrides choice.txt), TRB_WINDOW=1 (a normal window, not the whole screen),
+# TRB_NO_SYNC=1 (no copy from the Mac).
 set -u
 ROOT="${TRB_HOME:-$HOME/TR-Brick}"
 CLONE="$ROOT/repo"
@@ -74,7 +76,34 @@ if [ ! -x "$BUILD/trbrick_daw" ] || [ "$(cat "$BUILT" 2>/dev/null)" != "$WANT" ]
 fi
 [ -n "${TRB_NO_LAUNCH:-}" ] && exit 0
 
-# ---- 3. start on the whole screen ----------------------------------------------------------------------------------
+# ---- 3. your files from the Mac (set up once with tools/pi/sync-setup.sh) -------------------------------------------
+# One way, Mac -> Pi: what is new or changed in the Mac's ~/Documents/TR-Brick (projects, recordings, samples, Library with the
+# Launchkey pages in midi_map.txt). A file newer on the Pi is kept (--update), nothing is deleted. Mac asleep / away: skipped.
+SYNC="$ROOT/sync.txt"
+if [ -z "${TRB_NO_SYNC:-}" ] && [ -s "$SYNC" ] && command -v rsync >/dev/null; then
+    mac="$(head -n 1 "$SYNC" | tr -d ' \r\n')"
+    DATA="${TRB_DATA_DIR:-$HOME/Documents/TR-Brick}"
+    SSHC="ssh -i $HOME/.ssh/trbrick_sync -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new"
+    if $SSHC "$mac" true 2>/dev/null; then
+        echo "-- copying new files from the Mac ($mac)"
+        mkdir -p "$DATA"
+        PROGRESS=""
+        if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null; then
+            ( sleep 2; while :; do echo "# Copying your new files from the Mac. Please wait..."; sleep 5; done ) \
+                | zenity --progress --pulsate --no-cancel --auto-close --title=TR-Brick --width=460 2>/dev/null &
+            PROGRESS=$!
+        fi
+        timeout 3600 rsync -rlt --update --partial --exclude '.DS_Store' --exclude '._*' -e "$SSHC" "$mac:Documents/TR-Brick/" "$DATA/"
+        code=$?
+        [ -n "$PROGRESS" ] && kill "$PROGRESS" 2>/dev/null
+        if [ "$code" = 0 ]; then echo "-- files from the Mac: up to date"
+        else note "Not all files came from the Mac (code $code). TR-Brick starts with what is on the Pi. (Details: ~/TR-Brick/launch.log)"; fi
+    else
+        echo "-- the Mac ($mac) is not reachable: starting with the files already on the Pi"
+    fi
+fi
+
+# ---- 4. start on the whole screen ----------------------------------------------------------------------------------
 # --touch: the touch layout (E3) for the 7" screen; TRB_DESKTOP=1 starts the Mac layout instead
 ARGS=(--fullscreen --touch); [ -n "${TRB_WINDOW:-}" ] && ARGS=(--touch)
 [ -n "${TRB_DESKTOP:-}" ] && ARGS=("${ARGS[@]/--touch/--desktop}")
