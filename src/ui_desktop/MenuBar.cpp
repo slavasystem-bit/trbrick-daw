@@ -156,6 +156,7 @@ void MenuBar::Draw(AppState& app) {
             ImGui::Separator();
             if (Item("Touch Layout", nullptr, "The layout of the 7-inch touch screen: big buttons, six tabs at the bottom (LIVE, SOUND, CHORDS, MIX, TRACK, MENU). Its MENU tab switches back.", true, app.touchLayout))
                 app.touchLayout = !app.touchLayout;
+            if (Item("Minimize", nullptr, "Hide the window (it keeps playing); bring it back from the taskbar or the Dock.")) app.minimizeRequested = true;
             if (ImGui::BeginMenu("Interface Size")) {
                 for (int z = 0; z < AppState::kNumUiZoom; ++z) {
                     char zl[24];

@@ -811,6 +811,7 @@ struct AppState {
     // Remembered in ui_settings.cfg (layout=touch); --touch / --desktop override it for one run. Its AUTO size enlarges
     // to the logical size the touch screens are drawn for (kTouchW x kTouchH), so a 1280 x 720 screen shows them at 125 %.
     bool touchLayout = false;
+    bool minimizeRequested = false;   // View > Minimize / the touch MENU's MINIMIZE: main hides the window (the Pi had only close)
     static constexpr float kTouchW = 1024.0f, kTouchH = 576.0f;
     // v26: hides the CHAIN + CHORDS rows of the LIVE screen (CHAIN toggle button) to give the instrument editor more room.
 
