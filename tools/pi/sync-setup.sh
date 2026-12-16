@@ -26,6 +26,13 @@ target="${1:-}"
 if [ -z "$target" ]; then read -r -p "Type that line here and press Return: " target; fi
 target="${target#ssh }"; target="$(echo "$target" | tr -d ' \r\n')"
 case "$target" in *@?*) ;; *) echo "!! It must look like av@192.168.1.20 (name @ address). Nothing changed."; exit 1 ;; esac
+host="${target#*@}"
+for own in $(hostname -I 2>/dev/null) "$(hostname 2>/dev/null)" "$(hostname 2>/dev/null).local" localhost 127.0.0.1; do
+    if [ "$host" = "$own" ]; then   # 2026-12-16: the Pi's own address typed by mistake gave only "Permission denied"
+        echo "!! $host is this Pi itself. Type the MAC's address: the line 'ssh name@address' from the Mac's Remote Login (i). Nothing changed."
+        exit 1
+    fi
+done
 
 if ! command -v rsync >/dev/null; then
     echo "-- installing rsync (the Pi password may be asked)"
