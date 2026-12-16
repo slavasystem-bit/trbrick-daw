@@ -17,6 +17,7 @@
 #include "app/MidiMap.h"
 #include "platform/AudioOut.h"
 #include "platform/MidiInput.h"
+#include "platform/ScreenKeyboard.h"
 #include "ui_desktop/DesktopTheme.h"
 #include "ui_desktop/Shell.h"
 #include "ui_desktop/HeaderPanel.h"
@@ -648,6 +649,14 @@ int main(int argc, char** argv) {
         ImGui::NewFrame();
         DrawAppFrame(app, shell, fonts);   // the Mac layout or the touch layout (E3)
 
+        {   // a text field is being typed in (a project name, a search ...): the touch screen's keyboard comes up, then goes away
+            static bool typing = false;
+            if (ImGui::GetIO().WantTextInput != typing) {
+                typing = ImGui::GetIO().WantTextInput;
+                if (typing) SDL_StartTextInput();
+                t8::platform::ShowScreenKeyboard(typing);
+            }
+        }
         ImGui::Render();
         if (uiTarget) {
             SDL_SetRenderTarget(sdlRenderer, uiTarget);
