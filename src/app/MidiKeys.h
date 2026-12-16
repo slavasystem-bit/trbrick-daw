@@ -5,7 +5,8 @@
 //  - BASS / SYNTH 2 / SYNTH 3: one note at a time (they are monophonic): the newest held key sounds, releasing it goes back to
 //    the one still held, the last release stops the note;
 //  - CHORD: the WHITE keys play the chords of the project key: C = I, D = II ... B = VII (triads, built like CHORD LAB's),
-//    the key's octave sets the chord's octave; black keys do nothing;
+//    the key's octave sets the chord's octave; black keys do nothing. With a PLAY mode (ARP, STRUM, RHYTHM...) the loop plays it
+//    in time while PLAY runs; STOPPED, the key plays it at once on its own clock while held (FREE PLAY, Sequencer::FreeChordOn);
 //  - SAMPLER: a key plays the sample at that note (one-shot: the sampler has no note-off).
 //
 // Threads. OnMessage runs on the MIDI driver's thread (CoreMIDI), so a key is heard at once even when the screen is slow or
@@ -77,8 +78,9 @@ struct KeyTarget {
     int8_t chordNotes[kChordOcts][7][kMaxChordVoices] = {};   // CHORD: degree I..VII at each anchor octave
     uint8_t chordCount[kChordOcts][7] = {};
     bool chordViaPlay = false;   // CHORD while the loop plays a PLAY mode (ARP, STRUM, RHYTHM): a key starts the chord through PLAY, in time
+    bool chordFree = false;      // CHORD while STOPPED and the edited scene has a PLAY mode: FREE PLAY, the key plays it at once while held
     bool operator==(const KeyTarget& o) const {
-        return track == o.track && chordViaPlay == o.chordViaPlay && drumVariant == o.drumVariant && drum.tune == o.drum.tune && drum.decay == o.drum.decay &&
+        return track == o.track && chordViaPlay == o.chordViaPlay && chordFree == o.chordFree && drumVariant == o.drumVariant && drum.tune == o.drum.tune && drum.decay == o.drum.decay &&
                drum.level == o.drum.level && drum.keyRoot == o.drum.keyRoot && drum.edit == o.drum.edit &&
                std::memcmp(chordNotes, o.chordNotes, sizeof chordNotes) == 0 && std::memcmp(chordCount, o.chordCount, sizeof chordCount) == 0;
     }
@@ -143,7 +145,7 @@ public:
 
 private:
     struct Held { int8_t note = 0; int8_t track = -1; };
-    enum class Kind { None, Drum, SynthOn, SynthOff, ChordOn, ChordOff, ChordLive, Sampler };
+    enum class Kind { None, Drum, SynthOn, SynthOff, ChordOn, ChordFreeOn, ChordOff, ChordLive, Sampler };
     struct Action {
         Kind kind = Kind::None;
         int track = -1, note = 0;
@@ -172,6 +174,7 @@ private:
         SceneLock lock(scene, "MIDI KEYS");
         for (int s = 0; s < kNumSynthTracks; ++s) if (synthOn[s]) engine.SynthNoteOff(s);
         if (chordOn) engine.ChordAuditionOff();
+        if (chordOn && seq_) for (int l = 0; l < kNumChordTracks; ++l) seq_->FreeChordOff(l);
     }
 
     // Under mu_: what a key press means now, with the bookkeeping done.
@@ -198,7 +201,7 @@ private:
             }
             Remember(note, t, out);
             Action& a = out.Add();
-            a.kind = Kind::ChordOn; a.track = t; a.note = note; a.vel = vel; a.count = count;
+            a.kind = target_.chordFree ? Kind::ChordFreeOn : Kind::ChordOn; a.track = t; a.note = note; a.vel = vel; a.count = count;
             std::memcpy(a.notes, target_.chordNotes[o][deg], sizeof a.notes);
             chordKey_[lane] = note;
             return out;
@@ -264,8 +267,21 @@ private:
                 case Kind::Sampler:  engine.SamplerNoteOn(a.note, a.vel); break;
                 case Kind::SynthOn:  engine.SynthNoteOn(a.track - kNumDrumTracks, a.note, a.vel, false); break;
                 case Kind::SynthOff: engine.SynthNoteOff(a.track - kNumDrumTracks); break;
-                case Kind::ChordOn:  engine.ChordAuditionOn(a.notes, a.count, a.vel, ChordLaneOfTrack(a.track)); break;
-                case Kind::ChordOff: engine.ChordAuditionOff(ChordLaneOfTrack(a.track)); break;
+                case Kind::ChordOn:      // a FREE PLAY chord still running on this track (its key was replaced) lets go first
+                    if (seq_) seq_->FreeChordOff(ChordLaneOfTrack(a.track));
+                    engine.ChordAuditionOn(a.notes, a.count, a.vel, ChordLaneOfTrack(a.track));
+                    break;
+                case Kind::ChordFreeOn:  // FREE PLAY (stopped): the scene's PLAY at once on its own clock; a plain audition if it cannot
+                    engine.ChordAuditionOff(ChordLaneOfTrack(a.track));
+                    if (!seq_ || !seq_->FreeChordOn(a.notes, a.count, a.vel, ChordLaneOfTrack(a.track))) {
+                        if (seq_) seq_->FreeChordOff(ChordLaneOfTrack(a.track));
+                        engine.ChordAuditionOn(a.notes, a.count, a.vel, ChordLaneOfTrack(a.track));
+                    }
+                    break;
+                case Kind::ChordOff:
+                    engine.ChordAuditionOff(ChordLaneOfTrack(a.track));
+                    if (seq_) seq_->FreeChordOff(ChordLaneOfTrack(a.track));
+                    break;
                 case Kind::ChordLive:   // review of #114: a key in the frame after Stop is dropped (Play would fire it late); no held audition
                     if (seq_ && seq_->IsPlaying()) seq_->QueueLiveChord(a.notes, a.count, a.vel, ChordLaneOfTrack(a.track));
                     break;
@@ -281,13 +297,14 @@ private:
             case Kind::Drum:      e.kind = NoteRecEvent::Hit; break;
             case Kind::Sampler:   e.kind = NoteRecEvent::Hit; e.note = static_cast<int8_t>(a.note); break;   // one-shot: no key up, one step long
             case Kind::SynthOn:   e.kind = NoteRecEvent::On; e.note = static_cast<int8_t>(a.note); break;
-            case Kind::ChordOn:   e.kind = NoteRecEvent::On; break;
+            case Kind::ChordOn:
+            case Kind::ChordFreeOn: e.kind = NoteRecEvent::On; break;
             case Kind::ChordLive: e.kind = NoteRecEvent::OnBeat; break;
             case Kind::SynthOff:
             case Kind::ChordOff:  e.kind = NoteRecEvent::Off; break;
             case Kind::None:      return;
         }
-        if (a.kind == Kind::ChordOn || a.kind == Kind::ChordLive) {
+        if (a.kind == Kind::ChordOn || a.kind == Kind::ChordFreeOn || a.kind == Kind::ChordLive) {
             e.count = static_cast<uint8_t>(std::clamp(a.count, 0, kMaxChordVoices));
             std::memcpy(e.notes, a.notes, sizeof e.notes);
         }
