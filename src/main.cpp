@@ -117,10 +117,28 @@ int main(int argc, char** argv) {
         else if (a == "--desktop") layoutArg = 0;
     }
 
+#if defined(__linux__)
+    // Under Wayland (the Pi's desktop) the window is a Wayland one, not an X11 one through XWayland: with a fractional desktop scale
+    // (sem's Pi: 125 %) the compositor stretched the X11 window's picture (blurry); a Wayland window is drawn at the screen's
+    // own pixels (fractional-scale protocol, SDL 2.28+). TRB_X11=1 or SDL_VIDEODRIVER keeps the old way; if Wayland fails: X11.
+    const bool tryWayland = std::getenv("WAYLAND_DISPLAY") && !std::getenv("SDL_VIDEODRIVER") && !std::getenv("TRB_X11");
+    if (tryWayland) SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland");
+#else
+    const bool tryWayland = false;
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
-        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
+        bool ok = false;
+        if (tryWayland) {
+            std::fprintf(stderr, "SDL_Init on Wayland failed (%s): trying X11\n", SDL_GetError());
+            SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11");
+            ok = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) == 0;
+        }
+        if (!ok) {
+            std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+            return 1;
+        }
     }
+    std::fprintf(stderr, "video: %s\n", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
 
     // A real resizable desktop window.
     //
@@ -168,19 +186,22 @@ int main(int argc, char** argv) {
                      ww, wh, pw, ph, wpw, wph);
     }
 
-    int uiScale = 1;
+    float uiScale = 1.0f;   // real pixels per window point (a whole number, except a fractional Wayland scale such as the Pi's 125 %)
     {
         int ww = 0, wh = 0, pw = 0, ph = 0;
         SDL_GetWindowSize(window, &ww, &wh);
         SDL_GetRendererOutputSize(sdlRenderer, &pw, &ph);
         float ratio = (ww > 0) ? static_cast<float>(pw) / ww : 1.0f;
-        uiScale = std::max(1, static_cast<int>(std::ceil(ratio - 0.01f)));
+        // a whole-number backing scale rounds up (Retina = 2); a fractional one (Wayland 1.25) is used as it is, so the target
+        // is exactly the window's pixels and nothing is stretched
+        const bool whole = std::fabs(ratio - std::round(ratio)) < 0.01f;
+        uiScale = whole || ratio < 1.0f ? std::max(1.0f, std::ceil(ratio - 0.01f)) : ratio;
 #ifdef __APPLE__
-        uiScale = std::max(uiScale, 2);
+        uiScale = std::max(uiScale, 2.0f);
 #endif
-        if (uiScaleArg >= 1) uiScale = uiScaleArg;
-        uiScale = std::min(uiScale, 4);
-        std::fprintf(stderr, "UI render scale %dx (offscreen target, stretched to the window)\n", uiScale);
+        if (uiScaleArg >= 1) uiScale = static_cast<float>(uiScaleArg);
+        uiScale = std::min(uiScale, 4.0f);
+        std::fprintf(stderr, "UI render scale %.2fx (offscreen target, stretched to the window)\n", static_cast<double>(uiScale));
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
     SDL_Texture* uiTarget = nullptr;
@@ -639,14 +660,14 @@ int main(int argc, char** argv) {
                 uiZoom = z;
                 io.DisplaySize = ImVec2(ww / uiZoom, wh / uiZoom);
             }
-            io.DisplayFramebufferScale = ImVec2(static_cast<float>(uiScale) * uiZoom, static_cast<float>(uiScale) * uiZoom);
-            int tw = std::max(1, ww * uiScale), th = std::max(1, wh * uiScale);
+            io.DisplayFramebufferScale = ImVec2(uiScale * uiZoom, uiScale * uiZoom);
+            int tw = std::max(1, static_cast<int>(std::lround(ww * uiScale))), th = std::max(1, static_cast<int>(std::lround(wh * uiScale)));
             if (!uiTarget || tw != uiTargetW || th != uiTargetH) {
                 if (uiTarget) SDL_DestroyTexture(uiTarget);
                 uiTarget = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
                                              SDL_TEXTUREACCESS_TARGET, tw, th);
                 if (uiTarget) SDL_SetTextureScaleMode(uiTarget, SDL_ScaleModeLinear);
-                else { uiScale = 1; io.DisplayFramebufferScale = ImVec2(uiZoom, uiZoom); }   // fall back to direct drawing
+                else { uiScale = 1.0f; io.DisplayFramebufferScale = ImVec2(uiZoom, uiZoom); }   // fall back to direct drawing
                 uiTargetW = tw; uiTargetH = th;
             }
         }
@@ -657,9 +678,14 @@ int main(int argc, char** argv) {
             static bool typing = false;
             if (ImGui::GetIO().WantTextInput != typing) {
                 typing = ImGui::GetIO().WantTextInput;
-                if (typing) SDL_StartTextInput();
+                if (typing && !app.touchLayout) SDL_StartTextInput();
                 if (!app.touchLayout) t8::platform::ShowScreenKeyboard(typing);   // the system keyboard: the desktop layout in a window
             }
+#if defined(__linux__)
+            // the touch layout types with its own keyboard: SDL's text input stays off, or on Wayland the system keyboard would
+            // also come up (text-input protocol) on top of it
+            if (app.touchLayout && SDL_IsTextInputActive()) SDL_StopTextInput();
+#endif
             // the touch layout draws its own keyboard: the system one opens behind the full-screen window on the Pi
             touchkbd::SetVisible(app.touchLayout && typing);
             touchkbd::Draw();
@@ -669,7 +695,7 @@ int main(int argc, char** argv) {
             // them on whole LOGICAL points, which land between real pixels and get smeared by the texture filter. Every vertex that samples
             // a texture (glyphs, pictures) is moved to the nearest real pixel; a glyph keeps its exact size (its width is whole pixels).
             // Plain shapes (the white pixel) keep their place, so their soft edges stay as they are.
-            const float px = (uiTarget ? static_cast<float>(uiScale) : 1.0f) * uiZoom;
+            const float px = (uiTarget ? uiScale : 1.0f) * uiZoom;
             if (std::fabs(px - std::round(px)) > 0.01f) {
                 const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
                 ImDrawData* dd = ImGui::GetDrawData();
@@ -685,7 +711,7 @@ int main(int argc, char** argv) {
             // The SDLRenderer2 backend only scales clip rects by FramebufferScale;
             // vertex positions are scaled by SDL itself, so the renderer scale
             // MUST be set (this was missing = the "half size in a corner" bug).
-            SDL_RenderSetScale(sdlRenderer, static_cast<float>(uiScale) * uiZoom, static_cast<float>(uiScale) * uiZoom);
+            SDL_RenderSetScale(sdlRenderer, uiScale * uiZoom, uiScale * uiZoom);
             ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), sdlRenderer);
             SDL_RenderSetScale(sdlRenderer, 1.0f, 1.0f);
             SDL_SetRenderTarget(sdlRenderer, nullptr);
