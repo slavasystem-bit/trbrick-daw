@@ -48,9 +48,10 @@ bool MenuBar::AnyCaptureActive(AppState& app) {
 
 void MenuBar::Draw(AppState& app) {
     using DA = AppState::DocAction;
-    ImGui::PushFont(nullptr, 14.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 4));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 5));
+    ImGui::PushFont(nullptr, touch_ ? 21.0f : 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, touch_ ? ImVec2(22, 12) : ImVec2(8, 4));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, touch_ ? ImVec2(18, 18) : ImVec2(8, 5));   // touch: menu rows a finger high
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, touch_ ? ImVec2(16, 12) : ImGui::GetStyle().WindowPadding);
     if (ImGui::BeginMenuBar()) {
         const bool untitled = app.IsUntitled();
         const bool cap = AnyCaptureActive(app);
@@ -198,7 +199,7 @@ void MenuBar::Draw(AppState& app) {
         }
         ImGui::EndMenuBar();
     }
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
     ImGui::PopFont();
 
     // The dialogs open from here, outside the menus, so their popup ids are the shell's own.

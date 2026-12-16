@@ -392,15 +392,17 @@ void DrawTrack(AppState& app, ShellPanels& p, float h) {
 
 // MENU: the Mac menu bar (File, Edit, View, Library, Settings) on a bigger row, and the switch back to the Mac layout.
 void DrawMenu(AppState& app, ShellPanels& p, float h) {
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14, 10));
-    ImGui::PushFont(nullptr, 18.0f);
+    ImGui::PushFont(nullptr, 21.0f);   // the box's menu bar height comes from these (MenuBar draws its touch size inside)
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(22, 12));
     BeginBox("TouchMenu", h, ImVec2(12, 10), ImGuiWindowFlags_MenuBar);
-    p.menuBar.Draw(app);
-    ImGui::PopFont();
     ImGui::PopStyleVar();
+    ImGui::PopFont();
+    p.menuBar.SetTouch(true);
+    p.menuBar.Draw(app);
+    p.menuBar.SetTouch(false);
     ImGui::Dummy(ImVec2(1, 12));
     ImGui::PushFont(nullptr, kTouchFont);
-    ImGui::TextDisabled("Everything of the Mac menu bar is in the row above: touch a word to open it.");
+    ImGui::TextDisabled("All of the Mac menu bar is in the row above, in a finger size: touch a word to open it.");
     ImGui::Dummy(ImVec2(1, 12));
     if (ImGui::Button("DESKTOP LAYOUT###touchToDesktop", ImVec2(220, 44))) app.touchLayout = false;
     if (ImGui::IsItemHovered()) Hint("Back to the Mac layout (all panels side by side). View > Touch Layout brings this one back.");
