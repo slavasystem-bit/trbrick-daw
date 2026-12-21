@@ -1280,6 +1280,9 @@ void ContextPanel::DrawPresetBlock(AppState& app, int ti, float width) {
         else app.chordLane = ChordLaneOfTrack(ti);
         app.SaveCurrentSynthAsPreset(presetName_);
         browser_.Forget();
+        const auto& mine = app.CustomSynthPresetNamesCached();   // an unchanged preset saved under a new name: show the new one
+        const auto at = std::find(mine.begin(), mine.end(), SanitizePresetFileName(presetName_));
+        if (at != mine.end()) lastPreset_[PresetSlotForTrack(ti)] = static_cast<int>(AllSynthPresets().size()) + static_cast<int>(at - mine.begin());
         app.synthViewChordSlot = oldChord;
         app.prSynthIndex = oldSynth;
         app.chordLane = oldLane;

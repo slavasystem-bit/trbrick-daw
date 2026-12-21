@@ -290,7 +290,8 @@ void CheckReachable(const char* where, const ImVec2& screen) {
         const std::string msg = "control out of reach: \"" + c.label + "\" in " + win->Name;
         if (std::find(g_fit.seen.begin(), g_fit.seen.end(), msg) != g_fit.seen.end()) continue;
         g_fit.seen.push_back(msg); ++g_fit.problems;
-        std::fprintf(stderr, "UITEST FAIL: %s, %.0f%% x %.0f%% of it on the screen  (%s)\n", msg.c_str(), static_cast<double>(vx * 100.0f), static_cast<double>(vy * 100.0f), where);
+        std::fprintf(stderr, "UITEST FAIL: %s, %.0f x %.0f at %.0f, %.0f, %.0f%% x %.0f%% of it on the screen  (%s)\n", msg.c_str(),
+                     static_cast<double>(w), static_cast<double>(h), static_cast<double>(c.bb.Min.x), static_cast<double>(c.bb.Min.y), static_cast<double>(vx * 100.0f), static_cast<double>(vy * 100.0f), where);
     }
 }
 
@@ -430,6 +431,7 @@ void Sweep(Runner& r) {
 
 void Monkey(Runner& r, unsigned seed, int frames) {
     std::mt19937 rng(seed);
+    r.app.touchLayout = false;   // a seed before may have pressed View > Touch Layout: each one starts on the Mac layout
     auto R = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
     auto P = [&]() { return ImVec2(static_cast<float>(R(static_cast<int>(r.size.x))), static_cast<float>(R(static_cast<int>(r.size.y)))); };
     static const ImGuiKey keys[] = {
