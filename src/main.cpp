@@ -578,6 +578,12 @@ int main(int argc, char** argv) {
                 launchkey.Handle(dm, app, nowSec);
             }
             while (midiCtx.keysCcRing.Pop(dm)) {   // Mac test: which buttons send what; the Arp button may come on this port instead
+                if (wl.On() && dm.Type() == 0xB0 && dm.d2 > 0 && dm.d1 != 1) {   // (not the mod strip) WORKFLOW LOG: a button that came on the keys port (sem pressed FUNC, the log had none)
+                    SceneLock wlLock(app.sequencer.PatternMutex(), "WORKFLOW LOG");
+                    std::string what = LaunchkeyDaw::WorkflowWhat(dm);
+                    if (what.empty()) what = "CC " + std::to_string(dm.d1);
+                    wl.Event(nowSec, what + " (KEYS PORT)", launchkey.WorkflowWhere(app), std::string());
+                }
                 if (dm.Type() == 0xB0 && dm.d1 == lk::kArpCc) launchkey.Handle(dm, app, nowSec);
                 else LaunchkeyDaw::ShowUnknown(app, dm, "KEYS PORT");
             }

@@ -11231,14 +11231,25 @@ int main(int argc, char** argv) {
                     ll::PadPage o3; o3.name = "MINE";
                     for (int i = 0; i < 5; ++i) ll::AssignPad(o3, 8 + i, PK::Select, 6 + i);
                     ll::AssignPad(o3, 13, PK::Fill, 0);
-                    ll::Layouts ol; ol.list.push_back(ll::NewLayout("OLD")); ol.current = 0; ol.list[0].padPages = {o1, o2, o3};
+                    ll::PadPage o4; o4.name = "SEM LIVE";   // sem's file 2026-12-21: DROP on bottom 6, every other pad taken
+                    for (int i = 0; i < 6; ++i) ll::AssignPad(o4, i, PK::Mute, i);
+                    for (int i = 0; i < 5; ++i) ll::AssignPad(o4, 8 + i, PK::Mute, 6 + i);
+                    ll::AssignPad(o4, 6, PK::NextFill, 0); ll::AssignPad(o4, 7, PK::Fill, 0); ll::AssignPad(o4, 13, PK::Drop, 0); o4.pads[13].colour = 7;
+                    ll::AssignPad(o4, 14, PK::NextRiser, 0); ll::AssignPad(o4, 15, PK::Riser, 0);
+                    ll::PadPage o5 = o4; o5.name = "FULL"; ll::AssignPad(o5, 14, PK::Riser, 0); ll::AssignPad(o5, 6, PK::Fill, 0);
+                    ll::Layouts ol; ol.list.push_back(ll::NewLayout("OLD")); ol.current = 0; ol.list[0].padPages = {o1, o2, o3, o4, o5};
                     ll::Layouts on; on.Parse(ol.Serialize());
                     const auto& q = on.list[0].padPages;
-                    check(q.size() == 3 && q[0].pads[11].arg == kChordTrackIndex && q[0].pads[12].kind == PK::Select && q[0].pads[12].arg == kChord2TrackIndex &&
+                    check(q.size() == 5 && q[0].pads[11].arg == kChordTrackIndex && q[0].pads[12].kind == PK::Select && q[0].pads[12].arg == kChord2TrackIndex &&
                           q[0].pads[13].colour == 2 && q[0].pads[13].kind == PK::Select && q[0].pads[13].arg == kSamplerTrackIndex &&
                           q[1].pads[12].kind == PK::Mute && q[1].pads[12].arg == kChord2TrackIndex && q[1].pads[13].arg == kSamplerTrackIndex && q[1].pads[12].name == "C2" &&
-                          q[2].pads[12].arg == kSamplerTrackIndex && q[2].pads[13].kind == PK::Fill,
-                          "pad pages: an older copy of the instruments row moves to CHORD 2 on pad 5, SAMPLER on 6; a row of the person's own stays");
+                          q[2].pads[12].arg == kChord2TrackIndex && q[2].pads[13].arg == kSamplerTrackIndex && q[2].pads[14].kind == PK::Fill,
+                          "pad pages: an older copy of the instruments row moves to CHORD 2 on pad 5, SAMPLER on 6 (another job there moves to a free pad)");
+                    check(q[3].pads[12].kind == PK::Mute && q[3].pads[12].arg == kChord2TrackIndex && q[3].pads[13].kind == PK::Mute && q[3].pads[13].arg == kSamplerTrackIndex &&
+                          q[3].pads[14].kind == PK::Drop && q[3].pads[14].colour == 7 && q[3].pads[15].kind == PK::Riser && q[3].pads[6].kind == PK::NextFill,
+                          "pad pages: sem's LIVE page: CHORD 2 / SAMPLER mutes on bottom 5 / 6, DROP in place of NEXT RISER");
+                    check(q[4].pads[12].arg == kSamplerTrackIndex && q[4].pads[13].kind == PK::Drop,
+                          "pad pages: a full page with no NEXT RISER / NEXT FILL is left alone");
                     ll::Layouts again; again.Parse(on.Serialize());
                     check(again.list[0].padPages == on.list[0].padPages, "pad pages: the moved row reads back the same (moved once)");
                 }
