@@ -141,6 +141,11 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
     if (ImGui::IsItemHovered()) Hint("Deletes this layout (a second click confirms). The Launchkey goes back to STANDARD.");
     ImGui::EndDisabled();
     ImGui::SameLine(0, 24);
+    if (MiniButton(L.fourKnobs ? "4 KNOBS + VOL###lkfour" : "8 KNOBS###lkfour", 130)) { L.fourKnobs = !L.fourKnobs; changed = true; }
+    if (ImGui::IsItemHovered())
+        Hint(L.fourKnobs ? "4 KNOBS + VOL (like the hardware groovebox): knobs 1-4 turn the page, FUNC / the arrows show its knobs 5-8 on them, knob 8 = the volume, 5-7 do nothing. Click: all 8 knobs."
+                         : "All 8 knobs turn the page. Click: 4 KNOBS + VOL (like the hardware groovebox).");
+    ImGui::SameLine(0, 24);
     ImGui::TextDisabled("FOR");
     ImGui::SameLine();
     static const char* kGroups[lklayout::kGroups] = {"SYNTHS + CHORD", "DRUMS", "SAMPLER", "SAMPLES (BROWSER)"};

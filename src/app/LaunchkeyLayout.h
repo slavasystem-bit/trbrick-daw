@@ -222,12 +222,17 @@ template <class P> inline bool MovePage(std::vector<P>& pages, int from, int to)
 struct Layouts {
     std::vector<Layout> list;
     int current = -1;   // -1 = STANDARD (the program's own ring)
+    // sem 2026-12-21 (approved mockup launchkey_op1_style, op1_style_4knobs): only knobs 1-4 turn the page (its 8 knobs as two halves
+    // of 4, FUNC / the arrows step through the halves), knob 8 = the selected instrument's volume, knobs 5-7 do nothing: what the
+    // hardware groovebox will have (4 encoders + VOL). Off = all 8 knobs as before.
+    bool fourKnobs = false;   // read from the file: no line = on (sem's choice); no file = on (main.cpp)
 
     bool Active() const { return current >= 0 && current < static_cast<int>(list.size()); }
     const Layout* Cur() const { return Active() ? &list[static_cast<size_t>(current)] : nullptr; }
     Layout* Cur() { return Active() ? &list[static_cast<size_t>(current)] : nullptr; }
 
     //   current <n>
+    //   knobs4 <1 / 0>   (no line = 1)
     //   layout <name>
     //   page <group> <hidden: 1 hidden, 2 a FUNC page> <name> <slot,slot,...x8> <name|name|...x8>     (tab separated)
     //   padpage <hidden> <seq: 1 SEQ, 2 SAMPLES> <name>
@@ -236,6 +241,7 @@ struct Layouts {
         std::ostringstream o;
         o << "# TR-Brick Launchkey knob pages (Settings > MIDI Map... > KNOB PAGES)\n";
         o << "current\t" << current << "\n";
+        o << "knobs4\t" << (fourKnobs ? 1 : 0) << "\n";
         for (const Layout& l : list) {
             o << "layout\t" << (l.name.empty() ? std::string("LAYOUT") : l.name) << "\n";   // never an empty field (review of #126)
             for (int g = 0; g < kGroups; ++g)
@@ -286,7 +292,7 @@ struct Layouts {
         pp.pads[6] = Pad(); pp.pads[14] = Pad(); pp.pads[7] = moved;
     }
     void Parse(const std::string& text) {
-        list.clear(); current = -1;
+        list.clear(); current = -1; fourKnobs = true;
         std::istringstream in(text);
         std::string line;
         int cur = -1;
@@ -296,6 +302,7 @@ struct Layouts {
             { std::string x; std::istringstream ls(line); while (std::getline(ls, x, '\t')) f.push_back(x); }
             if (f.empty()) continue;
             if (f[0] == "current" && f.size() >= 2) cur = std::atoi(f[1].c_str());
+            else if (f[0] == "knobs4" && f.size() >= 2) fourKnobs = f[1] != "0";
             else if (f[0] == "layout" && static_cast<int>(list.size()) < kMaxLayouts) {
                 Layout l; l.name = f.size() >= 2 ? Clean(f[1]) : std::string();
                 if (l.name.empty()) l.name = "LAYOUT";

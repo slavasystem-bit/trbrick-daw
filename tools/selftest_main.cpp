@@ -11325,6 +11325,46 @@ int main(int argc, char** argv) {
                 check(!dl.FuncOn() && dl.CustomIndex() == (i0 + 1) % ringN, "func pages: an arrow on a FUNC page goes back to the arrows' page");
                 ll::G().layouts = ll::Layouts{}; ++ll::G().version; dl.Update(app, 2012.6);
             }
+            {   // 4 KNOBS + VOL (sem 2026-12-21, approved mockup launchkey_op1_style / op1_style_4knobs)
+                ll::G().layouts = ll::Layouts{}; ll::G().layouts.fourKnobs = true; ++ll::G().version;
+                app.seqCursorTrack = kNumDrumTracks; dl.Update(app, 2013.0);
+                const int bt = kNumDrumTracks;
+                auto rd = [&](int slot) { return lk::ReadKnob(app, bt, slot).norm; };
+                check(dl.KnobPage() == 0 && dl.HalfIndex() == 0 && dl.LearnKnob(0) == 0 && dl.LearnKnob(3) == 3 && dl.LearnKnob(4) < 0 && dl.LearnKnob(7) < 0,
+                      "4 knobs: KNOBS 1, its first half; MIDI LEARN takes knobs 1-4 only");
+                const float f0 = rd(0), d0 = rd(5), a0 = rd(4);
+                dl.Handle(cc(lk::kKnobCc0 + 0, 64 + 6), app, 2013.1);
+                dl.Handle(cc(lk::kKnobCc0 + 5, 64 + 6), app, 2013.2);
+                check(rd(0) > f0 && rd(5) == d0, "4 knobs: knob 1 = FILTER, knob 6 does nothing");
+                app.CurrentPattern().tracks[static_cast<size_t>(bt)].volume = 0.5f;
+                dl.Handle(cc(lk::kKnobCc0 + 7, 64 + 6), app, 2013.3);
+                check(app.CurrentPattern().tracks[static_cast<size_t>(bt)].volume > 0.5f, "4 knobs: knob 8 = the instrument's volume");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2013.4);
+                check(dl.KnobPage() == 0 && dl.HalfIndex() == 1 && dl.LearnKnob(0) == 4, "4 knobs: FUNC = the page's knobs 5-8 on knobs 1-4 first");
+                dl.Handle(cc(lk::kKnobCc0 + 0, 64 + 6), app, 2013.5);
+                check(rd(4) > a0, "4 knobs: then knob 1 = ATTACK (knob 5 of KNOBS 1)");
+                dl.Handle(cc(lk::kFunctionCc, 127), app, 2013.6);
+                check(dl.KnobPage() == 1 && dl.HalfIndex() == 0, "4 knobs: FUNC again = the next page, its first half");
+                dl.Handle(cc(lk::kKnobPageUpCc, 127), app, 2013.7);
+                check(dl.KnobPage() == 0 && dl.HalfIndex() == 1, "4 knobs: the arrow up = back to the page before, its second half");
+                dl.Handle(cc(lk::kKnobPageUpCc, 127), app, 2013.8);
+                check(dl.KnobPage() == 0 && dl.HalfIndex() == 0, "4 knobs: up again = its first half");
+                {
+                    lk::Bitmap ob; std::array<lk::OverviewCell, 4> oc; oc[0].active = true; oc[0].name = "CUT"; oc[0].value = "1.2K"; oc[0].norm = 0.5f;
+                    lk::DrawOverview4(ob, "BASS", "KNOBS 1 1/2", oc, 0.8f);
+                    lk::Bitmap nv; lk::DrawOverview4(nv, "BASS", "KNOBS 1 1/2", oc, -1.0f);
+                    check(ob.Get(124, 60) && !nv.Get(124, 60) && ob.Get(15, 15), "4 knobs: the screen at rest has the volume bar and knob 1's mark");
+                }
+                {
+                    ll::Layouts a; a.fourKnobs = false; ll::Layouts b; b.Parse(a.Serialize());
+                    ll::Layouts c; c.Parse("current\t-1\n");
+                    a.fourKnobs = true; ll::Layouts d; d.Parse(a.Serialize());
+                    check(!b.fourKnobs && c.fourKnobs && d.fourKnobs, "4 knobs: the choice is saved; an older file = 4 knobs");
+                }
+                ll::G().layouts = ll::Layouts{}; ++ll::G().version; dl.Update(app, 2013.9);
+                dl.Handle(cc(lk::kKnobCc0 + 5, 64 + 1), app, 2013.95);
+                check(rd(5) != d0, "4 knobs off: all 8 knobs again (knob 6 = DECAY)");
+            }
             {   // the SAMPLES browser from the Launchkey (approved mockup launchkey_samples, sem 2026-12-10)
                 lkbrowse::Bridge& lb = lkbrowse::G();
                 lb = lkbrowse::Bridge{};
