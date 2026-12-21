@@ -221,12 +221,17 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 4));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    // Never bigger than the screen (sem 2026-12-21, the Pi's 7" touch layout: the window ran off the screen): at most the work area
+    // less a margin, centred; what does not fit scrolls (both ways).
+    const float maxW = std::max(320.0f, vp->WorkSize.x - 20.0f), maxH = std::max(240.0f, vp->WorkSize.y - 20.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     constexpr int kLayoutPage = midimap::kLayers + midimap::kPadLayers + 1;   // KNOB PAGES: the widest page
     constexpr int kPadPage = kLayoutPage + 1;                                  // PAD PAGES
-    ImGui::SetNextWindowSize(ImVec2(midiMapLayer_ >= kLayoutPage ? std::min(1260.0f, vp->WorkSize.x - 20.0f) : 1080.0f, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(std::min(midiMapLayer_ >= kLayoutPage ? 1260.0f : 1080.0f, maxW), 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(maxW, maxH));
     lkscreens::G().preview.on = false;   // the screen editor sets it again while its page is shown
-    if (ImGui::BeginPopupModal("MidiMapDialog", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal("MidiMapDialog", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                                     ImGuiWindowFlags_HorizontalScrollbar)) {
         midimap::State& mg = midimap::G();
         ImGui::TextColored(vis::kOnV, "MIDI Map  -  Launchkey Mini MK4");
         ImGui::PushStyleColor(ImGuiCol_Text, vis::V4(vis::kTextDim));
@@ -237,7 +242,8 @@ void MenuBar::DrawMidiMapDialog(AppState& app) {
         // ... and SCREEN: the Launchkey screen editor (approved mockup launchkey_screen_editor)
         constexpr int kScreenPage = midimap::kLayers + midimap::kPadLayers;
         static const char* kPages[kPadPage + 1] = {"KNOBS 1", "KNOBS 2", "PADS: INSTRUMENTS", "PADS: LIVE", "PADS: SCENES", "SCREEN", "KNOB PAGES", "PAD PAGES"};
-        if (Segmented("##mmpage", &midiMapLayer_, kPages, kPadPage + 1, 128.0f)) { midiResetArmed_ = false; screenUi_.resetArmed = false; }
+        const float segW = std::min(128.0f, (ImGui::GetWindowWidth() - 2.0f * ImGui::GetStyle().WindowPadding.x) / static_cast<float>(kPadPage + 1) - 4.0f);   // all 8 fit a narrow screen
+        if (Segmented("##mmpage", &midiMapLayer_, kPages, kPadPage + 1, segW)) { midiResetArmed_ = false; screenUi_.resetArmed = false; }
         if (ImGui::IsItemHovered()) Hint("KNOBS 1 / 2: the Launchkey's two knob pages (its FUNC button switches them). PADS: its three pad pages (the pad arrows). SCREEN: what its screen shows. KNOB PAGES / PAD PAGES: your own FUNC pages and pad pages.");
         if (midiMapLayer_ == kPadPage) {
             DrawPadEditor(app, padUi_);
