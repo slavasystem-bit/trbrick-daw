@@ -1171,6 +1171,55 @@ inline void DrawOverview(Bitmap& bm, const std::string& title, const std::string
     }
 }
 
+// 4 knobs + VOLUME (sem 2026-12-21, approved mockup launchkey_op1_style / op1_style_4knobs): knob 1-4 each have their own mark (in
+// place of the OP-1's colours: ● ■ ▲ ◆), the same on the hardware panel later. 7 x 7 pixels around (cx, cy).
+constexpr int kVolumeSlot = 2;   // LEVEL = the track's volume: knob 8 in the 4-knob mode
+inline void DrawKnobMark(Bitmap& bm, int knob, int cx, int cy) {
+    switch (knob) {
+        case 0: pic_detail::Circle(bm, cx, cy, 3, true); break;                                   // ● knob 1
+        case 1: bm.Fill(cx - 3, cy - 3, cx + 3, cy + 3); break;                                   // ■ knob 2
+        case 2: for (int i = 0; i <= 3; ++i) { bm.HLine(cx - i, cx + i, cy - 3 + 2 * i); bm.HLine(cx - i, cx + i, cy - 2 + 2 * i); } break;   // ▲ knob 3
+        default: for (int i = 0; i <= 3; ++i) { bm.HLine(cx - 3 + i, cx + 3 - i, cy - i); bm.HLine(cx - 3 + i, cx + 3 - i, cy + i); }      // ◆ knob 4
+    }
+}
+// A thin dial: a dotted arc from 7 to 5 o'clock, solid up to the value, a pointer from the middle.
+inline void DrawDial(Bitmap& bm, int cx, int cy, int r, float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    const float a0 = 225.0f * pic_detail::kPi / 180.0f, span = 270.0f * pic_detail::kPi / 180.0f;
+    for (int i = 0; i <= 60; ++i) {
+        const float t = static_cast<float>(i) / 60.0f, a = a0 - span * t;
+        if (t <= v || i % 6 == 0) bm.Set(cx + static_cast<int>(std::lround(r * std::cos(a))), cy - static_cast<int>(std::lround(r * std::sin(a))));
+    }
+    const float a = a0 - span * v;
+    bm.Line(cx, cy, cx + static_cast<int>(std::lround((r - 2) * std::cos(a))), cy - static_cast<int>(std::lround((r - 2) * std::sin(a))));
+}
+// The screen at rest in the 4-knob mode: the instrument and the page on top, 4 dials with their marks, values and names, and the
+// volume (knob 8) as a thin bar at the right edge. `vol` < 0 = no volume (a page without an instrument).
+inline void DrawOverview4(Bitmap& bm, const std::string& title, const std::string& page, const std::array<OverviewCell, 4>& cells, float vol) {
+    bm.Clear();
+    const int room = 19 - static_cast<int>(page.size()) - 1;
+    DrawText(bm, 0, 0, title.substr(0, static_cast<size_t>(std::max(room, 0))));
+    DrawText(bm, 117 - TextWidth(page), 0, page);
+    bm.HLine(0, 117, 9);
+    for (int i = 0; i < 4; ++i) {
+        const OverviewCell& c = cells[static_cast<size_t>(i)];
+        const int cx = 15 + i * 29;
+        DrawKnobMark(bm, i, cx, 15);
+        if (!c.active) { DrawText(bm, cx - 2, 27, "-"); continue; }
+        DrawDial(bm, cx, 30, 10, c.norm);
+        const std::string v = AsciiOnly(c.value) ? c.value.substr(0, 4) : std::string("?");
+        DrawText(bm, cx - TextWidth(v) / 2, 44, v);
+        const std::string n = c.name.substr(0, 4);
+        DrawText(bm, cx - TextWidth(n) / 2, 55, n);
+    }
+    if (vol >= 0.0f) {
+        const int top = 2, bot = 62, lvl = bot - static_cast<int>(std::lround(std::clamp(vol, 0.0f, 1.0f) * (bot - top)));
+        for (int y = top; y <= bot; y += 2) bm.Set(124, y);
+        bm.Fill(122, lvl, 126, bot);
+        bm.HLine(120, 127, lvl);
+    }
+}
+
 // The SEQ pad page (approved mockup launchkey_seq v2, 2026-12-09): the conditions knob 7 steps through, in the order of the step
 // popup (ALWAYS, ONLY / ALL BUT A of B for B = 2, 3, 4, 8, FIRST, NOT FIRST, FILL, NOT FILL).
 struct SeqCond { uint8_t cond, a, b; };
@@ -1610,6 +1659,35 @@ public:
     int SeqHumanize() const { return hum_.pct; }
     bool LfoPage() const { return lfoOn_; }
     bool SongPage() const { return songOn_; }
+    // The 4-knob mode (sem 2026-12-21): knobs 1-4 turn a half of the page in use, knob 8 the volume. Not on the SEQ pads (their 8
+    // step knobs stay) or in the SAMPLES browser.
+    bool Four() const { return lklayout::G().layouts.fourKnobs && !SeqPage() && !BrowseOn(); }
+    // The page's knobs 5-8 have a job (else it is one half only).
+    bool SecondHalf(AppState& app) const {
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        for (int i = 4; i < 8; ++i) { const int sl = SlotFor(i); if (sl >= 0 && lk::ReadKnob(app, track, sl).active) return true; }
+        return false;
+    }
+    int Half(AppState& app) const { return half_ == 1 && SecondHalf(app) ? 1 : 0; }   // another instrument may have no second half
+    int HalfIndex() const { return half_; }
+    // MIDI LEARN in the 4-knob mode: the knob of the page it stands for (knob 1 on the second half = 5), -1 = none (5-8).
+    int LearnKnob(int raw) const { return !Four() ? raw : raw >= 0 && raw < 4 ? raw + 4 * half_ : -1; }
+    std::string PageName() const {
+        const lklayout::Page* cp = arpOn_ ? nullptr : CustomPage();
+        return cp != nullptr ? cp->name : arpOn_ ? "ARP" : songOn_ ? "SONG" : lfoOn_ ? "LFO" : eqOn_ ? "EQ" : knobPage_ ? "KNOBS 2" : "KNOBS 1";
+    }
+    void HalfChanged(AppState& app, double now) {
+        DropPicture();
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        std::string names;
+        for (int i = 0; i < 4; ++i) {
+            const int sl = SlotFor(i + 4 * half_);
+            const lk::Knob kn = sl >= 0 ? lk::ReadKnob(app, track, sl) : lk::Knob{};
+            names += (i ? ", " : "") + (kn.active ? lk::Upper(kn.name) : std::string("-"));
+        }
+        app.SetStatus("LAUNCHKEY KNOBS " + PageName() + " " + std::to_string(half_ + 1) + "/2: " + names + ". KNOB 8 = VOLUME");
+        if (!overviewOn_) TempScreen(PageName() + " " + std::to_string(half_ + 1) + "/2", names.substr(0, 21), now);
+    }
     // Knob 0-7 -> its slot on the page in use (-1 = free): ARP, SONG, LFO, EQ, knobs 1 / 2.
     int SlotFor(int knob) const {
         if (BrowseOn()) return BrowseSlotFor(knob);   // the SAMPLES page's knobs while the browser is open
@@ -1695,10 +1773,14 @@ public:
         const int type = m.Type();
         if (BrowseOn() && BrowseMessage(app, m, now)) return;   // the SAMPLES browser: its knobs and pads while it is open
         if (type == 0xB0 && m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) {
-            const int knob = m.d1 - lk::kKnobCc0, delta = static_cast<int>(m.d2) - 64;
+            const int phys = m.d1 - lk::kKnobCc0;   // the knob turned (its own display on the device)
+            int knob = phys;
+            const int delta = static_cast<int>(m.d2) - 64;
             if (SeqPage()) { SeqKnob(app, knob, delta, now); return; }   // the step sequencer's own knobs
+            const bool vol = Four() && knob == 7;   // 4-knob mode: knob 8 = the volume, 5-7 nothing, 1-4 = the half in use
+            if (Four() && !vol) { if (knob >= 4) return; knob += 4 * Half(app); }
             // the slot: the second page = 8..15, the EQ = 16..23; Shift + knob 3 / 4 = LFO RATE / DEPTH (24, 25)
-            const int k = SlotFor(knob);
+            const int k = vol ? lk::kVolumeSlot : SlotFor(knob);
             if (k < 0) return;   // ARP: knobs 7 / 8 are free; SONG: 5-8
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             if (delta == 0) return;
@@ -1722,7 +1804,7 @@ public:
             resendKnob_ = -1;   // a new turn: no repeat of an older picture (this knob's own picture sets it again)
             // A knob with a picture: no knob screen over it (the picture's top line has the value); the person's Mac test of
             // 2026-12-07: the picture stays until a knob of another group draws its own.
-            ShowKnob(lk::ReadKnob(app, track, k), knob, !pic, k, track);
+            ShowKnob(lk::ReadKnob(app, track, k), phys, !pic, k, track);
             lk::NameOverride().clear();
             if (pic) { picKnob_ = k; picTrack_ = track; }   // its picture goes out with the next Update
             return;
@@ -1745,6 +1827,13 @@ public:
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kBrowseCc && backStep_) {   // ▲ beside the knobs (only from there): the knob pages the other way round
             MidiMsg f = m; f.d1 = static_cast<uint8_t>(lk::kFunctionCc);
             if (SeqPage()) { Handle(f, app, now); return; }   // SEQ: the same two knob sets
+            if (Four() && !halfLock_) {   // 4 knobs: the first half of this page, else the page before at its last half
+                if (Half(app) == 1) { half_ = 0; HalfChanged(app, now); return; }
+                halfLock_ = true; Handle(m, app, now); halfLock_ = false;
+                half_ = SecondHalf(app) ? 1 : 0;
+                if (half_ == 1) HalfChanged(app, now);
+                return;
+            }
             if (funcIdx_ >= 0) { funcIdx_ = -1; DropPicture(); TellPage(app, now); return; }   // off FUNC's pages: back on the page it left
             const bool was = arrowStep_; arrowStep_ = true;
             struct Back { bool& r; bool w; ~Back() { r = w; } } back{arrowStep_, was};
@@ -1760,6 +1849,10 @@ public:
             app.SetStatus(seqFunc_ ? "LAUNCHKEY SEQ KNOBS: 1 HUMANIZE %, 2 SWING, 3 LENGTH OF THE INSTRUMENT. FUNC = THE STEP'S KNOBS"
                                    : "LAUNCHKEY SEQ KNOBS: 1 INSTRUMENT, 2 PAGE, 3 VEL, 4 GHOST / ACCENT, 5 RATCHET, 6 PROB, 7 COND, 8 TIE / SLIDE");
             return;
+        }
+        if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc && Four()) {   // 4 knobs: knobs 5-8 of the page on 1-4 first, then the next page
+            if (!halfLock_ && Half(app) == 0 && SecondHalf(app)) { half_ = 1; HalfChanged(app, now); return; }
+            half_ = 0;
         }
         if (type == 0xB0 && m.d2 > 0 && m.d1 == lk::kFunctionCc && !arrowStep_ && !FuncRingNow().empty()) {
             // FUNC's own pages (sem 2026-12-10): the page of the arrows -> FUNC page 1 -> 2 -> .. -> the last -> back to the arrows' page
@@ -2275,10 +2368,18 @@ public:
             c.value = lk::ShortValue(kn.text);
             c.norm = kn.norm;
         }
-        const lklayout::Page* cp = arpOn_ ? nullptr : CustomPage();
-        const std::string page = cp != nullptr ? cp->name : arpOn_ ? "ARP" : songOn_ ? "SONG" : lfoOn_ ? "LFO" : eqOn_ ? "EQ" : knobPage_ ? "KNOBS 2" : "KNOBS 1";
+        const std::string page = PageName();
         const std::string t = title.rfind("EQ  ", 0) == 0 ? title.substr(4) : title.rfind("LFO  ", 0) == 0 ? title.substr(5) : title;   // the page says EQ / LFO already
-        lk::DrawOverview(bm, arpOn_ ? std::string("CHORD") : songOn_ ? std::string("SONG") : t, page, cells);
+        const std::string shownTitle = arpOn_ ? std::string("CHORD") : songOn_ ? std::string("SONG") : t;
+        if (Four()) {   // 4 knobs: the half in use, the volume at the right edge
+            const int h = Half(app);
+            std::array<lk::OverviewCell, 4> four;
+            for (int i = 0; i < 4; ++i) four[static_cast<size_t>(i)] = cells[static_cast<size_t>(i + 4 * h)];
+            const lk::Knob v = lk::ReadKnob(app, track, lk::kVolumeSlot);
+            lk::DrawOverview4(bm, shownTitle, SecondHalf(app) ? page + " " + std::to_string(h + 1) + "/2" : page, four, v.active ? v.norm : -1.0f);
+            return;
+        }
+        lk::DrawOverview(bm, shownTitle, page, cells);
     }
     bool PictureHeld() const { return heldTrack_ >= 0; }
     static constexpr double kPicGap = 0.06;      // seconds between two pictures (~16 per second)
@@ -2573,6 +2674,7 @@ public:
     void SetArp(AppState& app, bool on, double now) {
         if (on == arpOn_) return;
         arpOn_ = on;
+        half_ = 0;
         arpAcc_.fill(0);
         DropPicture();
         if (on) {
@@ -2955,6 +3057,7 @@ private:
     void SetKnobPage(AppState& app, int page, double now) {
         if (page == knobPage_) return;
         knobPage_ = page;
+        half_ = 0;
         app.SetStatus(page ? "LAUNCHKEY KNOBS 2: REVERB DELAY WIDTH SPREAD DRIVE CHORUS PAN RATE PAN DEPTH. FUNC = EQ"
                            : "LAUNCHKEY KNOBS 1: FILTER RESO LEVEL PAN + ENVELOPE / SAMPLE. FUNC = KNOBS 2");
         // The overview is up (instruments pads): FUNC goes straight to the next page's 8 knobs, no text screen (the person, 2026-12-08)
@@ -3021,6 +3124,8 @@ private:
     double picAt_ = -100.0;
     bool restPending_ = false;   // the screen at rest was written but not yet brought up
     int buttonsSent_ = -1;
+    int half_ = 0;               // 4-knob mode: 0 = knobs 1-4 of the page on the knobs 1-4, 1 = its knobs 5-8
+    bool halfLock_ = false;      // stepping pages inside the ▲ path: no halves
     int funcIdx_ = -1;           // which of FUNC's own pages is on the knobs, -1 = none (the arrows' page)
     bool arrowStep_ = false;
     bool backStep_ = false;

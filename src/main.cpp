@@ -455,7 +455,7 @@ int main(int argc, char** argv) {
     const std::string lkScreensDir = userdirs::LibraryDir() + "/launchkey_screens";
     lkscreens::G().screens.Load(lkScreensDir);   // the screen editor: the person's Launchkey screens (no file = the program's own)
     const std::string lkLayoutsPath = userdirs::LibraryDir() + "/launchkey_layouts.txt";
-    lklayout::G().layouts.Load(lkLayoutsPath);   // the person's knob pages (no file = the program's own FUNC ring)
+    if (!lklayout::G().layouts.Load(lkLayoutsPath)) lklayout::G().layouts.fourKnobs = true;   // the person's knob pages (no file = the program's own FUNC ring, the 4-knob mode: sem 2026-12-21)
     midimap::G().map.Load(midiMapPath);   // MIDI LEARN: the person's own Launchkey knobs (no file = the Launchkey's own map)
     double midiRescanTimer = 2.0;   // the first frame looks for devices at once
 
@@ -546,8 +546,9 @@ int main(int argc, char** argv) {
             const double nowSec = static_cast<double>(SDL_GetTicks64()) / 1000.0;
             while (midiCtx.dawRing.Pop(dm)) {
                 // MIDI LEARN (app/MidiMap.h): a learned knob, or any knob while learning, goes to the program's knob instead
-                if (dm.Type() == 0xB0 && dm.d1 >= lk::kKnobCc0 && dm.d1 < lk::kKnobCc0 + 8 &&
-                    midimap::G().Turn(launchkey.KnobLayer(), dm.d1 - lk::kKnobCc0, static_cast<int>(dm.d2) - 64)) continue;
+                // (4-knob mode: knobs 1-4 stand for the half of the page in use; knob 8 = the volume, never learned)
+                if (dm.Type() == 0xB0 && dm.d1 >= lk::kKnobCc0 && dm.d1 < lk::kKnobCc0 + 8 && launchkey.LearnKnob(dm.d1 - lk::kKnobCc0) >= 0 &&
+                    midimap::G().Turn(launchkey.KnobLayer(), launchkey.LearnKnob(dm.d1 - lk::kKnobCc0), static_cast<int>(dm.d2) - 64)) continue;
                 // ... and a learned pad (or any pad while learning) presses the program's button
                 if (dm.Type() == 0x90 && dm.d2 > 0 && LaunchkeyDaw::PadOf(dm.d1) >= 0 &&
                     midimap::G().Press(launchkey.PadLayer(), LaunchkeyDaw::PadOf(dm.d1))) continue;
