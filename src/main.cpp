@@ -274,6 +274,7 @@ int main(int argc, char** argv) {
         cf << "zoom=" << app.uiZoomIdx << "\ndetail=" << (app.detailOpen ? 1 : 0) << "\nnextbar=" << (app.quantizeSwitches ? 1 : 0) << "\npitchrange=" << (app.pitchRange16 ? 16 : 8) << "\nclickopen=" << (app.clickOpens ? 1 : 0) << "\ndecks=" << (app.liveDecks ? 1 : 0) << "\naudiobuf=" << app.audioBufferChoice << "\naudioout=" << app.audioOutputChoice << "\nlayout=" << (app.touchLayout ? "touch" : "desktop") << "\nlastproject=" << app.projectPath << "\n";
     };
     if (firstRunSettings) writeUiSettings();
+    bool minimizedByUs = false;   // Wayland does not say when a window is minimized: set by our Minimize, cleared when it comes back
     float uiZoom = 1.0f;   // layout zoom of the previous frame (mouse positions are divided by it)
     app.projectPath = projectPath;
     if (projectExplicit && FileExists(projectPath)) {
@@ -484,6 +485,9 @@ int main(int argc, char** argv) {
                 touchkbd::HandleButton(static_cast<float>(e.button.x), static_cast<float>(e.button.y), e.type == SDL_MOUSEBUTTONDOWN)) continue;
             ImGui_ImplSDL2_ProcessEvent(&e);
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_SPACE && e.key.repeat == 0) ++app.spaceDownsRaw;   // see HandleShortcuts
+            if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_RESTORED ||
+                                              e.window.event == SDL_WINDOWEVENT_SHOWN || e.window.event == SDL_WINDOWEVENT_EXPOSED)) minimizedByUs = false;
+            if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN) minimizedByUs = false;
             if (e.type == SDL_QUIT) app.RequestDoc(AppState::DocAction::Quit);   // U8b: asks Save / Don't Save / Cancel when something is unsaved
             // N1 (LIVE-6): a device that appears (AirPods, an HDMI screen, a USB box) no longer restarts the sound. A removed one is
             // checked after a moment, and the sound is restarted only if OUR output stopped (see the watchdog below).
@@ -728,7 +732,12 @@ int main(int argc, char** argv) {
                         if (v.uv.x != white.x || v.uv.y != white.y) { v.pos.x = std::round(v.pos.x * px) / px; v.pos.y = std::round(v.pos.y * px) / px; }
             }
         }
-        if (uiTarget) {
+        const bool hidden = minimizedByUs || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
+        if (hidden) {
+            // minimized: nothing is drawn and the frame does not wait for the screen (a hidden Wayland window gets no frame
+            // callbacks), so the Launchkey, the transport and saving keep their pace; the sound runs on its own thread anyway
+            SDL_Delay(8);
+        } else if (uiTarget) {
             SDL_SetRenderTarget(sdlRenderer, uiTarget);
             SDL_SetRenderDrawColor(sdlRenderer, 21, 22, 28, 255);
             SDL_RenderClear(sdlRenderer);
@@ -748,7 +757,8 @@ int main(int argc, char** argv) {
             SDL_RenderClear(sdlRenderer);
             ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), sdlRenderer);
         }
-        SDL_RenderPresent(sdlRenderer);
+        if (!hidden) SDL_RenderPresent(sdlRenderer);
+        if (app.minimizeRequested) { app.minimizeRequested = false; SDL_MinimizeWindow(window); minimizedByUs = true; }   // View > Minimize, the touch MENU's MINIMIZE
 
         if (app.projectPath != titlePath || app.edited != titleEdited) {   // the window is named after the open project (+ "Edited"); recordings take its name too
             titlePath = app.projectPath;
