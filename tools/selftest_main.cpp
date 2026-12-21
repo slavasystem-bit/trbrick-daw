@@ -10234,16 +10234,10 @@ int main(int argc, char** argv) {
             check(dk.KnobPage() == 1, "launchkey: the device confirming Plugin mode changes nothing");
             { MidiMsg mr; mr.status = 0xB6; mr.d1 = 0x1E; mr.d2 = 0x04; dk.Handle(mr, app, 34.4); }
             check(dk.KnobPage() == 0, "launchkey: another knob mode report = back to page 1");
-            {   // the person's map of 2026-12-07: top pad 8 = the LFO on / off (white), Shift + knob 3 / 4 = LFO RATE / DEPTH
+            {   // Shift + knob 3 / 4 were LFO RATE / DEPTH (the firmware keeps Shift); the LFO pad itself is a job for own pad pages since
+                // 2026-12-21 (tested with the pad pages below)
                 SynthPatch& bp = app.EditedPatch(false, 0);
-                bp.lfoTarget = LfoTarget::Off;
-                dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.41);
-                check(bp.lfoTarget == LfoTarget::Cutoff && app.seqCursorTrack == kNumDrumTracks, "launchkey: top pad 8 = BASS's LFO on (CUTOFF the first time)");
                 bp.lfoTarget = LfoTarget::Pitch;
-                dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.42);
-                check(bp.lfoTarget == LfoTarget::Off, "launchkey: top pad 8 again = the LFO off");
-                dk.Handle(note(lk::kPadTop0 + lk::kLfoPad, 100), app, 34.43);
-                check(bp.lfoTarget == LfoTarget::Pitch, "launchkey: on again = the target it had (PITCH)");
                 const float r0 = bp.lfoRateHz, vol0b = bt.volume;
                 dk.Handle(cc(lk::kShiftCc, 127), app, 34.44);
                 dk.Handle(cc(0x55 + 2, 64 + 10), app, 34.45);
@@ -10391,16 +10385,16 @@ int main(int argc, char** argv) {
                 SynthPatch& bp = app.EditedPatch(false, 0);
                 const SynthPatch keep = bp;
                 const size_t undo0 = app.undoStack.size();
-                dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.481);
+                dk.Handle(note(lk::kPadTop0 + lk::kBrowseListPad, 100), app, 34.481);
                 const SynthPatch& b1 = all[static_cast<size_t>(bassList[0])].patch;
                 check(dk.BrowseState().cat == 0 && app.statusMessage.find("BASS 1/") != std::string::npos && bp.cutoffHz == b1.cutoffHz && bp.engineType == b1.engineType &&
                       app.undoStack.size() == undo0 + 1 && app.seqCursorTrack == kNumDrumTracks,
-                      "launchkey: bottom pad 7 = BASS's first preset loaded at once (one Undo step), the instrument stays");
-                dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.482);
+                      "launchkey: top pad 8 = BASS's first preset loaded at once (one Undo step), the instrument stays");
+                dk.Handle(note(lk::kPadTop0 + lk::kBrowseListPad, 100), app, 34.482);
                 const SynthPatch& l1 = all[static_cast<size_t>(leadList[0])].patch;
                 check(dk.BrowseState().cat == 1 && app.statusMessage.find("LEAD 1/") != std::string::npos && bp.cutoffHz == l1.cutoffHz && bp.engineType == l1.engineType,
-                      "launchkey: pad 7 again = the next category, its first preset loaded");
-                for (int c = 0; c < 5; ++c) dk.Handle(note(lk::kPadLow0 + 6, 100), app, 34.483 + c * 0.001);   // round to BASS
+                      "launchkey: top pad 8 again = the next category, its first preset loaded");
+                for (int c = 0; c < 5; ++c) dk.Handle(note(lk::kPadTop0 + lk::kBrowseListPad, 100), app, 34.483 + c * 0.001);   // round to BASS
                 check(dk.BrowseState().cat == 0, "launchkey: the categories go round");
                 dk.Handle(note(lk::kPadLow0 + 7, 100), app, 34.49);
                 const SynthPatch& b2 = all[static_cast<size_t>(bassList[bassList.size() > 1 ? 1 : 0])].patch;
@@ -10597,8 +10591,13 @@ int main(int argc, char** argv) {
         dk.Handle(note(lk::kPadLow0 + 3, 100), app, 85.1);
         check(app.seqCursorTrack == kChordTrackIndex, "launchkey: bottom pad 4 selects CHORD");
         const int curScene = app.project.currentPattern;
-        dk.Handle(note(lk::kPadTop0 + 7, 100), app, 85.2);
-        check(app.seqCursorTrack == kChordTrackIndex && app.project.currentPattern == curScene, "launchkey: a pad with no instrument does nothing");
+        {
+            const bool rec0 = app.NoteRecArmed();
+            dk.Handle(note(lk::kPadTop0 + 6, 100), app, 85.2);
+            dk.Handle(note(lk::kPadLow0 + 6, 100), app, 85.21);
+            check(app.seqCursorTrack == kChordTrackIndex && app.project.currentPattern == curScene && app.NoteRecArmed() == rec0,
+                  "launchkey: top pad 7 and bottom pad 7 are free (REC MIDI is on the Rec button, sem 2026-12-21): they do nothing");
+        }
         app.sequencer.Stop();
         dk.SetOverview(false);   // the old text screens of the scenes page (its picture: the overview checks below)
         dk.Update(app, 1000.0); sent.clear();
@@ -11206,7 +11205,8 @@ int main(int argc, char** argv) {
             {   // the person's own pad pages (approved mockup launchkey_pad_layout, sem 2026-12-09)
                 using PK = ll::PadKind;
                 const std::vector<ll::PadPage> sp = ll::StandardPadPages();
-                check(sp.size() == 4 && sp[0].pads[6].kind == PK::RecMidi && sp[0].pads[8].kind == PK::Select && sp[0].pads[8].arg == 6 && sp[1].pads[7].kind == PK::Fill &&
+                check(sp.size() == 4 && sp[0].pads[6].kind == PK::None && sp[0].pads[7].kind == PK::PresetList && sp[0].pads[14].kind == PK::None &&
+                      sp[0].pads[15].kind == PK::NextSound && sp[0].pads[8].kind == PK::Select && sp[0].pads[8].arg == 6 && sp[1].pads[7].kind == PK::Fill &&
                       sp[2].pads[9].kind == PK::Chords && sp[2].pads[9].arg == 1 && sp[3].seq, "pad pages: the program's own pages as jobs (INSTRUMENTS, LIVE, SCENES, SEQ)");
                 ll::Layouts pl; pl.list.push_back(ll::NewLayout("PADS")); pl.current = 0;
                 ll::PadPage my; my.name = "MY PERFORM";
@@ -11214,6 +11214,7 @@ int main(int argc, char** argv) {
                 ll::AssignPad(my, 1, PK::Select, kNumDrumTracks);
                 ll::AssignPad(my, 2, PK::KnobPage, 1);
                 ll::AssignPad(my, 3, PK::Mute, 0);
+                ll::AssignPad(my, 4, PK::Lfo, 0);
                 ll::PadPage seqp; seqp.name = "SEQ"; seqp.seq = true;
                 pl.list[0].padPages = {my, seqp};
                 ll::Layouts pb; pb.Parse(pl.Serialize());
@@ -11240,6 +11241,20 @@ int main(int argc, char** argv) {
                     ll::Layouts again; again.Parse(on.Serialize());
                     check(again.list[0].padPages == on.list[0].padPages, "pad pages: the moved row reads back the same (moved once)");
                 }
+                {   // sem 2026-12-21: a copy with REC MIDI / LFO on top 7 / 8 and the preset list on bottom 7 = like the program's own now
+                    ll::PadPage o1; o1.name = "OLD INSTR";
+                    ll::AssignPad(o1, 6, PK::RecMidi, 0); ll::AssignPad(o1, 7, PK::Lfo, 0); ll::AssignPad(o1, 14, PK::PresetList, 0); ll::AssignPad(o1, 15, PK::NextSound, 0);
+                    o1.pads[14].colour = 3;
+                    ll::PadPage o2 = o1; o2.name = "MINE"; ll::AssignPad(o2, 7, PK::Fill, 0);
+                    ll::Layouts ol; ol.list.push_back(ll::NewLayout("OLD")); ol.current = 0; ol.list[0].padPages = {o1, o2};
+                    ll::Layouts on; on.Parse(ol.Serialize());
+                    const auto& q = on.list[0].padPages;
+                    check(q.size() == 2 && q[0].pads[6].kind == PK::None && q[0].pads[7].kind == PK::PresetList && q[0].pads[7].colour == 3 && q[0].pads[14].kind == PK::None &&
+                          q[0].pads[15].kind == PK::NextSound && q[1].pads[6].kind == PK::RecMidi && q[1].pads[7].kind == PK::Fill && q[1].pads[14].kind == PK::PresetList,
+                          "pad pages: an older copy gets the preset list on top pad 8 (REC MIDI, LFO off the pads); a page of the person's own stays");
+                    ll::Layouts again; again.Parse(on.Serialize());
+                    check(again.list[0].padPages == on.list[0].padPages, "pad pages: the moved preset list reads back the same");
+                }
                 { ll::Layouts old; old.Parse("current\t0\nlayout\tOLD\n"); check(old.list.size() == 1 && old.list[0].padPages.empty(), "pad pages: a file from before keeps the program's own pads"); }
                 { ll::Layouts bad; bad.Parse("layout\tX\npadpage\t0\t0\tP\npad\t3\t99\t0\t0\t0\t\npad\t40\t1\t0\t0\t0\t\npad\t2\t1\t77\t1\t12\tAB\n");
                   const ll::Pad& b2 = bad.list[0].padPages[0].pads[2];
@@ -11250,6 +11265,19 @@ int main(int argc, char** argv) {
                 check(dl.CustomPads() && dl.CustomPadPage() != nullptr && dl.CustomPadPage()->name == "MY PERFORM" && dl.PadLayer() == 4, "pad pages: the layout's first pad page is on the pads");
                 dl.Handle(note(lk::kPadTop0 + 1, 100), app, 2010.1); dl.Handle(note(lk::kPadTop0 + 1, 0), app, 2010.15);
                 check(app.seqCursorTrack == kNumDrumTracks, "pad pages: a SELECT BASS pad selects the bass");
+                {   // the LFO job (was top pad 8 of the instruments until 2026-12-21)
+                    SynthPatch& lp = app.EditedPatch(false, 0);
+                    const SynthPatch keepLp = lp;
+                    lp.lfoTarget = LfoTarget::Off;
+                    dl.Handle(note(lk::kPadTop0 + 4, 100), app, 2010.11); dl.Handle(note(lk::kPadTop0 + 4, 0), app, 2010.111);
+                    check(lp.lfoTarget == LfoTarget::Cutoff, "pad pages: an LFO pad = BASS's LFO on (CUTOFF the first time)");
+                    lp.lfoTarget = LfoTarget::Pitch;
+                    dl.Handle(note(lk::kPadTop0 + 4, 100), app, 2010.12); dl.Handle(note(lk::kPadTop0 + 4, 0), app, 2010.121);
+                    check(lp.lfoTarget == LfoTarget::Off, "pad pages: the LFO pad again = the LFO off");
+                    dl.Handle(note(lk::kPadTop0 + 4, 100), app, 2010.13); dl.Handle(note(lk::kPadTop0 + 4, 0), app, 2010.131);
+                    check(lp.lfoTarget == LfoTarget::Pitch, "pad pages: on again = the target it had (PITCH)");
+                    lp = keepLp;
+                }
                 app.engine.GetMixer().repeaterWantOn = false;
                 dl.Handle(note(lk::kPadTop0 + 0, 100), app, 2010.2);
                 check(app.engine.GetMixer().repeaterWantOn, "pad pages: a HOLD STUTTER pad: on while held");

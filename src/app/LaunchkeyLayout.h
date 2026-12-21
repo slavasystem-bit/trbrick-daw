@@ -94,8 +94,8 @@ struct PadPage {
     bool operator==(const PadPage& o) const { return name == o.name && hidden == o.hidden && seq == o.seq && samples == o.samples && pads == o.pads; }
 };
 inline Pad MakePad(PadKind k, int arg = 0) { Pad p; p.kind = k; p.arg = PadHasArg(k) ? std::clamp(arg, 0, PadArgCount(k) - 1) : 0; return p; }
-// The program's own pad pages as jobs (what the first change starts from): the instruments (6 drums on top, 5 more below; top 7 / 8
-// REC MIDI, LFO; bottom 7 / 8 the preset list, the next sound), LIVE (mutes; choose fill, FILL; choose riser, RISER), SCENES (1-8
+// The program's own pad pages as jobs (what the first change starts from): the instruments (6 drums on top, 6 more below; top 8 the
+// preset list, bottom 8 the next sound, top 7 / bottom 7 free - sem 2026-12-21), LIVE (mutes; choose fill, FILL; choose riser, RISER), SCENES (1-8
 // on top, chords 1-8 below), SEQ.
 inline std::vector<PadPage> StandardPadPages() {
     std::vector<PadPage> v(4);
@@ -104,7 +104,7 @@ inline std::vector<PadPage> StandardPadPages() {
     for (int i = 0; i < 6; ++i) {   // BASS, SYNTH 2, SYNTH 3, CHORD, CHORD 2, SAMPLER: the screen's order (kTrackOrder)
         v[0].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Select, kTrackOrder[6 + i]); v[1].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Mute, kTrackOrder[6 + i]);
     }
-    v[0].pads[6] = MakePad(PadKind::RecMidi); v[0].pads[7] = MakePad(PadKind::Lfo); v[0].pads[14] = MakePad(PadKind::PresetList); v[0].pads[15] = MakePad(PadKind::NextSound);
+    v[0].pads[7] = MakePad(PadKind::PresetList); v[0].pads[15] = MakePad(PadKind::NextSound);
     v[1].pads[6] = MakePad(PadKind::NextFill); v[1].pads[7] = MakePad(PadKind::Fill); v[1].pads[14] = MakePad(PadKind::NextRiser); v[1].pads[15] = MakePad(PadKind::Riser);
     for (int i = 0; i < 8; ++i) { v[2].pads[static_cast<size_t>(i)] = MakePad(PadKind::Scene, i); v[2].pads[static_cast<size_t>(8 + i)] = MakePad(PadKind::Chords, i); }
     return v;
@@ -275,6 +275,16 @@ struct Layouts {
             pp.pads[12] = c2; pp.pads[13] = smp;
         }
     }
+    // sem 2026-12-21: pages copied from the program's own while top 7 / 8 were REC MIDI / LFO and bottom 7 the preset list (all four
+    // pads 7 / 8 still exactly so) become like the program's own now: top 8 the preset list, top 7 and bottom 7 free. The preset
+    // list pad keeps its colour / name. A page changed there in any way is left alone.
+    static void MovePresetListPad(PadPage& pp) {
+        if (pp.seq || pp.samples) return;
+        const Pad &rec = pp.pads[6], &lfo = pp.pads[7], &list = pp.pads[14], &next = pp.pads[15];
+        if (rec.kind != PadKind::RecMidi || lfo.kind != PadKind::Lfo || list.kind != PadKind::PresetList || next.kind != PadKind::NextSound) return;
+        const Pad moved = list;
+        pp.pads[6] = Pad(); pp.pads[14] = Pad(); pp.pads[7] = moved;
+    }
     void Parse(const std::string& text) {
         list.clear(); current = -1;
         std::istringstream in(text);
@@ -320,7 +330,7 @@ struct Layouts {
         }
         for (Layout& l : list)   // a group with no pages (an old or broken file) gets the program's own
             for (int g = 0; g < kGroups; ++g) if (l.groups[static_cast<size_t>(g)].empty()) l.groups[static_cast<size_t>(g)] = StandardPages(g);
-        for (Layout& l : list) for (PadPage& pp : l.padPages) MoveChord2Pad(pp);
+        for (Layout& l : list) for (PadPage& pp : l.padPages) { MoveChord2Pad(pp); MovePresetListPad(pp); }
         current = cur >= 0 && cur < static_cast<int>(list.size()) ? cur : -1;
     }
     bool Save(const std::string& path) const {
