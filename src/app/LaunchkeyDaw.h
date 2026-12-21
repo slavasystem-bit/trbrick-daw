@@ -1672,6 +1672,41 @@ public:
     int HalfIndex() const { return half_; }
     // MIDI LEARN in the 4-knob mode: the knob of the page it stands for (knob 1 on the second half = 5), -1 = none (5-8).
     int LearnKnob(int raw) const { return !Four() ? raw : raw >= 0 && raw < 4 ? raw + 4 * half_ : -1; }
+    // WORKFLOW LOG: where the Launchkey is now (pad page, knob page and half, the selected instrument). Under the scene lock.
+    std::string WorkflowWhere(AppState& app) const {
+        static const char* kPads[4] = {"INSTRUMENTS", "LIVE", "SCENES", "SEQ"};
+        const lklayout::PadPage* pp = CustomPadPage();
+        const std::string pads = BrowseOn() ? std::string("SAMPLES") : pp != nullptr ? pp->name : std::string(kPads[std::clamp(padMode_, 0, 3)]);
+        const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
+        std::string knobs = SeqPage() ? std::string(seqFunc_ ? "SEQ TRACK" : "SEQ STEP") : PageName();
+        if (Four() && SecondHalf(app)) knobs += " " + std::to_string(Half(app) + 1) + "/2";
+        if (funcIdx_ >= 0) knobs += " (FUNC)";
+        return "PADS=" + pads + " KNOBS=" + knobs + " SEL=" + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
+    }
+    // WORKFLOW LOG: the words for a message from the DAW port ("" = not written: releases, knob detents go apart).
+    static std::string WorkflowWhat(const MidiMsg& m) {
+        const int type = m.Type();
+        if ((type == 0x90) && m.d2 > 0 && PadOf(m.d1) >= 0) { const int p = PadOf(m.d1); return std::string(p < 8 ? "PAD TOP " : "PAD LOW ") + std::to_string(p % 8 + 1); }
+        if (type != 0xB0 || m.d2 == 0) return std::string();
+        switch (m.d1) {
+            case lk::kFunctionCc: return "FUNC";
+            case lk::kKnobPageUpCc: return "KNOB PAGE UP";
+            case lk::kKnobPageDownCc: return "KNOB PAGE DOWN";
+            case lk::kPageUpCc: return "PAD PAGE UP";
+            case lk::kPageDownCc: return "PAD PAGE DOWN";
+            case lk::kTrackLeftCc: return "TRACK LEFT";
+            case lk::kTrackRightCc: return "TRACK RIGHT";
+            case lk::kPlayCc: return "PLAY";
+            case lk::kRecCc: return "REC";
+            case lk::kBrowseCc: return "SAMPLES ARROW";
+            case lk::kArpCc: return "ARP";
+            case lk::kShiftCc: return std::string();
+            default: break;
+        }
+        if (m.d1 >= lk::kKnobCc0 && m.d1 < lk::kKnobCc0 + 8) return std::string();
+        char b[16]; std::snprintf(b, sizeof b, "CC %d", m.d1);
+        return b;
+    }
     std::string PageName() const {
         const lklayout::Page* cp = arpOn_ ? nullptr : CustomPage();
         return cp != nullptr ? cp->name : arpOn_ ? "ARP" : songOn_ ? "SONG" : lfoOn_ ? "LFO" : eqOn_ ? "EQ" : knobPage_ ? "KNOBS 2" : "KNOBS 1";

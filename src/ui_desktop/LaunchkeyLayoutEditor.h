@@ -12,6 +12,7 @@
 #include "app/AppState.h"
 #include "app/LaunchkeyDaw.h"
 #include "app/LaunchkeyLayout.h"
+#include "app/WorkflowLog.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -145,6 +146,20 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
     if (ImGui::IsItemHovered())
         Hint(L.fourKnobs ? "4 KNOBS + VOL (like the hardware groovebox): knobs 1-4 turn the page, FUNC / the arrows show its knobs 5-8 on them, knob 8 = the volume, 5-7 do nothing. Click: all 8 knobs."
                          : "All 8 knobs turn the page. Click: 4 KNOBS + VOL (like the hardware groovebox).");
+    ImGui::SameLine(0, 8);
+    {
+        wflog::Log& wl = wflog::G();
+        const bool on = wl.On();
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, vis::kRed);
+        if (MiniButton(on ? "\xE2\x97\x8F LOG ON###wflog" : "LOG###wflog", 90)) {
+            if (on) { wl.Stop(ImGui::GetTime()); app.SetStatus("WORKFLOW LOG OFF: Library/workflow_log.txt"); }
+            else if (wl.Start()) app.SetStatus("WORKFLOW LOG ON: every Launchkey pad, button and knob goes into Library/workflow_log.txt");
+            else app.SetStatus("CANNOT WRITE Library/workflow_log.txt");
+        }
+        if (on) ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+            Hint("WORKFLOW LOG: while on, every Launchkey pad, button and knob turn is written with the time, the pages and what the program did into Library/workflow_log.txt. Play as usual, then send the file. Keys (notes) are not written.");
+    }
     ImGui::SameLine(0, 24);
     ImGui::TextDisabled("FOR");
     ImGui::SameLine();

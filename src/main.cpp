@@ -15,6 +15,7 @@
 #include "app/MidiKeyTarget.h"
 #include "app/LaunchkeyDaw.h"
 #include "app/MidiMap.h"
+#include "app/WorkflowLog.h"
 #include "platform/AudioOut.h"
 #include "platform/MidiInput.h"
 #include "platform/ScreenKeyboard.h"
@@ -452,6 +453,7 @@ int main(int argc, char** argv) {
     LaunchkeyDaw launchkey;
     const bool midiOn = midiIn.Start(&OnMidiBytes, &midiCtx);
     const std::string midiMapPath = userdirs::LibraryDir() + "/midi_map.txt";
+    wflog::G().path = userdirs::LibraryDir() + "/workflow_log.txt";   // WORKFLOW LOG (MIDI Map > KNOB PAGES > LOG)
     const std::string lkScreensDir = userdirs::LibraryDir() + "/launchkey_screens";
     lkscreens::G().screens.Load(lkScreensDir);   // the screen editor: the person's Launchkey screens (no file = the program's own)
     const std::string lkLayoutsPath = userdirs::LibraryDir() + "/launchkey_layouts.txt";
@@ -544,7 +546,28 @@ int main(int argc, char** argv) {
             }
             MidiMsg dm;   // part 2: pads, knobs, buttons (each takes the scene lock itself)
             const double nowSec = static_cast<double>(SDL_GetTicks64()) / 1000.0;
+            wflog::Log& wl = wflog::G();
+            wl.Tick(nowSec);
             while (midiCtx.dawRing.Pop(dm)) {
+                // WORKFLOW LOG (sem 2026-12-21): the press / knob, where the Launchkey was, what the program said
+                std::string wlWhat, wlWhere;
+                int wlKnob = -1;
+                const float wlTimer = app.statusMessageTimer;
+                if (wl.On()) {
+                    SceneLock wlLock(app.sequencer.PatternMutex(), "WORKFLOW LOG");
+                    wlWhat = LaunchkeyDaw::WorkflowWhat(dm);
+                    if (dm.Type() == 0xB0 && dm.d1 >= lk::kKnobCc0 && dm.d1 < lk::kKnobCc0 + 8) wlKnob = dm.d1 - lk::kKnobCc0;
+                    if (!wlWhat.empty() || wlKnob >= 0) wlWhere = launchkey.WorkflowWhere(app);
+                }
+                struct WlDone {
+                    wflog::Log& l; AppState& a; const std::string& what; const std::string& where; int knob; int delta; float t0; double now;
+                    ~WlDone() {
+                        if (!l.On()) return;
+                        const std::string r = a.statusMessageTimer > t0 ? a.statusMessage : std::string();
+                        if (knob >= 0) l.Knob(now, knob, delta, where, r);
+                        else if (!what.empty()) l.Event(now, what, where, r);
+                    }
+                } wlDone{wl, app, wlWhat, wlWhere, wlKnob, static_cast<int>(dm.d2) - 64, wlTimer, nowSec};
                 // MIDI LEARN (app/MidiMap.h): a learned knob, or any knob while learning, goes to the program's knob instead
                 // (4-knob mode: knobs 1-4 stand for the half of the page in use; knob 8 = the volume, never learned)
                 if (dm.Type() == 0xB0 && dm.d1 >= lk::kKnobCc0 && dm.d1 < lk::kKnobCc0 + 8 && launchkey.LearnKnob(dm.d1 - lk::kKnobCc0) >= 0 &&
