@@ -798,7 +798,7 @@ struct AppState {
             for (Step& st : pat.tracks[trackIndex].steps) st = Step{};
         }
         if (scene == sequencer.PlayPatternIndex()) engine.GetMixer().SyncFromPattern(pat);
-        SetStatus(pat.tracks[trackIndex].name + " ERASED IN SCENE " + std::to_string(scene + 1));
+        SetStatus(TrackDisplayName(pat.tracks[trackIndex]) + " ERASED IN SCENE " + std::to_string(scene + 1));
         return true;
     }
 
@@ -2663,7 +2663,7 @@ public:
         PushUndo();
         const int merged = ConvertTrackGrid(t, oldSpb, newSpb);
         t.grid = static_cast<uint8_t>(g);
-        std::string msg = std::string(t.type == TrackType::Synth && t.slotIndex == 0 ? "BASS" : t.name) + " GRID " + (g == 0 ? std::string("SCENE (") + GridLabel(newSpb) + ")" : std::string(GridLabel(g)));
+        std::string msg = TrackDisplayName(t) + " GRID " + (g == 0 ? std::string("SCENE (") + GridLabel(newSpb) + ")" : std::string(GridLabel(g)));
         if (merged > 0) msg += " (" + std::to_string(merged) + " NOTES MERGED)";
         SetStatus(msg);
         return merged;
@@ -2820,7 +2820,7 @@ public:
         PushUndo();
         RewriteDrumSlotFromGenreNoUndo(slot, genreIndex);
         SyncMixer(CurrentPattern());
-        SetStatus(std::string(DrumSlotName(static_cast<DrumSlot>(slot))) + " SWAPPED: " + all[genreIndex].name + lastGridBack);
+        SetStatus(std::string(TrackNameText(slot)) + " SWAPPED: " + all[genreIndex].name + lastGridBack);
     }
 
     void SwapDrumSlotRandom(int slot) {
@@ -5049,7 +5049,7 @@ public:
         } else {
             CurrentPattern().synthPatches[static_cast<size_t>(prSynthIndex)] = patch;
             PushEditedPatchToEngine(false, prSynthIndex);
-            SetStatus("SYNTH " + std::to_string(prSynthIndex + 1) + ": " + label);
+            SetStatus(std::string(TrackNameFull(kNumDrumTracks + prSynthIndex)) + ": " + label);
         }
     }
     // The user-saved counterpart above dispatches to -- saves whichever
@@ -5180,7 +5180,7 @@ public:
         const std::string sceneKit = TrackKitFolder(project.currentPattern, tr.slotIndex);   // v44.26: a drum with a kit of its own gets the sample in that kit
         const std::string sceneKitDisk = KitDiskPath(sceneKit), projDir = DirNameOf(projectPath);
         const bool ownKit = !tr.kitFolder.empty();
-        const std::string trackName = tr.name;
+        const std::string trackName = TrackDisplayName(tr);
         auto res = std::make_shared<SlotCopy>();
         const int slotIndex = tr.slotIndex, rate = engine.SampleRate();
         const DrumKit* kit = engine.GetKit();   // Build() is const and only reads files

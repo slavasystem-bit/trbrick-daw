@@ -9,6 +9,7 @@
 // The colours follow one rule everywhere: amber = what you play with (repeats, trim), green = who plays, blue = level, yellow = fill,
 // red = transition, the track colours = instruments (TrackColor).
 #include "Visual.h"
+#include "core/TrackNames.h"
 #include "core/Types.h"
 #include "imgui.h"
 #include <algorithm>
@@ -115,11 +116,7 @@ inline void DrawGlyph(ImDrawList* dl, Glyph g, ImVec2 centre, float size, ImU32 
     }
 }
 
-// The eleven instruments (global track index: Kick, Snare, Clap, C.Hat, O.Hat, Perc, Bass, Syn 2, Syn 3, Chord, Sampler), same 24 x 24 box.
-inline const char* InstrumentName(int t) {
-    static const char* k[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL", "CHRD2"};
-    return k[std::clamp(t, 0, kNumTracks - 1)];
-}
+// The twelve instruments (global track index, see core/TrackNames.h), same 24 x 24 box.
 inline void DrawInstrumentGlyph(ImDrawList* dl, int track, ImVec2 centre, float size, ImU32 col) {
     const float s = size / 24.0f;
     glyph_detail::Pen p{dl, ImVec2(centre.x - size * 0.5f, centre.y - size * 0.5f), s, col, std::max(1.2f, size * 0.09f)};

@@ -29,7 +29,7 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
     ImGui::SetCursorPos(ImVec2(origin.x, origin.y + (layout.headerH - ImGui::GetFrameHeight()) * 0.5f));
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("MIXER");
-    {
+    if (!app.touchLayout) {   // the touch layout has pages of its own for the roll and the lanes: these buttons would do nothing there
         // A Synth / Chord track is selected but the roll was closed: offer a
         // one-click way back to it.
         TrackType selType = pat.tracks[std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)].type;

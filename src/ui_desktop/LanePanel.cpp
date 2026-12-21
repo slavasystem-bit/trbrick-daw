@@ -33,9 +33,11 @@ void LanePanel::Draw(AppState& app, const LiveLayout& layout) {
 
     // ---- header -----------------------------------------------------------
     ImGui::SetCursorPos(ImVec2(origin.x, origin.y + (layout.headerH - ImGui::GetFrameHeight()) * 0.5f));
-    if (ImGui::Button("X  MIXER")) app.deskLanesClosed = true;
-    if (ImGui::IsItemHovered()) Hint("Close the lanes and bring the mixer back");
-    ImGui::SameLine(0, 8);
+    if (!app.touchLayout) {   // touch: the mixer is a tab, there is nothing to close
+        if (ImGui::Button("X  MIXER")) app.deskLanesClosed = true;
+        if (ImGui::IsItemHovered()) Hint("Close the lanes and bring the mixer back");
+        ImGui::SameLine(0, 8);
+    }
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(vis::kHeadingV, "LANES");
     ImGui::SameLine(0, 6);

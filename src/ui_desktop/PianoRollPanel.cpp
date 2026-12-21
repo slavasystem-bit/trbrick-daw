@@ -189,9 +189,11 @@ void PianoRollPanel::Draw(AppState& app, const LiveLayout& layout) {
 
     // ---- header ----------------------------------------------------------
     ImGui::SetCursorPos(ImVec2(origin.x, origin.y + (layout.headerH - ImGui::GetFrameHeight()) * 0.5f));
-    if (ImGui::Button("X  MIXER")) app.deskRollClosed = true;
-    if (ImGui::IsItemHovered()) Hint("Close the piano roll and bring the mixer back");
-    ImGui::SameLine(0, 8);
+    if (!app.touchLayout) {   // touch: the mixer is a tab, there is nothing to close
+        if (ImGui::Button("X  MIXER")) app.deskRollClosed = true;
+        if (ImGui::IsItemHovered()) Hint("Close the piano roll and bring the mixer back");
+        ImGui::SameLine(0, 8);
+    }
     ImGui::AlignTextToFramePadding();   // UI-7: no ROLL word any more (the pictogram and the name say whose notes these are), so the row fits at 1440 px
     {   // v44.37: the instrument's pictogram before its name
         const ImVec2 p = ImGui::GetCursorScreenPos();

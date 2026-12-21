@@ -69,10 +69,6 @@ struct Geo { float x0 = 0, x1 = 0; };
 
 // How tall / opaque something at `db` is drawn: 0 dB = full, the lowest level = a sliver.
 float LevelFrac(int db) { return db <= kAutoMinDb ? 0.08f : std::clamp(1.0f + static_cast<float>(std::min(db, 0)) / 36.0f, 0.2f, 1.0f); }
-const char* TrackNameShort(int t) {
-    static const char* k[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL", "CHRD2"};
-    return k[std::clamp(t, 0, kNumTracks - 1)];
-}
 std::string DbText(int db) { return db <= kAutoMinDb ? std::string("off") : (std::to_string(db) + " dB"); }
 
 } // namespace
@@ -232,7 +228,6 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
     const float contentBottom = det ? yDyn + dynH : yLane + laneH;
 
     // ---- labels (fixed on the left) ---------------------------------------------------------------------------------
-    static const char* kTrk[kNumTracks] = {"KICK", "SNARE", "CLAP", "C.HAT", "O.HAT", "PERC", "BASS", "SYN 2", "SYN 3", "CHORD", "SMPL", "CHRD2"};
     ImGui::BeginChild("##BrickLabels", ImVec2(labelW, H), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs);
     {   // v44.36: the rows are named by pictograms (the name and what the row does are in the info line)
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -254,7 +249,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                 const float sz = std::clamp(rowH - 1.0f, 6.0f, 15.0f);
                 const bool hov = over(y0, y1);
                 DrawInstrumentGlyph(dl, t, ImVec2(cx, o.y + (y0 + y1) * 0.5f), sz, hov ? vis::kText : TrackColor(t));
-                if (hov) Hint("%s: the row of who plays it on each brick. Click or drag on the row to switch it off / on.", kTrk[t]);
+                if (hov) Hint("%s: the row of who plays it on each brick. Click or drag on the row to switch it off / on.", TrackNameShort(t));
             }
             {   // v44.21: the lane rows share one look: MIX, the DJ filter and the instrument you have selected
                 const int rows = std::clamp(static_cast<int>(dynH / laneMin), 1, laneRows);
@@ -275,9 +270,9 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                         dl->AddText(nullptr, vis::kMinTextPt, ImVec2(c.x - tw * 0.5f, c.y + 3.0f), hov ? vis::kText : pc, sn);
                     }
                     else DrawInstrumentGlyph(dl, id, c, sz, hov ? vis::kText : TrackColor(id));
-                    if (hov && id == kLaneParam0) Hint("%s %s: the parameter row you chose on the PARAM page, over each brick (drag the dots). Click an empty cell to start one on that brick.", kTrk[std::clamp(parTrack_, 0, kNumTracks - 1)], AutoParamName(parParam_));
+                    if (hov && id == kLaneParam0) Hint("%s %s: the parameter row you chose on the PARAM page, over each brick (drag the dots). Click an empty cell to start one on that brick.", TrackNameShort(parTrack_), AutoParamName(parParam_));
                     else if (hov) Hint(id == kLaneMix ? "MIX: the level of the whole brick from its start to its end (drag the dots)." : id == kLaneFilter ? "FILTER: the DJ filter over each brick (below the middle closes the sound, above thins it)."
-                                                    : "%s: the level of the selected instrument over each brick (drag the dots). Choose the instrument on the LEVEL page below (or right-click its bar in WHO PLAYS).", kTrk[std::clamp(id, 0, kNumTracks - 1)]);   // audit v44.43: id is 10 / 11 on the MIX / FILTER rows, the argument is evaluated either way
+                                                    : "%s: the level of the selected instrument over each brick (drag the dots). Choose the instrument on the LEVEL page below (or right-click its bar in WHO PLAYS).", TrackNameShort(id));   // audit v44.43: id is 10 / 11 on the MIX / FILTER rows, the argument is evaluated either way
                 }
             }
         }
@@ -542,7 +537,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                     if (onEdge) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
                     else if (hovBlock >= 0 || drag_ == Drag::FillMove) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                     if (hov && drag_ == Drag::None) {
-                        if (hovBlock >= 0) Hint("FILL on brick %d: %s, %s, %s\\n%s\\nDrag the block: move it (inside the brick or onto another brick).  Click: remove it.  Drag the left edge: 1/2 / 1 / 2 / 4 / 8 beats.  Right-click: kind, break, when, length, none.",
+                        if (hovBlock >= 0) Hint("FILL on brick %d: %s, %s, %s\n%s\nDrag the block: move it (inside the brick or onto another brick).  Click: remove it.  Drag the left edge: 1/2 / 1 / 2 / 4 / 8 beats.  Right-click: kind, break, when, length, none.",
                                                              i + 1, FillKindName(fr.kind), FillLenLabel(fr.beats).c_str(), FillWhenName(fr.when),
                                                              own ? "This brick has its own fill." : (cs.fillMode == FillMode::Scene ? "Taken from the scene's fill (dragging gives the brick its own)." : ""));
                         else if (fr.when == FillWhen::Off) Hint("Click: add a fill at the end of brick %d (2 beats).  Right-click: more.", i + 1);
@@ -595,7 +590,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                     if (ImGui::IsItemActive() && drag_ == Drag::TransLen && dragBrick_ == i) {
                         const int nb = snapChoice((dragRightX_ - mouse.x) / ppb, kTransBars);
                         if (cs.riserBars != nb) { cs.riserBars = static_cast<uint8_t>(nb); app.sequencer.RefreshArrangement(); }
-                        Hint("%d bar%s before the brick%s", nb, nb == 1 ? "" : "s", nb > prevBars + 1e-6 ? "\\n(the brick before is shorter: it starts at the beginning of that one)" : "");
+                        Hint("%d bar%s before the brick%s", nb, nb == 1 ? "" : "s", nb > prevBars + 1e-6 ? "\n(the brick before is shorter: it starts at the beginning of that one)" : "");
                     }
                     if (ImGui::IsItemDeactivated() && drag_ == Drag::TransLen) drag_ = Drag::None;
                     if (ImGui::IsItemActive() && drag_ == Drag::TransMove && dragBrick_ == i) {
@@ -625,7 +620,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                     if (onEdge) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
                     else if ((has && hov && mouse.x >= xa) || drag_ == Drag::TransMove) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                     if (hov && drag_ == Drag::None) {
-                        if (has) Hint("TRANSITION into brick %d: %s.\\nIt starts up to %d bar%s before the brick (on a bar line) and its peak lands exactly on the first beat (the white line).\\nDrag the block: onto another brick's start.  Click: remove it.  Drag the left edge: 1 / 2 / 4 / 8 bars.  Right-click: sound, length, none.",
+                        if (has) Hint("TRANSITION into brick %d: %s.\nIt starts up to %d bar%s before the brick (on a bar line) and its peak lands exactly on the first beat (the white line).\nDrag the block: onto another brick's start.  Click: remove it.  Drag the left edge: 1 / 2 / 4 / 8 bars.  Right-click: sound, length, none.",
                                                    i + 1, rp.NameAt(cs.riser).c_str(), cs.riserBars, cs.riserBars == 1 ? "" : "s");
                         else Hint("Click: add a transition (riser / impact) that lands on the first beat of brick %d.  Right-click: more.", i + 1);
                     }
@@ -781,7 +776,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                         const bool inC = winHovered && drag_ == Drag::None && mouse.x >= gx0 + 1.0f && mouse.x < gx1 - 1.0f && mouse.y >= top && mouse.y < top + rh;
                         dl->AddText(nullptr, vis::kMinTextPt, ImVec2((gx0 + gx1) * 0.5f - 3.0f, top + rh * 0.5f - 5.0f), WithAlpha(TrackColor(parTrack_), inC ? 200 : 60), "+");
                         if (inC) {
-                            Hint("Brick %d has no %s %s row yet. Click to start one, then drag the dots.", i + 1, kTrk[std::clamp(parTrack_, 0, kNumTracks - 1)], AutoParamName(parParam_));
+                            Hint("Brick %d has no %s %s row yet. Click to start one, then drag the dots.", i + 1, TrackNameShort(parTrack_), AutoParamName(parParam_));
                             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive()) { selectBrick(i); app.AddBrickParamRow(i, parTrack_, parParam_); }
                         }
                         continue;
@@ -824,7 +819,7 @@ void BricksPanel::Draw(AppState& app, ChainPanel& /*chain*/, bool showDetails) {
                     const bool inCell = winHovered && drag_ == Drag::None && mouse.x >= x0 + 1.0f && mouse.x < x1 - 1.0f && mouse.y >= top && mouse.y < top + rh && !ImGui::IsPopupOpen("DynMenu");
                     if (inCell) {
                         int lo, hi; LaneRange(id, &lo, &hi);
-                        if (id == kLaneParam0) Hint("%s %s of brick %d (%s).\nClick on empty space = add a point, drag the points.  Shift: finer.  Double-click an inner point: remove it.  Right-click: the PARAM page.\n%s.", kTrk[std::clamp(parTrack_, 0, kNumTracks - 1)], AutoParamName(parParam_), i + 1, hotPt >= 0 ? valText(id, ln->val[hotPt]).c_str() : "0 = the sound as it is", ParamHundred(parParam_));
+                        if (id == kLaneParam0) Hint("%s %s of brick %d (%s).\nClick on empty space = add a point, drag the points.  Shift: finer.  Double-click an inner point: remove it.  Right-click: the PARAM page.\n%s.", TrackNameShort(parTrack_), AutoParamName(parParam_), i + 1, hotPt >= 0 ? valText(id, ln->val[hotPt]).c_str() : "0 = the sound as it is", ParamHundred(parParam_));
                         else if (hotPt >= 0) Hint("%s of brick %d, point %d (%s).\nDrag: move it.  Shift: finer.  Option + click: back to 0.  Double-click an inner point: remove it.  Esc while dragging: cancel.", id == kLaneMix ? "MIX" : id == kLaneFilter ? "FILTER" : TrackNameShort(id), i + 1, hotPt + 1, valText(id, flat ? 0 : ln->val[hotPt]).c_str());
                         else Hint("%s of brick %d: click on empty space = add a point, drag the points.\n%s Right-click: ready-made shapes.", id == kLaneMix ? "MIX (dB)" : id == kLaneFilter ? "FILTER: up = high-pass thins the low end, down = low-pass darkens the sound, the middle line = open" : TrackNameShort(id), i + 1,
                                   id == kLaneFilter ? "" : "All the way down = silence.");

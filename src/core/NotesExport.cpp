@@ -191,7 +191,7 @@ bool ExportPatternNotesText(const Pattern& pattern, const std::string& path) {
     // Then the 4 melodic tracks (Synth 1/2/3 + Chord), each still its own
     // block. Chord's cells can run up to 4 notes joined with "+" (see
     // CellFor), hence its wider column.
-    static const char* kSynthLabels[kNumSynthTracks] = {"SYNTH 1   ", "SYNTH 2   ", "SYNTH 3   "};
+    static const char* kSynthLabels[kNumSynthTracks] = {"BASS      ", "SYNTH 2   ", "SYNTH 3   "};
     for (int s = 0; s < kNumSynthTracks; ++s) {
         const Track* t = &pattern.tracks[kNumDrumTracks + s];
         AppendSingleTrackGrid(out, kSynthLabels[s], EffectiveLength(*t, pattern), t->useOwnLength,
@@ -286,7 +286,7 @@ bool ExportMidiCaptureText(const MidiCapture& capture, float bpm, const std::str
     }
     AppendMultiTrackGrid(out, "DRUMS     ", drumRows, 4);
 
-    static const char* kSynthLabels[kNumSynthTracks] = {"SYNTH 1   ", "SYNTH 2   ", "SYNTH 3   "};
+    static const char* kSynthLabels[kNumSynthTracks] = {"BASS      ", "SYNTH 2   ", "SYNTH 3   "};
     for (int s = 0; s < kNumSynthTracks; ++s) {
         AppendSingleTrackGrid(out, kSynthLabels[s], totalSteps, false,
                                [&synthCells, s](int idx) { return synthCells[s][static_cast<size_t>(idx)]; }, 4);

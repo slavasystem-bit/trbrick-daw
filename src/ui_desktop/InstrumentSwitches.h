@@ -122,7 +122,7 @@ inline std::string LiveGroupAutoName(uint16_t bits) {
     std::string out; int n = 0, extra = 0;
     for (int t : kTrackOrder) {
         if (!(bits & (1u << t))) continue;
-        if (n < 2) { if (n) out += "+"; out += InstrumentName(t); } else ++extra;
+        if (n < 2) { if (n) out += "+"; out += TrackNameShort(t); } else ++extra;
         ++n;
     }
     if (extra) out += "+" + std::to_string(extra);
@@ -152,7 +152,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { editing = i; ImGui::OpenPopup(popupId); }
             if (ImGui::IsItemHovered()) {
                 std::string who;
-                for (int t : kTrackOrder) if (g.bits & (1u << t)) { if (!who.empty()) who += ", "; who += InstrumentName(t); }
+                for (int t : kTrackOrder) if (g.bits & (1u << t)) { if (!who.empty()) who += ", "; who += TrackNameShort(t); }
                 Hint("%s: %s off or on together.  Right-click = change or delete this button.", LiveGroupLabel(g).c_str(), who.c_str());
             }
         } else if (!shownAdd) {
@@ -187,7 +187,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
             DrawBar(dl, t, p0, p1, true, !on, false);
             if (on) dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), IM_COL32(255, 255, 255, 230), 3.0f, 0, 2.0f);
             else if (hov) dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), vis::kLineHi, 3.0f);
-            if (hov) Hint("%s: %s.  Click = in / out of this button.", InstrumentName(t), on ? "this button mutes it" : "not in this button");
+            if (hov) Hint("%s: %s.  Click = in / out of this button.", TrackNameShort(t), on ? "this button mutes it" : "not in this button");
             ImGui::PopID();
         }
         ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + h + 6.0f));

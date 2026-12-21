@@ -144,7 +144,7 @@ void HandleShortcuts(AppState& app) {
     }
     if (cmd && (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) || ImGui::IsKeyPressed(ImGuiKey_RightArrow, false))) {
         const int dir = ImGui::IsKeyPressed(ImGuiKey_RightArrow, false) ? 1 : -1;
-        app.seqCursorTrack = (std::clamp(app.seqCursorTrack, 0, kNumTracks - 1) + dir + kNumTracks) % kNumTracks;
+        app.seqCursorTrack = kTrackOrder[(TrackDisplayPos(std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)) + dir + kNumTracks) % kNumTracks];   // in the order of the screen, like the Launchkey
         return;
     }
     if (!cmd) {

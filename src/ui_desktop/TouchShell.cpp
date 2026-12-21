@@ -271,7 +271,6 @@ void DrawSound(AppState& app, ShellPanels& p, float h) {
             name = TrackDisplayName(app.CurrentPattern().tracks[static_cast<size_t>(ti)]);
         }
         char lb[48];
-        if (name == "ClosedHH") name = "C.Hat"; else if (name == "OpenHH") name = "O.Hat";
         std::snprintf(lb, sizeof lb, "%.8s###touchChip%d", name.c_str(), ti);
         const bool on = app.seqCursorTrack == ti;
         ToggleColors tc = ToggleTab();
@@ -342,7 +341,7 @@ void DrawMix(AppState& app, ShellPanels& p, float h) {
     ImGui::PushFont(nullptr, kTouchFont);
     static const char* const kViews[3] = {"MIXER", "MIX LAB", "MASTER FX"};
     if (TouchSegments("##touchMixView", &t.mixView, kViews, 3, 110.0f)) app.OpenTool(ToolFor(t));
-    if (ImGui::IsItemHovered()) Hint("MIXER: level, pan and mute of every instrument. MIX LAB: where they fight for the same frequencies. MASTER FX: delay, reverb, sidechain and the master chain.");
+    if (ImGui::IsItemHovered()) Hint("MIXER: level and pan of every instrument (mute and solo: LIVE). MIX LAB: where they fight for the same frequencies. MASTER FX: delay, reverb, sidechain and the master chain.");
     if (t.mixView == 1) {
         ImGui::SameLine(0, 18);
         const DraftAct act = DrawDraftStrip(p.mixLabPanel.DraftView(app), kTouchGap, kTouchDangerGap);

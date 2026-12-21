@@ -46,7 +46,7 @@ inline void DrawInstrumentItems(AppState& app, int scene, int track) {
         for (int t : kTrackOrder) {
             if (t == track || proj.patterns[scene].tracks[t].type != src.type) continue;
             any = true;
-            std::string label = proj.patterns[scene].tracks[t].name + (app.TrackHasNotes(scene, t) ? "  (replaces its notes)" : "  (empty)");
+            std::string label = std::string(TrackNameText(t)) + (app.TrackHasNotes(scene, t) ? "  (replaces its notes)" : "  (empty)");
             if (ImGui::MenuItem(label.c_str())) app.CopyInstrument(scene, track, scene, t);
         }
         if (!any) ImGui::TextDisabled("no other track of this kind");
