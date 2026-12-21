@@ -40,6 +40,7 @@
 #include "app/AudioSettings.h"
 #include "app/MidiKeyTarget.h"
 #include "app/LaunchkeyDaw.h"
+#include "app/WorkflowLog.h"
 #include "platform/MidiPorts.h"
 #include <thread>
 #include <sstream>
@@ -11364,6 +11365,30 @@ int main(int argc, char** argv) {
                 ll::G().layouts = ll::Layouts{}; ++ll::G().version; dl.Update(app, 2013.9);
                 dl.Handle(cc(lk::kKnobCc0 + 5, 64 + 1), app, 2013.95);
                 check(rd(5) != d0, "4 knobs off: all 8 knobs again (knob 6 = DECAY)");
+            }
+            {   // WORKFLOW LOG (sem 2026-12-21): presses and knob gestures into a file
+                MidiMsg pm; pm.status = 0x90; pm.d1 = static_cast<uint8_t>(lk::kPadTop0 + 2); pm.d2 = 100;
+                MidiMsg pr = pm; pr.d2 = 0;
+                MidiMsg fm; fm.status = 0xB0; fm.d1 = static_cast<uint8_t>(lk::kFunctionCc); fm.d2 = 127;
+                MidiMsg km; km.status = 0xB0; km.d1 = static_cast<uint8_t>(lk::kKnobCc0 + 1); km.d2 = 66;
+                check(LaunchkeyDaw::WorkflowWhat(pm) == "PAD TOP 3" && LaunchkeyDaw::WorkflowWhat(pr).empty() && LaunchkeyDaw::WorkflowWhat(fm) == "FUNC" &&
+                      LaunchkeyDaw::WorkflowWhat(km).empty(), "workflow log: the words for a pad, a release (none), FUNC, a knob (apart)");
+                app.seqCursorTrack = kNumDrumTracks;
+                const std::string where = dl.WorkflowWhere(app);
+                check(where.find("PADS=") == 0 && where.find("KNOBS=") != std::string::npos && where.find("SEL=") != std::string::npos, "workflow log: where = pads, knobs, the instrument");
+                wflog::Log wl; wl.path = "selftest_workflow_log.txt";
+                std::remove(wl.path.c_str());
+                check(wl.Start() && wl.On(), "workflow log: starts");
+                wl.Event(1.0, "PAD TOP 3", where, "SELECT CLAP");
+                wl.Knob(2.0, 1, 2, where, "RESO 40%"); wl.Knob(2.2, 1, 3, where, ""); wl.Tick(2.5);
+                wl.Tick(3.5);   // the gesture stopped
+                wl.Knob(4.0, 0, -1, where, ""); wl.Event(4.1, "FUNC", where, "");
+                wl.Stop(5.0);
+                std::ifstream in(wl.path); std::stringstream ss; ss << in.rdbuf(); const std::string t = ss.str();
+                check(!wl.On() && t.find("PAD TOP 3\t" + where + "\tSELECT CLAP") != std::string::npos && t.find("KNOB 2 +5\t") != std::string::npos &&
+                      t.find("RESO 40%") != std::string::npos && t.find("KNOB 1 -1\t") != std::string::npos && t.find("KNOB 1 -1") < t.find("\tFUNC\t"),
+                      "workflow log: a press with where and result; one line per knob gesture (detents summed), written before the next press");
+                std::remove(wl.path.c_str());
             }
             {   // the SAMPLES browser from the Launchkey (approved mockup launchkey_samples, sem 2026-12-10)
                 lkbrowse::Bridge& lb = lkbrowse::G();
