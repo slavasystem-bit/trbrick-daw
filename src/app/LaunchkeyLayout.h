@@ -271,12 +271,24 @@ struct Layouts {
         for (PadKind k : {PadKind::Select, PadKind::Mute, PadKind::Solo}) {
             bool row = true;
             for (int i = 0; i < 5; ++i) { const Pad& p = pp.pads[static_cast<size_t>(8 + i)]; if (p.kind != k || p.arg != 6 + i) row = false; }
-            const Pad& six = pp.pads[13];
-            const bool sixOk = six.kind == PadKind::None || (six.kind == k && six.arg == kChord2TrackIndex);
-            if (!row || !sixOk) continue;
+            const Pad six = pp.pads[13];
+            const bool instr = six.kind == PadKind::Select || six.kind == PadKind::Mute || six.kind == PadKind::Solo;
+            if (!row || (instr && !(six.kind == k && six.arg == kChord2TrackIndex))) continue;
+            // sem 2026-12-21: another job on pad 6 (his LIVE page had DROP there) moves out of the way instead of keeping CHORD 2 off the
+            // page: to a free pad (bottom 7 / 8 first, then top 7 / 8, then any), else in place of NEXT RISER, else of NEXT FILL.
+            if (six.kind != PadKind::None && !instr) {
+                int to = -1;
+                for (int i : {14, 15, 6, 7}) if (to < 0 && pp.pads[static_cast<size_t>(i)].kind == PadKind::None) to = i;
+                for (int i = 0; i < kPads && to < 0; ++i) if (i != 13 && pp.pads[static_cast<size_t>(i)].kind == PadKind::None) to = i;
+                for (PadKind r : {PadKind::NextRiser, PadKind::NextFill})
+                    for (int i = 0; i < kPads && to < 0; ++i) if (pp.pads[static_cast<size_t>(i)].kind == r) to = i;
+                if (to < 0) continue;   // a full page with nothing to give up: left alone
+                pp.pads[static_cast<size_t>(to)] = six;
+                pp.pads[13] = Pad();
+            }
             // Each instrument keeps its pad's colour / name: the sampler's goes with it to pad 6, CHORD 2's (if it had pad 6) to pad 5.
             const Pad smp = pp.pads[12];
-            Pad c2 = six.kind == k ? six : MakePad(k, kChord2TrackIndex);
+            Pad c2 = pp.pads[13].kind == k ? pp.pads[13] : MakePad(k, kChord2TrackIndex);
             c2.arg = kChord2TrackIndex;
             pp.pads[12] = c2; pp.pads[13] = smp;
         }
