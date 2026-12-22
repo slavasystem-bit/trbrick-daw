@@ -17,7 +17,8 @@ namespace t8::desktop {
 void FxPanel::Draw(AppState& app) {
     SceneLock lock(app.sequencer.PatternMutex(), "FX");
     FxSettings& fx = app.project.fx;
-    const ImVec2 kKnobSize(58.0f, 58.0f);
+    const ImVec2 kKnobSize(40.0f, 40.0f);   // same size as the SOUND tab knobs (was 58: MASTER FX looked like another program)
+    const float kBlockGap = 28.0f, kViewW = 120.0f, kKnobGap = 12.0f;   // DELAY | REVERB | DISTORTION fit one row at 1024 points (touch layout)
     static const FxSettings kFxDef{};                 // C3: Option+click on a knob puts these back
     static const MasterChainSettings kChainDef{};
 
@@ -47,26 +48,26 @@ void FxPanel::Draw(AppState& app) {
     ImGui::SameLine();
     if (MiniButton(">##dt")) { app.PushSoundUndo(); fx.delayDivisionIndex = (fx.delayDivisionIndex + 1) % kNumDelayDivisions; }
 
-    view([&] { viz::DrawDelayView(ImVec2(150.0f, viewH), fx.delayTimeSec, fx.delayFeedback, fx.delayTone, fx.delayPingPong, fx.delayLevel, clk); },
+    view([&] { viz::DrawDelayView(ImVec2(kViewW, viewH), fx.delayTimeSec, fx.delayFeedback, fx.delayTone, fx.delayPingPong, fx.delayLevel, clk); },
          "The echoes: grey = the note, amber = its repeats. TIME spaces them, FEEDBACK makes them last, LEVEL = how loud, TONE darkens the later ones. PING-PONG: left (top), right (bottom).");
     float newFeedback = fx.delayFeedback;
     char fbBuf[8]; std::snprintf(fbBuf, sizeof(fbBuf), "%d%%", static_cast<int>(fx.delayFeedback * 100));
     KnobColumn("FEEDBACK", fbBuf, [&] {
         newFeedback = KnobAbsolute("fb", fx.delayFeedback, 0.0f, 0.9f, "DELAY FEEDBACK %.0f%%", kKnobSize, kFxDef.delayFeedback, 100.0f);
     });
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, kKnobGap);
     float newTone = fx.delayTone;
     char tnBuf[8]; std::snprintf(tnBuf, sizeof(tnBuf), "%d%%", static_cast<int>(fx.delayTone * 100 + 0.5f));
     KnobColumn("TONE", tnBuf, [&] {
         newTone = KnobAbsolute("dtone", fx.delayTone, 0.0f, 1.0f, "DELAY TONE %.0f%%", kKnobSize, kFxDef.delayTone, 100.0f);
     });
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, kKnobGap);
     bool newPing = fx.delayPingPong;
     ImGui::BeginGroup();
     ImGui::Dummy(ImVec2(1, 14));
     Check("PING-PONG", &newPing);
     ImGui::EndGroup();
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, kKnobGap);
     float newDelayLevel = fx.delayLevel;
     char dlBuf[8]; std::snprintf(dlBuf, sizeof(dlBuf), "%d%%", static_cast<int>(fx.delayLevel * 100));
     KnobColumn("LEVEL", dlBuf, [&] {
@@ -74,31 +75,31 @@ void FxPanel::Draw(AppState& app) {
     });
     ImGui::EndGroup();
 
-    ImGui::SameLine(0, 48);
+    ImGui::SameLine(0, kBlockGap);
 
     // ---- REVERB ---------------------------------------------------------
     ImGui::BeginGroup();
     ImGui::TextColored(vis::kHeadingV, "REVERB");
-    view([&] { viz::DrawReverbView(ImVec2(150.0f, viewH), fx.reverbSize, fx.reverbDamp, fx.reverbPreMs, fx.reverbLevel, clk); },
+    view([&] { viz::DrawReverbView(ImVec2(kViewW, viewH), fx.reverbSize, fx.reverbDamp, fx.reverbPreMs, fx.reverbLevel, clk); },
          "The tail after a hit: PRE = the gap before it, SIZE = how long it rings, DAMP = how soon the bright top (the highs) dies, LEVEL = how loud.");
     float newSize = fx.reverbSize;
     char szBuf[8]; std::snprintf(szBuf, sizeof(szBuf), "%d%%", static_cast<int>(fx.reverbSize * 100));
     KnobColumn("SIZE", szBuf, [&] {
         newSize = KnobAbsolute("rs", fx.reverbSize, 0.0f, 0.97f, "REVERB SIZE %.0f%%", kKnobSize, kFxDef.reverbSize, 100.0f);
     });
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, kKnobGap);
     float newDamp = fx.reverbDamp;
     char dmBuf[8]; std::snprintf(dmBuf, sizeof(dmBuf), "%d%%", static_cast<int>(fx.reverbDamp * 100 + 0.5f));
     KnobColumn("DAMP", dmBuf, [&] {
         newDamp = KnobAbsolute("rd", fx.reverbDamp, 0.0f, 1.0f, "REVERB DAMP %.0f%%", kKnobSize, kFxDef.reverbDamp, 100.0f);
     });
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, kKnobGap);
     float newPre = fx.reverbPreMs;
     char prBuf[12]; std::snprintf(prBuf, sizeof(prBuf), "%d ms", static_cast<int>(fx.reverbPreMs + 0.5f));
     KnobColumn("PRE", prBuf, [&] {
         newPre = KnobAbsolute("rpre", fx.reverbPreMs, 0.0f, 120.0f, "REVERB PRE-DELAY %.0fMS", kKnobSize, kFxDef.reverbPreMs);
     });
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, kKnobGap);
     float newRevLevel = fx.reverbLevel;
     char rlBuf[8]; std::snprintf(rlBuf, sizeof(rlBuf), "%d%%", static_cast<int>(fx.reverbLevel * 100));
     KnobColumn("LEVEL", rlBuf, [&] {
@@ -106,7 +107,14 @@ void FxPanel::Draw(AppState& app) {
     });
     ImGui::EndGroup();
 
-    ImGui::SameLine(0, 48);
+    // Narrow window (touch layout, 1024pt): DISTORTION does not fit after REVERB and would sit
+    // outside the panel with no sideways scroll, so it starts its own row instead.
+    {
+        const float distW = 110.0f + 14.0f + kKnobSize.x + ImGui::GetStyle().ItemSpacing.x;
+        const float rightEdge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        if (ImGui::GetItemRectMax().x + kBlockGap + distW <= rightEdge) ImGui::SameLine(0, kBlockGap);
+        else ImGui::Spacing();
+    }
 
     // ---- DISTORTION -------------------------------------------------------
     ImGui::BeginGroup();
@@ -225,7 +233,7 @@ void FxPanel::Draw(AppState& app) {
             dl->AddText(ImVec2(p.x + 6.0f, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), vis::kText, gb);
             ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
         }
-        view([&] { viz::DrawCompView(ImVec2(150.0f, viewH), m.compOn, m.compThreshDb, m.compRatio, app.engine.GetMasterChain().GainReductionDb()); },
+        view([&] { viz::DrawCompView(ImVec2(kViewW, viewH), m.compOn, m.compThreshDb, m.compRatio, app.engine.GetMasterChain().GainReductionDb()); },
              "Left = quiet, right = loud. The bend = THRESHOLD, the slope after it = RATIO. The dot = the music now; the red stroke = how much the compressor takes off now (GR).");
         knob("cth", "THRESHOLD", &MasterChainSettings::compThreshDb, -40.0f, 0.0f, "THRESHOLD %.0f dB", "%.0f dB", &m.compPreset);
         ImGui::SameLine(0, 14);
@@ -246,7 +254,7 @@ void FxPanel::Draw(AppState& app) {
         ImGui::BeginGroup();
         ImGui::TextColored(vis::kHeadingV, "TONE / POLISH");
         if (!m.chainOn) { ImGui::SameLine(0, 10); ImGui::TextDisabled("(chain is off)"); }
-        view([&] { viz::DrawToneView(ImVec2(150.0f, viewH), m.chainOn, m.hpfHz, m.lowDb, m.midDb, m.highDb, static_cast<float>(app.engine.SampleRate())); },
+        view([&] { viz::DrawToneView(ImVec2(kViewW, viewH), m.chainOn, m.hpfHz, m.lowDb, m.midDb, m.highDb, static_cast<float>(app.engine.SampleRate())); },
              "The tone of the master: HI-PASS, LOW, MID and HIGH as one curve (lows left, highs right). Flat and grey while CHAIN is off.");
         if (!m.chainOn) ImGui::BeginDisabled();
         knob("hpf", "HI-PASS", &MasterChainSettings::hpfHz, 20.0f, 400.0f, "HIGH-PASS %.0f Hz", "%.0f Hz", &m.chainPreset);
@@ -285,7 +293,7 @@ void FxPanel::Draw(AppState& app) {
             dl->AddText(ImVec2(p.x + 6.0f, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), vis::kText, gb);
             ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
         }
-        view([&] { viz::DrawOutputView(app.engine, ImVec2(150.0f, viewH), m.ceilingDb, m.limiterOn, app.engine.GetLimiter().GainReductionDb()); },
+        view([&] { viz::DrawOutputView(app.engine, ImVec2(kViewW, viewH), m.ceilingDb, m.limiterOn, app.engine.GetLimiter().GainReductionDb()); },
              "The middle of the whole mix (left + right) as it leaves. Red dashes = CEILING; red wave = the limiter is pressing it down now.");
         knob("ceil", "CEILING", &MasterChainSettings::ceilingDb, -6.0f, 0.0f, "TRUE-PEAK CEILING %.1f dB", "%.1f dB", &m.chainPreset);
         ImGui::SameLine(0, 14);
