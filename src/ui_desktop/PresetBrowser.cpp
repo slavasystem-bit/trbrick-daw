@@ -211,8 +211,8 @@ void PresetBrowser::Draw(AppState& app, int curIdx, const ApplyFn& apply) {
         char lab[24]; std::snprintf(lab, sizeof lab, "%s##tag%d", kTagNames[t], t);
         if (ToggleButton(lab, (tagMask_ >> t) & 1u, ImVec2(0, 0), ToggleTab())) { tagMask_ ^= (1u << t); scrollToSel_ = true; }
     }
-    ImGui::SameLine(ImGui::GetWindowWidth() - 36.0f);
-    if (ImGui::Button("X##pbClose", ImVec2(22, 0))) keepOpen = false;
+    ImGui::SameLine(ImGui::GetWindowWidth() - 14.0f - kCloseW);
+    if (CloseKey("##xpbClose", kCloseW)) keepOpen = false;
     if (ImGui::IsItemHovered()) Hint("Close (Esc)");
     ImGui::Dummy(ImVec2(1, 2));
 

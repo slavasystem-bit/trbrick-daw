@@ -167,14 +167,14 @@ void SequencerPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::SameLine(origin.x + kLabelW + 2.0f);
         bool canPrev = app.deskStepPage > 0, canNext = app.deskStepPage < numPages - 1;
         if (!canPrev) ImGui::BeginDisabled();
-        if (ImGui::ArrowButton("##pgPrev", ImGuiDir_Left)) app.deskStepPage--;
+        if (ArrowKey("##<pgPrev", ImGuiDir_Left)) app.deskStepPage--;
         if (!canPrev) ImGui::EndDisabled();
         ImGui::SameLine(0, 6);
         ImGui::AlignTextToFramePadding();
         ImGui::Text("STEPS %d-%d", base + 1, std::min(base + kPageSteps, std::max(maxLen, base + 1)));
         ImGui::SameLine(0, 6);
         if (!canNext) ImGui::BeginDisabled();
-        if (ImGui::ArrowButton("##pgNext", ImGuiDir_Right)) app.deskStepPage++;
+        if (ArrowKey("##>pgNext", ImGuiDir_Right)) app.deskStepPage++;
         if (!canNext) ImGui::EndDisabled();
         if (numPages > 1) {
             ImGui::SameLine(0, 10);

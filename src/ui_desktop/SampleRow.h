@@ -60,7 +60,7 @@ inline SampleRowHit SampleRow(const SampleRowSpec& s) {
     const float nameW = std::max(40.0f, s.width - capW - kSampleRowArrowW * 2.0f - kSampleRowGap * 2.0f - hearW);
 
     ImGui::BeginDisabled(!s.canStep);
-    if (ImGui::Button("<", ImVec2(kSampleRowArrowW, 0))) hit.step = -1;
+    if (ArrowKey("##<", ImGuiDir_Left, ImVec2(kSampleRowArrowW, 0))) hit.step = -1;
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && s.stepHint) Hint("%s", s.stepHint);
     ImGui::SameLine(0, kSampleRowGap);
@@ -69,7 +69,7 @@ inline SampleRowHit SampleRow(const SampleRowSpec& s) {
     if (ImGui::IsItemHovered() && s.nameHint) Hint("%s", s.nameHint);
     ImGui::SameLine(0, kSampleRowGap);
     ImGui::BeginDisabled(!s.canStep);
-    if (ImGui::Button(">", ImVec2(kSampleRowArrowW, 0))) hit.step = 1;
+    if (ArrowKey("##>", ImGuiDir_Right, ImVec2(kSampleRowArrowW, 0))) hit.step = 1;
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && s.stepHint) Hint("%s", s.stepHint);
     if (s.showHear) {

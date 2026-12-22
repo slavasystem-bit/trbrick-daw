@@ -240,28 +240,28 @@ void SidechainPanel::DrawPump(AppState& app, std::array<PumpSettings, kNumPumps>
 
     // ATTACK / HOLD / RELEASE
     {
-        const ImVec2 ks(30.0f, 30.0f);
+        const ImVec2 ks(inner / 3.0f - 1.0f, ImGui::GetTextLineHeight() + 36.0f);
         const float cw = inner / 3.0f;
         char buf[16];
         ImGui::BeginGroup();
         std::snprintf(buf, sizeof buf, "%.0f ms", ps.attackMs);
-        KnobColumn("ATTACK", buf, [&] { ps.attackMs = KnobAbsolute("atk", ps.attackMs, kPumpMinAttackMs, 50.0f, "ATTACK %.0f ms", ks, 3.0f); });
+        ps.attackMs = KnobAbsolute("atk", "ATTACK", buf, ps.attackMs, kPumpMinAttackMs, 50.0f, "ATTACK %.0f ms", ks, 3.0f);
         if (ImGui::IsItemHovered()) Hint("ATTACK: how fast the instruments go down after a hit (2 ms = at once, without a click).");
         ImGui::EndGroup();
         ImGui::SameLine(cw + 6.0f);
         ImGui::BeginGroup();
         std::snprintf(buf, sizeof buf, "%.0f ms", ps.holdMs);
-        KnobColumn("HOLD", buf, [&] { ps.holdMs = KnobAbsolute("hold", ps.holdMs, 0.0f, 500.0f, "HOLD %.0f ms", ks, 0.0f); });
+        ps.holdMs = KnobAbsolute("hold", "HOLD", buf, ps.holdMs, 0.0f, 500.0f, "HOLD %.0f ms", ks, 0.0f);
         if (ImGui::IsItemHovered()) Hint("HOLD: how long they stay down before coming back.");
         ImGui::EndGroup();
         ImGui::SameLine(2.0f * cw + 6.0f);
         ImGui::BeginGroup();
         if (ps.releaseDiv >= 0) std::snprintf(buf, sizeof buf, "%s", PumpReleaseDivName(ps.releaseDiv));
         else std::snprintf(buf, sizeof buf, "%.0f ms", ps.releaseMs);
-        KnobColumn("RELEASE", buf, [&] {
-            const float r = KnobAbsolute("rel", ps.releaseMs, 10.0f, 1000.0f, "RELEASE %.0f ms", ks, 100.0f);
+        {
+            const float r = KnobAbsolute("rel", "RELEASE", buf, ps.releaseMs, 10.0f, 1000.0f, "RELEASE %.0f ms", ks, 100.0f);
             if (r != ps.releaseMs) { ps.releaseMs = r; ps.releaseDiv = -1; }   // turning the knob means milliseconds again
-        });
+        }
         if (ImGui::IsItemHovered()) Hint("RELEASE: how long they take to come back. The menu below sets it as a note length that follows the tempo.");
         ImGui::EndGroup();
         static const char* kRel[kNumPumpReleaseDivs + 1] = {"ms (knob)", "1/32 note", "1/16 note", "1/8 note", "1/4 note", "1/2 note"};
@@ -543,29 +543,29 @@ void SidechainPanel::DrawNarrowPump(AppState& app, std::array<PumpSettings, kNum
 
     // ATTACK / HOLD / RELEASE (knobs the size of the SOUND tab) and RELEASE AS
     {
-        const ImVec2 ks(40.0f, 40.0f);
+        const ImVec2 ks(w / 4.0f - 10.0f, ImGui::GetTextLineHeight() + 46.0f);
         const float cw = w / 4.0f;
         const float x0 = ImGui::GetCursorPosX();
         char buf[16];
         ImGui::BeginGroup();
         std::snprintf(buf, sizeof buf, "%.0f ms", ps.attackMs);
-        KnobColumn("ATTACK", buf, [&] { ps.attackMs = KnobAbsolute("natk", ps.attackMs, kPumpMinAttackMs, 50.0f, "ATTACK %.0f ms", ks, 3.0f); });
+        ps.attackMs = KnobAbsolute("natk", "ATTACK", buf, ps.attackMs, kPumpMinAttackMs, 50.0f, "ATTACK %.0f ms", ks, 3.0f);
         ImGui::EndGroup();
         if (ImGui::IsItemHovered()) Hint("ATTACK: how fast the instruments go down after a hit (2 ms = at once, without a click).");
         ImGui::SameLine(x0 + cw);
         ImGui::BeginGroup();
         std::snprintf(buf, sizeof buf, "%.0f ms", ps.holdMs);
-        KnobColumn("HOLD", buf, [&] { ps.holdMs = KnobAbsolute("nhold", ps.holdMs, 0.0f, 500.0f, "HOLD %.0f ms", ks, 0.0f); });
+        ps.holdMs = KnobAbsolute("nhold", "HOLD", buf, ps.holdMs, 0.0f, 500.0f, "HOLD %.0f ms", ks, 0.0f);
         ImGui::EndGroup();
         if (ImGui::IsItemHovered()) Hint("HOLD: how long they stay down before coming back.");
         ImGui::SameLine(x0 + 2.0f * cw);
         ImGui::BeginGroup();
         if (ps.releaseDiv >= 0) std::snprintf(buf, sizeof buf, "%s", PumpReleaseDivName(ps.releaseDiv));
         else std::snprintf(buf, sizeof buf, "%.0f ms", ps.releaseMs);
-        KnobColumn("RELEASE", buf, [&] {
-            const float r = KnobAbsolute("nrel", ps.releaseMs, 10.0f, 1000.0f, "RELEASE %.0f ms", ks, 100.0f);
+        {
+            const float r = KnobAbsolute("nrel", "RELEASE", buf, ps.releaseMs, 10.0f, 1000.0f, "RELEASE %.0f ms", ks, 100.0f);
             if (r != ps.releaseMs) { ps.releaseMs = r; ps.releaseDiv = -1; }   // turning the knob means milliseconds again
-        });
+        }
         ImGui::EndGroup();
         if (ImGui::IsItemHovered()) Hint("RELEASE: how long they take to come back. RELEASE AS sets it as a note length that follows the tempo.");
         ImGui::SameLine(x0 + 3.0f * cw);

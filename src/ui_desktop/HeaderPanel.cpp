@@ -231,7 +231,7 @@ void HeaderPanel::DrawPartsLocked(AppState& app, Pattern& pat, unsigned parts) {
     lead(10);
     const bool onTrack = app.activeTab == 1 && app.project.songChainLength > 0;
     Label(onTrack ? "BRICK" : "SCENE");
-    if (ImGui::ArrowButton("##ptnPrev", ImGuiDir_Left)) StepScene(app, -1, true);
+    if (ArrowKey("##<ptnPrev", ImGuiDir_Left)) StepScene(app, -1, true);
     if (ImGui::IsItemHovered()) Hint(onTrack ? "Previous brick (its own notes open in the editor)." : "Previous scene.");
     ImGui::SameLine(0, 4);
     ImGui::AlignTextToFramePadding();
@@ -242,7 +242,7 @@ void HeaderPanel::DrawPartsLocked(AppState& app, Pattern& pat, unsigned parts) {
         ImGui::Text("%02d/%d", (AppState::IsBrickSlot(app.project.currentPattern) ? app.project.liveScene : app.project.currentPattern) + 1, kNumLiveScenes);
     }
     ImGui::SameLine(0, 4);
-    if (ImGui::ArrowButton("##ptnNext", ImGuiDir_Right)) StepScene(app, 1, true);
+    if (ArrowKey("##>ptnNext", ImGuiDir_Right)) StepScene(app, 1, true);
     if (ImGui::IsItemHovered()) Hint(onTrack ? "Next brick (its own notes open in the editor)." : "Next scene.");
     }
 

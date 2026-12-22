@@ -672,43 +672,52 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
     // On a low screen (the 7-inch touch layout) the rows stand closer, or the STEPS cells would lie over the preset row of SOUND below.
     const bool tight = h < 262.0f;
     const float fy = a.y + (tight ? 48.0f : 58.0f);
-    const float cw = (w - 12.0f) / 3.0f;
+    const float cw = (w - 8.0f) / 4.0f, cellH = tight ? 46.0f : 58.0f;   // RATE, GATE, OCTAVES, SMOOTH: a four like every other (CellFace.h)
+    DrawFourFrame(dl, ImVec2(a.x, fy), ImVec2(a.x + w, fy + cellH));
+    auto fourAt = [&](int i) { ImGui::SetCursorScreenPos(ImVec2(a.x + 5.0f + i * cw, fy + 3.0f)); };
     const bool arp = cp.mode == static_cast<uint8_t>(ChordPlayMode::Arp);
     const bool stack = cp.mode == static_cast<uint8_t>(ChordPlayMode::Stack);
     const char* rateLabel = cp.mode == static_cast<uint8_t>(ChordPlayMode::Strum) ? "SPREAD" : "RATE";
-    const char* labels[3] = {rateLabel, "GATE", "OCTAVES"};
-    for (int i = 0; i < 3; ++i) Text(dl, ImVec2(a.x + i * (cw + 6.0f), fy), vis::kTextDim, labels[i], 11.0f);
     {
-        ImGui::SetCursorScreenPos(ImVec2(a.x, fy + 16));
+        fourAt(0);
         float v = static_cast<float>(ChordPlayRateRank(cp.rate));   // format 25: the field walks the rates in musical order (1/16T between 1/32 and 1/16)
-        ValueSpec sp; sp.lo = 0; sp.hi = kNumChordPlayRates - 1; sp.step = 0.05f; sp.wheel = 1; sp.def = static_cast<float>(ChordPlayRateRank(1)); sp.integer = true; sp.text = ChordPlayRateName(cp.rate);
-        const ValueResult r = ValueField("##prate", &v, sp, cw, !stack);
+        ValueSpec sp; sp.lo = 0; sp.hi = kNumChordPlayRates - 1; sp.step = 0.05f; sp.wheel = 1; sp.def = static_cast<float>(ChordPlayRateRank(1)); sp.integer = true; sp.text = ChordPlayRateName(cp.rate); sp.caption = rateLabel; sp.height = cellH - 6.0f;
+        const ValueResult r = ValueField("##prate", &v, sp, cw - 4.0f, !stack);
         if (r.started) commitStep();
         if (r.changed) { cp.rate = static_cast<uint8_t>(ChordPlayRateAt(static_cast<int>(std::lround(v)))); changed = true; }
         if (r.cancelled) cancelled = true;
         if (ImGui::IsItemHovered()) Hint(stack ? "RATE is for ARP, STRUM and RHYTHM." : "ARP / RHYTHM: one hit every %s note (T = triplet: 3 in the time of 2).  STRUM: the time from the first note to the last.", ChordPlayRateName(cp.rate));
     }
     {
-        ImGui::SetCursorScreenPos(ImVec2(a.x + cw + 6.0f, fy + 16));
+        fourAt(1);
         float v = cp.gate;
-        ValueSpec sp; sp.lo = 10; sp.hi = 100; sp.step = 0.5f; sp.wheel = 5; sp.def = 100; sp.integer = true; sp.unit = " %";
-        const ValueResult r = ValueField("##pgate", &v, sp, cw);
+        ValueSpec sp; sp.lo = 10; sp.hi = 100; sp.step = 0.5f; sp.wheel = 5; sp.def = 100; sp.integer = true; sp.unit = "%"; sp.box = true; sp.caption = "GATE"; sp.height = cellH - 6.0f;
+        const ValueResult r = ValueField("##pgate", &v, sp, cw - 4.0f);
         if (r.started) commitStep();
         if (r.changed) { cp.gate = static_cast<uint8_t>(std::lround(v)); changed = true; }
         if (r.cancelled) cancelled = true;
         if (ImGui::IsItemHovered()) Hint("How long a note holds: 100 %% = until the next hit (STACK / STRUM: the whole chord), less = shorter, more air.");
     }
     {
-        ImGui::SetCursorScreenPos(ImVec2(a.x + 2 * (cw + 6.0f), fy + 16));
+        fourAt(2);
         float v = cp.octaves;
-        ValueSpec sp; sp.lo = 1; sp.hi = 3; sp.step = 0.05f; sp.wheel = 1; sp.def = 1; sp.integer = true;
-        const ValueResult r = ValueField("##poct", &v, sp, cw);
+        ValueSpec sp; sp.lo = 1; sp.hi = 3; sp.step = 0.05f; sp.wheel = 1; sp.def = 1; sp.integer = true; sp.caption = "OCTAVES"; sp.height = cellH - 6.0f;
+        const ValueResult r = ValueField("##poct", &v, sp, cw - 4.0f);
         if (r.started) commitStep();
         if (r.changed) { cp.octaves = static_cast<uint8_t>(std::lround(v)); changed = true; }
         if (r.cancelled) cancelled = true;
         if (ImGui::IsItemHovered()) Hint(arp ? "ARP climbs this many octaves." : "The chord doubled this many octaves up (6 voices at most).");
     }
-    const float oy = fy + (tight ? 40.0f : 52.0f);
+    {   // SMOOTH VOICES
+        const float bh = std::min(cellH - 6.0f - ImGui::GetTextLineHeight() - 3.0f, ImGui::GetTextLineHeight() + 14.0f), lh = ImGui::GetTextLineHeight();
+        const ImVec2 p(a.x + 5.0f + 3.0f * cw, fy + 3.0f);
+        ParamCellCenteredText(dl, p, ImVec2(p.x + cw - 4.0f, p.y + lh + 2.0f), "SMOOTH", vis::kTextDim, true);
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + lh + 3.0f + (cellH - 6.0f - lh - 3.0f - bh) * 0.5f));
+        bool sm = cp.smooth;
+        if (ToggleButton(sm ? "ON##smooth" : "OFF##smooth", sm, ImVec2(cw - 4.0f, bh), ToggleTab())) { cp.smooth = !sm; changed = true; commitStep(); }
+        if (ImGui::IsItemHovered()) Hint("SMOOTH VOICES: each chord takes the inversion nearest the chord before it, so the voices move as little as they can.");
+    }
+    const float oy = fy + cellH + (tight ? 4.0f : 8.0f);
     Text(dl, ImVec2(a.x, oy), vis::kTextDim, "ORDER", 11.0f);
     ImGui::SetCursorScreenPos(ImVec2(a.x, oy + 16));
     {
@@ -719,14 +728,8 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("ARP and STRUM: which note comes first. UP-DN strums go down every second chord; RND is the same for the same chord every time. PEDAL (ARP): the lowest note comes back between all the others, 1-3-1-5-1-8 (STRUM plays it as UP).");
     }
-    ImGui::SetCursorScreenPos(ImVec2(a.x, oy + (tight ? 42.0f : 52.0f)));
-    {
-        bool sm = cp.smooth;
-        if (Check(sm ? "SMOOTH VOICES \xC2\xB7 ON" : "SMOOTH VOICES \xC2\xB7 OFF", &sm, w)) { cp.smooth = sm; changed = true; commitStep(); }
-        if (ImGui::IsItemHovered()) Hint("Each chord takes the inversion nearest the chord before it, so the voices move as little as they can.");
-    }
     // format 25: STEPS, a pattern of notes and rests for ARP / RHYTHM (the mockup mockups/arp_pedal_steps/)
-    const float sy = oy + (tight ? 68.0f : 84.0f);
+    const float sy = oy + (tight ? 42.0f : 52.0f);
     const bool stepsUse = arp || cp.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm);
     {
         const char* kStepsHint = "STEPS: the ARP / RHYTHM pattern repeats every %d hits and starts again with each chord. Click a step: note or rest. Drag: paint. Right-click: ALL ON / INVERT / CLEAR. OFF = every hit plays.";
@@ -1063,14 +1066,14 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
         ImGui::SetCursorScreenPos(ImVec2(o.x + 2, o.y + loopTop + 28.0f));
         const bool canPrev = app.deskStepPage > 0, canNext = app.deskStepPage < numPages - 1;
         ImGui::BeginDisabled(!canPrev);
-        if (ImGui::ArrowButton("##loopPgPrev", ImGuiDir_Left)) app.deskStepPage--;
+        if (ArrowKey("##<loopPgPrev", ImGuiDir_Left)) app.deskStepPage--;
         ImGui::EndDisabled();
         ImGui::SameLine(0, 6);
         ImGui::AlignTextToFramePadding();
         ImGui::Text("STEPS %d-%d", base + 1, std::min(base + pageSteps, std::max(maxLen, base + 1)));
         ImGui::SameLine(0, 6);
         ImGui::BeginDisabled(!canNext);
-        if (ImGui::ArrowButton("##loopPgNext", ImGuiDir_Right)) app.deskStepPage++;
+        if (ArrowKey("##>loopPgNext", ImGuiDir_Right)) app.deskStepPage++;
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The page of steps: the same page as the grid of LIVE.");
         if (numPages > 1) { ImGui::SameLine(0, 10); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("page %d/%d", app.deskStepPage + 1, numPages); }
@@ -1373,14 +1376,14 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
     }
     const float colW = narrow ? midW : playW;
     if (showFits) DrawWhatFits(app, dl, ImVec2(o.x + midX, o.y + colTop), midW, H - colTop - 4.0f, jt, blocks, slot);
-    const float soundH = soundColumn_ ? (narrow ? 98.0f : 112.0f) : 0.0f;
+    const float soundH = soundColumn_ ? (narrow ? 112.0f : 178.0f) : 0.0f;
     if (showPlay) {
         const float playEnd = DrawPlay(app, dl, ImVec2(o.x + playX, o.y + colTop), colW - 2.0f, H - colTop - 4.0f - soundH, jt, blocks, slot);
         if (soundColumn_) {   // 5 SOUND: the preset and six knobs of the chord instrument, under PLAY
             const ImVec2 sa(o.x + playX, std::min(playEnd + 12.0f, o.y + H - soundH));
             Text(dl, sa, vis::kTextDim, "SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f);
             dl->AddLine(ImVec2(sa.x + TextW("SOUND \xC2\xB7 THE CHORD INSTRUMENT", 12.0f) + 8, sa.y + 7), ImVec2(sa.x + colW - 2.0f, sa.y + 7), vis::kLine, 1.0f);
-            if (soundColumn_(app, ImVec2(sa.x, sa.y + 22.0f), colW - 2.0f)) { soundView_ = true; app.seqCursorTrack = app.ChordTi(); }
+            if (soundColumn_(app, ImVec2(sa.x, sa.y + 22.0f), colW - 2.0f, soundH - 24.0f)) { soundView_ = true; app.seqCursorTrack = app.ChordTi(); }
         }
     }
 

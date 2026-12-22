@@ -134,7 +134,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         if (r > 1) ImGui::SameLine();
         ImGui::PushID(r);
         bool sel = (s.ratchet == r);
-        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ToggleColors().on);
         char buf[8];
         std::snprintf(buf, sizeof(buf), "x%d", r);
         if (ImGui::Button(buf, ImVec2(36, 0)) && s.ratchet != r) {
@@ -151,7 +151,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         if (i > 0) ImGui::SameLine();
         ImGui::PushID(i + 100);
         bool sel = (s.probability == step_popup_detail::kProbSteps[i]);
-        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ToggleColors().on);
         char buf[8];
         std::snprintf(buf, sizeof(buf), "%d%%", step_popup_detail::kProbSteps[i]);
         if (ImGui::Button(buf, ImVec2(44, 0)) && !sel) {
@@ -169,7 +169,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
         auto condButton = [&](const char* label, StepCond c, int id) {
             ImGui::PushID(id);
             const bool sel = s.cond == static_cast<uint8_t>(c);
-            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ToggleColors().on);
             if (ImGui::Button(label) && !sel) { app.PushUndo(); s.cond = static_cast<uint8_t>(c); }
             if (sel) ImGui::PopStyleColor();
             ImGui::PopID();
@@ -191,7 +191,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
             ImGui::SameLine();
             ImGui::PushID(410 + i);
             const bool sel = counted && s.condB == b;
-            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ToggleColors().on);
             char buf[4]; std::snprintf(buf, sizeof(buf), "%d", b);
             if (ImGui::Button(buf, ImVec2(28, 0)) && !sel) {
                 app.PushUndo();
@@ -208,7 +208,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
             ImGui::SameLine();
             ImGui::PushID(420 + a);
             const bool sel = counted && s.condA == a;
-            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ToggleColors().on);
             char buf[4]; std::snprintf(buf, sizeof(buf), "%d", a);
             if (ImGui::Button(buf, ImVec2(28, 0)) && !sel) { app.PushUndo(); makeCounted(); s.condA = static_cast<uint8_t>(a); }
             if (sel) ImGui::PopStyleColor();
@@ -232,7 +232,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
                 if (v > 0) ImGui::SameLine();
                 ImGui::PushID(v + 200);
                 bool sel = (StepVariant(t, s) == v);
-                if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+                if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ToggleColors().on);
                 char buf[16];
                 std::snprintf(buf, sizeof(buf), "%d", v + 1);
                 if (ImGui::Button(buf, ImVec2(28, 0)) && !sel) {
@@ -260,7 +260,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
             ++shown;
             ImGui::PushID(l + 300);
             bool sel = (len == l);
-            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, vis::kOnV);
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ToggleColors().on);
             char buf[16];
             std::snprintf(buf, sizeof(buf), "%d", l);
             if (ImGui::Button(buf, ImVec2(l >= 10 ? 34 : 28, 0)) && s.lengthSteps != l) {

@@ -94,8 +94,10 @@ void BottomPanel::DrawBrowsers(AppState& app) {
         int curKit = -1;
         for (size_t i = 0; i < kits.size(); ++i) if (kits[i] == curFolder) curKit = static_cast<int>(i);
         kitBrowser_.Draw(curKit,
-            [&](const ListBrowser::Item&) {},   // C4b: a click only selects (try kits while it plays with < > in the KIT row)
-            [&](const ListBrowser::Item& it) { if (it.id >= 0 && it.id < static_cast<int>(kits.size())) LoadKit(app, kits[static_cast<size_t>(it.id)]); },   // Return / double-click = take
+            // One rule for every list of sounds (sem 2026-12-22, mockup one_look_controls): the first click puts the sound on (silently, one
+            // Undo step), a double-click or Return the same and closes. Beats and styles write notes, so there a click only selects.
+            [&](const ListBrowser::Item& it) { if (it.id != curKit && it.id >= 0 && it.id < static_cast<int>(kits.size())) LoadKit(app, kits[static_cast<size_t>(it.id)]); },
+            [&](const ListBrowser::Item& it) { if (it.id != curKit && it.id >= 0 && it.id < static_cast<int>(kits.size())) LoadKit(app, kits[static_cast<size_t>(it.id)]); },
             [&](const ListBrowser::Item& it) {   // HEAR: the short phrase from the SELECTED kit, without loading it
                 if (it.id < 0 || it.id >= static_cast<int>(kits.size())) return;
                 const std::string& k = kits[static_cast<size_t>(it.id)];
@@ -167,8 +169,8 @@ void BottomPanel::OpenKitBrowser(AppState& app) {
     cfg.categories = {"CLASSIC", "ELECTRONIC", "HARD", "GROOVE", "MY KITS"};
     cfg.tags = {"SUB", "PUNCHY", "DRIVEN", "DISTORTED", "LONG", "SHORT", "CRUSHED"};
     cfg.favFile = userdirs::FavoritesDir() + "/favorites_kits.txt";
-    cfg.footer = "click = select   HEAR / Space = listen   arrows = browse   Enter / double-click = load";
-    cfg.liveSelect = false;   // C4b: the same keys as every browser (try kits while it plays with < > in the KIT row)
+    cfg.footer = "click = put it on the drums   HEAR / Space = listen   Enter / double-click = put on, close";
+    cfg.liveSelect = false;   // the arrow keys only move the selection
     std::vector<ListBrowser::Item> items;
     const auto& kits = app.KitFolders();
     int cur = -1;
@@ -323,12 +325,12 @@ void BottomPanel::DrawRandomKit(AppState& app) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("STYLE");
         ImGui::SameLine(x0 + 40.0f);
-        if (ImGui::Button("<##stylePrev", ImVec2(24, btnH - 2))) app.styleIndex = (app.styleIndex - 1 + ns) % ns;
+        if (ArrowKey("##<stylePrev", ImGuiDir_Left, ImVec2(24, btnH - 2))) app.styleIndex = (app.styleIndex - 1 + ns) % ns;
         ImGui::SameLine(0, 3);
         if (NameButton("##styleOpen", 120.0f, styles[static_cast<size_t>(app.styleIndex)].name, ImU32(vis::kAccent))) OpenStyleBrowser(app);
         if (ImGui::IsItemHovered()) Hint("Open the style browser: a whole style (beat, kit, groove, sound, bass line, chords) in one place. Nothing changes until APPLY.");
         ImGui::SameLine(0, 3);
-        if (ImGui::Button(">##styleNext", ImVec2(24, btnH - 2))) app.styleIndex = (app.styleIndex + 1) % ns;
+        if (ArrowKey("##>styleNext", ImGuiDir_Right, ImVec2(24, btnH - 2))) app.styleIndex = (app.styleIndex + 1) % ns;
         ImGui::SameLine(0, 6);
         if (ImGui::Button("APPLY##style", ImVec2(50, btnH - 2))) app.ApplyStyle(app.styleIndex);
         if (ImGui::IsItemHovered()) Hint("Write the style into this scene with the parts that are lit (B S N T). One Undo step brings everything back.");
@@ -367,12 +369,12 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             const std::string shortName = KitShortName(inProject ? playing : kits[static_cast<size_t>(cur)]);
             const std::string name = inProject ? shortName + " (PROJECT)" : shortName;
             const KitInfo* ki = FindKitInfo(shortName);
-            if (ImGui::Button("<##kitPrev", ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur - 1 + n) % n)]);
+            if (ArrowKey("##<kitPrev", ImGuiDir_Left, ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur - 1 + n) % n)]);
             ImGui::SameLine(0, 3);
             if (NameButton("##kitOpen", 120.0f, name, ki ? ImU32(vis::kAccent) : ImU32(vis::kTextDim))) OpenKitBrowser(app);
             if (ImGui::IsItemHovered()) Hint("Open the kit browser (categories, search, favorites; click = select, Enter / double-click = load)");
             ImGui::SameLine(0, 3);
-            if (ImGui::Button(">##kitNext", ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur + 1) % n)]);
+            if (ArrowKey("##>kitNext", ImGuiDir_Right, ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur + 1) % n)]);
             ImGui::SameLine(0, 3);
             if (ImGui::Button("=ALL##kitScenes", ImVec2(40, btnH - 2))) app.SetKitAllScenes(app.SceneKitFolder(app.project.currentPattern));
             if (ImGui::IsItemHovered()) Hint("The kit belongs to the scene you are editing.\n=ALL: use this scene's kit in every scene.");
@@ -389,12 +391,12 @@ void BottomPanel::DrawRandomKit(AppState& app) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("BEAT");
         ImGui::SameLine(x0 + 40.0f);
-        if (ImGui::Button("<##beatPrev", ImVec2(24, btnH - 2))) app.rndGenreIndex = (app.rndGenreIndex - 1 + patCount) % patCount;
+        if (ArrowKey("##<beatPrev", ImGuiDir_Left, ImVec2(24, btnH - 2))) app.rndGenreIndex = (app.rndGenreIndex - 1 + patCount) % patCount;
         ImGui::SameLine(0, 3);
         if (NameButton("##beatOpen", 120.0f, label, app.rndGenreIndex <= 0 ? ImU32(vis::kTextDim) : ImU32(vis::kTeal))) OpenBeatBrowser(app);
         if (ImGui::IsItemHovered()) Hint("Open the beat browser (categories, search, favorites; Enter or double-click applies)");
         ImGui::SameLine(0, 3);
-        if (ImGui::Button(">##beatNext", ImVec2(24, btnH - 2))) app.rndGenreIndex = (app.rndGenreIndex + 1) % patCount;
+        if (ArrowKey("##>beatNext", ImGuiDir_Right, ImVec2(24, btnH - 2))) app.rndGenreIndex = (app.rndGenreIndex + 1) % patCount;
         ImGui::SameLine(0, 6);
         if (ImGui::Button("APPLY", ImVec2(50, btnH - 2))) ApplyBeat(app, app.rndGenreIndex);
         if (ImGui::IsItemHovered()) Hint("Replace the drum tracks with the browsed typical beat");
@@ -697,7 +699,7 @@ void BottomPanel::DrawLive(AppState& app) {
             if (app.liveFillSampleMode) app.StepLiveFill(dir);
             else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = ((std::clamp(app.rndBreakIndex, 0, n - 1) + dir) % n + n) % n; }   // 0 = RANDOM
         };
-        if (ImGui::Button("<##fillPrev", kArrow)) step(-1);
+        if (ArrowKey("##<fillPrev", ImGuiDir_Left, kArrow)) step(-1);
         if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The previous of your fill samples" : "The previous drum break (RANDOM comes before the first)");
         ImGui::SameLine(0, kGap);
         ImGui::SetNextItemWidth(kNameW);
@@ -736,7 +738,7 @@ void BottomPanel::DrawLive(AppState& app) {
             if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the drum break FILL plays. Click for the list.").c_str());
         }
         ImGui::SameLine(0, kGap);
-        if (ImGui::Button(">##fillNext", kArrow)) step(1);
+        if (ArrowKey("##>fillNext", ImGuiDir_Right, kArrow)) step(1);
         if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The next of your fill samples" : "The next drum break");
         ImGui::SameLine(0, kGap);
         ImGui::BeginDisabled(!app.liveFillSampleMode);   // a drum break is always one bar
@@ -762,7 +764,7 @@ void BottomPanel::DrawLive(AppState& app) {
     }
     // row 3: RISER  < name > | drop bar | trigger
     {
-        if (ImGui::Button("<##riserPrev", kArrow)) app.StepLiveRiser(-1);
+        if (ArrowKey("##<riserPrev", ImGuiDir_Left, kArrow)) app.StepLiveRiser(-1);
         if (ImGui::IsItemHovered()) Hint("The previous riser (RANDOM comes before the first)");
         ImGui::SameLine(0, kGap);
         const int ri = app.rndRiserIndex - 1;
@@ -788,7 +790,7 @@ void BottomPanel::DrawLive(AppState& app) {
         }
         if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the riser. Click for the list (built-in, MINE, + ADD A SAMPLE...).").c_str());
         ImGui::SameLine(0, kGap);
-        if (ImGui::Button(">##riserNext", kArrow)) app.StepLiveRiser(1);
+        if (ArrowKey("##>riserNext", ImGuiDir_Right, kArrow)) app.StepLiveRiser(1);
         if (ImGui::IsItemHovered()) Hint("The next riser");
         ImGui::SameLine(0, kGap);
         {

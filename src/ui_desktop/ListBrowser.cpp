@@ -116,8 +116,8 @@ void ListBrowser::Draw(int curId, const Fn& onClick, const Fn& onPick, const Fn&
         char lab[48]; std::snprintf(lab, sizeof lab, "%s##tag%d", cfg_.tags[t].c_str(), static_cast<int>(t));
         if (ToggleButton(lab, (tagMask_ >> t) & 1u, ImVec2(0, 0), ToggleTab())) { tagMask_ ^= (1u << t); scrollToSel_ = true; }
     }
-    ImGui::SameLine(ImGui::GetWindowWidth() - 36.0f);
-    if (ImGui::Button("X##lbClose", ImVec2(22, 0))) keepOpen = false;
+    ImGui::SameLine(ImGui::GetWindowWidth() - 14.0f - kCloseW);
+    if (CloseKey("##xlbClose", kCloseW)) keepOpen = false;
     if (ImGui::IsItemHovered()) Hint("Close (Esc)");
     ImGui::Dummy(ImVec2(1, 2));
 

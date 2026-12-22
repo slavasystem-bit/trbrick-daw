@@ -139,7 +139,9 @@ private:
     void Rebuild(AppState& app);
     void ScanKits(AppState& app);
     void Hear(AppState& app, const Item& it);
-    void Take(AppState& app, const Item& it);
+    bool ClickPutsOn(const Item& it) const;
+    void Take(AppState& app, const Item& it, bool recent = true);
+    std::string putOnKey_;   // the file a click has put on since the window opened
     void PushRecent(const std::string& favKey);
     void LoadLists();
     void SaveFavorites() const;

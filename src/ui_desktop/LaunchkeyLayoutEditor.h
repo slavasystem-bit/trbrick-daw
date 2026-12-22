@@ -225,11 +225,11 @@ inline void DrawLayoutEditor(AppState& app, LayoutEditorUi& ui) {
         if (ImGui::IsItemHovered()) Hint("Drag the page up or down: FUNC goes round the pages in this order.");
         ImGui::SameLine(0, 2);
         ImGui::BeginDisabled(p == 0);
-        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) { movePage = p; moveTo = p - 1; }
+        if (ArrowKey("##<up", ImGuiDir_Up)) { movePage = p; moveTo = p - 1; }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 2);
         ImGui::BeginDisabled(p + 1 >= static_cast<int>(pages.size()));
-        if (ImGui::ArrowButton("##dn", ImGuiDir_Down)) { movePage = p; moveTo = p + 1; }
+        if (ArrowKey("##>dn", ImGuiDir_Down)) { movePage = p; moveTo = p + 1; }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 2);
         if (ImGui::Button(pg.hidden ? "SHOW" : "HIDE", ImVec2(38, 20))) { pg.hidden = !pg.hidden; edited = true; }

@@ -112,7 +112,7 @@ void SampleBrowser::Open(AppState& app, AppState::LibTarget target, int brick) {
         if (slot >= 0 && slot < 6) type_ = kSlotCat[slot];
     } else if (TransLike(target)) type_ = 7;   // FX
     search_[0] = '\0'; sel_ = -1; scrollToSel_ = true; focusSearch_ = false; dirty_ = true;
-    wavePtr_ = nullptr; kitAudition_.clear(); kitWanted_.clear();
+    wavePtr_ = nullptr; kitAudition_.clear(); kitWanted_.clear(); putOnKey_.clear();
     kitItems_.clear(); kitScanDone_ = false;
     if (target == AppState::LibTarget::Drum) ScanKits(app);
     folder_.clear();
@@ -324,10 +324,18 @@ void SampleBrowser::Hear(AppState& app, const Item& it) {
     });
 }
 
-void SampleBrowser::Take(AppState& app, const Item& it) {
+// A click puts the sample on the instrument at once, as in the preset and kit lists (sem 2026-12-22). Not where taking a file adds something
+// that stays: a file from outside goes into the drum's kit as a new take (8 at most), a LIVE fill joins the list of fills, and a
+// fill or transition belongs to a brick. There a click selects and Return / a double-click takes.
+bool SampleBrowser::ClickPutsOn(const Item& it) const {
+    if (target_ == AppState::LibTarget::Sampler) return true;
+    return target_ == AppState::LibTarget::Drum && it.src == Source::Project && it.variant >= 0;
+}
+
+void SampleBrowser::Take(AppState& app, const Item& it, bool recent) {
     app.CancelLibraryAudition(); kitWanted_.clear();
     app.engine.AuditionStop();   // what was being heard stops when a file is chosen
-    PushRecent(it.favKey);
+    if (recent) PushRecent(it.favKey);   // not on a click: RECENT must not move under the mouse
     if (target_ == AppState::LibTarget::Transition) {
         if (it.riser >= 0) {
             if (brick_ < 1 || brick_ >= app.project.songChainLength) { app.SetStatus("A TRANSITION GOES BEFORE BRICK 2 OR LATER"); return; }
@@ -473,14 +481,14 @@ void SampleBrowser::Draw(AppState& app) {
     if ((io.KeySuper || io.KeyCtrl) && ImGui::IsKeyPressed(ImGuiKey_F, false)) focusSearch_ = true;
     bool wantHear = trashStage_ == 0 && !fieldTyping && browser::HearKey(searchActive, search_);
     if (trashStage_ == 0 && !fieldTyping && browser::CaptureTyping(search_, sizeof(search_), searchActive)) { dirty_ = true; sel_ = 0; scrollToSel_ = true; }
-    ImGui::SameLine(ImGui::GetWindowWidth() - 14.0f - 22.0f - 8.0f - 2 * 52.0f - 4.0f);
+    ImGui::SameLine(ImGui::GetWindowWidth() - 14.0f - kCloseW - 8.0f - 2 * 52.0f - 4.0f);
     if (ToggleButton("LIST##sbList", list_, ImVec2(52, 0), ToggleTab())) { list_ = true; scrollToSel_ = true; }
     if (ImGui::IsItemHovered()) Hint("One file per row: name, folder, type, tempo. A click on a column title sorts.");
     ImGui::SameLine(0, 4);
     if (ToggleButton("GRID##sbGrid", !list_, ImVec2(52, 0), ToggleTab())) { list_ = false; scrollToSel_ = true; }
     if (ImGui::IsItemHovered()) Hint("Cards, like the kit browser.");
     ImGui::SameLine(0, 8);
-    if (ImGui::Button("X##sbClose", ImVec2(22, 0))) keepOpen = false;
+    if (CloseKey("##xsbClose", kCloseW)) keepOpen = false;
     if (ImGui::IsItemHovered()) Hint("Close without a change (Esc)");
 
     const bool copies = src_ == Source::Project && SampleFiles();
@@ -701,7 +709,7 @@ void SampleBrowser::Draw(AppState& app) {
     const float fullW = ImGui::GetContentRegionAvail().x;
     const float cardW = 176.0f, cardH = 52.0f, gap = 8.0f;
     const int cols = list_ ? 1 : std::max(1, static_cast<int>((fullW + gap) / (cardW + gap)));
-    bool pick = false, moved = false, favToggled = false;
+    bool pick = false, putOn = false, moved = false, favToggled = false;
     if (n > 0 && !fieldTyping && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
         int d = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) d = cols;
@@ -758,6 +766,7 @@ void SampleBrowser::Draw(AppState& app) {
     auto clickItem = [&](int i, const Item& it, bool onStar) {
         if (onStar) { if (!favs_.erase(it.favKey)) favs_.insert(it.favKey); favToggled = true; return; }
         sel_ = i; if (autoHear_) wantHear = true;
+        if (ClickPutsOn(it)) putOn = true;
     };
     auto editTags = [&](int i, const Item& it) {   // right-click: the menu of this file (GENRE / TAGS, ADD TO SET, SHOW IN FINDER)
         sel_ = i;
@@ -838,7 +847,7 @@ void SampleBrowser::Draw(AppState& app) {
                     cell(xType, xGenre, it.type, vis::kTextDim);
                     if (showBpm) cell(xGenre, xBpm, GenreTagsText(it), vis::kTextDim);
                     if (showBpm && it.bpm > 0.0) { char b[16]; std::snprintf(b, sizeof b, "%.0f", it.bpm); cell(xBpm, fullW, b, vis::kTextDim); }
-                    if (hov) Hint("%s  -  %s\nclick = select   Space / HEAR = listen   Return / double-click = use for %s%s", it.name.c_str(), it.folder.c_str(), who.c_str(), "\nright-click = menu: genre / tags, add to set, show in Finder");
+                    if (hov) Hint("%s  -  %s\n%s   Space / HEAR = listen   Return / double-click = use for %s and close%s", it.name.c_str(), it.folder.c_str(), ClickPutsOn(it) ? "click = put it on" : "click = select", who.c_str(), "\nright-click = menu: genre / tags, add to set, show in Finder");
                 } else {
                     const ImVec2 p0(rowO.x + cc * (cardW + gap), rowO.y), p1(p0.x + cardW, p0.y + cardH);
                     ImGui::SetCursorScreenPos(p0);
@@ -854,7 +863,7 @@ void SampleBrowser::Draw(AppState& app) {
                     dl->AddText(ImVec2(p0.x + 10, p0.y + 7), vis::kText, it.name.c_str());
                     dl->AddText(ImVec2(p0.x + 10, p0.y + 27), vis::kTextDim, (it.type.empty() ? it.folder : it.type + "  " + it.folder).c_str());
                     ImGui::PopClipRect();
-                    if (hov) Hint("%s  -  %s\nclick = select   Space / HEAR = listen   Return / double-click = use for %s%s", it.name.c_str(), it.folder.c_str(), who.c_str(), "\nright-click = menu: genre / tags, add to set, show in Finder");
+                    if (hov) Hint("%s  -  %s\n%s   Space / HEAR = listen   Return / double-click = use for %s and close%s", it.name.c_str(), it.folder.c_str(), ClickPutsOn(it) ? "click = put it on" : "click = select", who.c_str(), "\nright-click = menu: genre / tags, add to set, show in Finder");
                 }
                 ImGui::PopID();
             }
@@ -1035,17 +1044,21 @@ void SampleBrowser::Draw(AppState& app) {
     const bool trashBusy = trashStage_ != 0 || tagsBusy;   // a question (or its answer) owns the keys
 
     // ---- footer ----
-    ImGui::TextDisabled("%d shown   |   click = select   Space / HEAR = listen   Up / Down = browse   Left / Right = folders   Return / double-click = take   Esc = %s",
-                        n, search_[0] ? "clear search" : "close without a change");
+    ImGui::TextDisabled("%d shown   |   %s   Space / HEAR = listen   Up / Down = browse   Left / Right = folders   Return / double-click = take and close   Esc = %s",
+                        n, target_ == AppState::LibTarget::Sampler ? "click = put it on" : target_ == AppState::LibTarget::Drum ? "click = select (THIS KIT: put it on)" : "click = select", search_[0] ? "clear search" : "close");
 
-    if (trashBusy) { wantHear = false; pick = false; }
-    if (wantHear && cur) Hear(app, *cur);
+    if (trashBusy) { wantHear = false; pick = putOn = false; }
+    if (putOn && !pick && cur && cur->favKey != putOnKey_) { Take(app, *cur, false); putOnKey_ = cur->favKey; }
+    if (wantHear && cur) Hear(app, *cur);   // after the change: AUTO-HEAR is not cut off by it
     if (!trashBusy && !fieldTyping) {
         const bool hadSearch = search_[0] != '\0';
         if (browser::EscapeClosesOrClears(search_, &sel_, &scrollToSel_)) keepOpen = false;
         if (hadSearch && search_[0] == '\0') dirty_ = true;
     }
-    if (pick && cur) { Take(app, *cur); keepOpen = false; }
+    if (pick && cur) {
+        if (cur->favKey != putOnKey_) Take(app, *cur);   // the first click of a double-click has put it on already
+        keepOpen = false;
+    }
     if (lkClose_) { lkClose_ = false; keepOpen = false; }
     {   // what the Launchkey's screen shows
         lkbrowse::Bridge& lb = lkbrowse::G();
@@ -1068,7 +1081,7 @@ void SampleBrowser::Draw(AppState& app) {
             lb = nb;
         }
     }
-    if (!keepOpen) { kitWanted_.clear(); app.CancelLibraryAudition(); ImGui::CloseCurrentPopup(); open_ = false; }
+    if (!keepOpen) { if (!putOnKey_.empty()) PushRecent(putOnKey_); putOnKey_.clear(); kitWanted_.clear(); app.CancelLibraryAudition(); ImGui::CloseCurrentPopup(); open_ = false; }
     ImGui::EndPopup();
 }
 

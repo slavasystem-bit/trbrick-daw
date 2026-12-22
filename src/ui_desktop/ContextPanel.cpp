@@ -1452,7 +1452,7 @@ void ContextPanel::DrawPresetBlock(AppState& app, int ti, float width) {
     const float arrowW = 26.0f;
     const int cur = CurrentPreset(app, ti);
     // < > step through the category the browser was last left on; the wide button in the middle opens the browser
-    if (ImGui::Button("<##presetPrev", ImVec2(arrowW, 0))) { int n = browser_.Step(app, cur, -1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
+    if (ArrowKey("##<presetPrev", ImGuiDir_Left, ImVec2(arrowW, 0))) { int n = browser_.Step(app, cur, -1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
     ImGui::SameLine(0, 4);
     {
         const float bw = width - arrowW * 2 - 8.0f - 48.0f;
@@ -1473,7 +1473,7 @@ void ContextPanel::DrawPresetBlock(AppState& app, int ti, float width) {
         if (hov) Hint("Open the preset browser (categories, search, favorites)");
     }
     ImGui::SameLine(0, 4);
-    if (ImGui::Button(">##presetNext", ImVec2(arrowW, 0))) { int n = browser_.Step(app, cur, +1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
+    if (ArrowKey("##>presetNext", ImGuiDir_Right, ImVec2(arrowW, 0))) { int n = browser_.Step(app, cur, +1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
     ImGui::SameLine(0, 4);
     if (ImGui::Button("SAVE##presetSave", ImVec2(44, 0))) { presetName_[0] = '\0'; ImGui::OpenPopup("PresetSaveName"); }
     if (ImGui::IsItemHovered()) Hint("Save the current sound as a named preset (appears under MY PRESETS)");
@@ -1814,17 +1814,20 @@ float ChordEnvMs(float pos) { pos = std::clamp(pos, 0.0f, 1.0f); return 2000.0f 
 } // namespace
 
 // C2 part 3: CHORD LAB's SOUND column. Drawn by CHORD LAB in place of nothing else of this panel, so the browser is drawn here too.
-bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
+bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w, float h) {
     SceneLock lock(app.sequencer.PatternMutex(), "CHORD LAB SOUND");
     const int ti = app.ChordTi(), cur = CurrentPreset(app, ti);   // CHORD 2: the chord track CHORD LAB works on
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool all = false;
     ImGui::PushID("##labsound");
     ImGui::SetCursorScreenPos(a);
-    {   // the preset: the same button as in the instrument block (opens the browser), then < > and ALL KNOBS...
-        const float arrowW = 30.0f, allW = 104.0f;
+    {   // the preset: the same button as in the instrument block (opens the browser), between its arrows, and ALL KNOBS...
+        const float arrowW = 28.0f, allW = 104.0f;
         const float bw = std::max(60.0f, w - 2.0f * arrowW - allW - 12.0f);
         const PresetBrowser::Item* it = cur >= 0 ? browser_.Find(app, cur) : nullptr;
+        if (ArrowKey("##<lprev", ImGuiDir_Left, ImVec2(arrowW, 0))) { const int n = browser_.Step(app, cur, -1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
+        if (ImGui::IsItemHovered()) Hint("The preset before (in the category the browser was left on).");
+        ImGui::SameLine(0, 4);
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         const float bh = ImGui::GetFrameHeight();
         if (ImGui::InvisibleButton("##lpreset", ImVec2(bw, bh))) browser_.Open(app, ti, cur);
@@ -1839,10 +1842,7 @@ bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
         dl->AddTriangleFilled(ImVec2(p1.x - 14, p0.y + bh * 0.5f - 2), ImVec2(p1.x - 6, p0.y + bh * 0.5f - 2), ImVec2(p1.x - 10, p0.y + bh * 0.5f + 3), vis::kTextDim);
         if (hov) Hint("The sound of the chords: open the preset browser (categories, search, favorites). The loop keeps playing.");
         ImGui::SameLine(0, 4);
-        if (ImGui::Button("<##lprev", ImVec2(arrowW, 0))) { const int n = browser_.Step(app, cur, -1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
-        if (ImGui::IsItemHovered()) Hint("The preset before (in the category the browser was left on).");
-        ImGui::SameLine(0, 4);
-        if (ImGui::Button(">##lnext", ImVec2(arrowW, 0))) { const int n = browser_.Step(app, cur, +1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
+        if (ArrowKey("##>lnext", ImGuiDir_Right, ImVec2(arrowW, 0))) { const int n = browser_.Step(app, cur, +1); if (n >= 0) ApplyPresetToTrack(app, ti, n); }
         if (ImGui::IsItemHovered()) Hint("The next preset (in the category the browser was left on).");
         ImGui::SameLine(0, 4);
         if (ImGui::Button("ALL KNOBS...", ImVec2(allW, 0))) all = true;
@@ -1854,7 +1854,12 @@ bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
     Mixer::TrackState& mt = app.EditMixer().tracks[ti];
     const bool fm = patch.engineType == SynthEngineType::FM;
     const float ky = a.y + ImGui::GetFrameHeight() + 10.0f;
-    const float cw = (w - 5.0f * 5.0f) / 6.0f;
+    const bool oneRow = h - (ky - a.y) < 94.0f;   // touch: the four and the last two side by side
+    const float cellH = std::clamp(oneRow ? h - (ky - a.y) : (h - (ky - a.y) - 6.0f) * 0.5f, 44.0f, 58.0f);
+    const float cw = oneRow ? (w - 22.0f) / 6.0f : (w - 8.0f) / 4.0f;
+    const ImVec2 f2(oneRow ? a.x + cw * 4.0f + 14.0f : a.x, oneRow ? ky : ky + cellH + 6.0f);   // the second frame
+    DrawFourFrame(dl, ImVec2(a.x, ky), ImVec2(oneRow ? f2.x - 6.0f : a.x + w, ky + cellH));
+    DrawFourFrame(dl, f2, ImVec2(a.x + w, f2.y + cellH));
     static const char* const kCap[6] = {"CUTOFF", "ATTACK", "RELEASE", "WIDTH", "REVERB", "LEVEL"};
     char txt[6][24];
     float v[6];
@@ -1862,11 +1867,13 @@ bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
     v[1] = ChordEnvPos(patch.attack * 1000.0f);
     v[2] = ChordEnvPos(patch.release * 1000.0f);
     v[3] = mt.width; v[4] = mt.reverbSend; v[5] = mt.volume;
-    if (patch.cutoffHz >= 1000.0f) std::snprintf(txt[0], sizeof txt[0], "%.1f k", patch.cutoffHz / 1000.0f);
-    else std::snprintf(txt[0], sizeof txt[0], "%d Hz", static_cast<int>(patch.cutoffHz + 0.5f));
-    std::snprintf(txt[1], sizeof txt[1], "%d ms", static_cast<int>(patch.attack * 1000.0f + 0.5f));
-    std::snprintf(txt[2], sizeof txt[2], "%d ms", static_cast<int>(patch.release * 1000.0f + 0.5f));
-    for (int k = 3; k < 6; ++k) std::snprintf(txt[k], sizeof txt[k], "%d %%", static_cast<int>(v[k] * 100.0f + 0.5f));
+    if (patch.cutoffHz >= 1000.0f) std::snprintf(txt[0], sizeof txt[0], "%.1fk", patch.cutoffHz / 1000.0f);
+    else std::snprintf(txt[0], sizeof txt[0], oneRow ? "%d" : "%d Hz", static_cast<int>(patch.cutoffHz + 0.5f));
+    for (int k = 1; k < 3; ++k) {
+        const float sec = k == 1 ? patch.attack : patch.release;
+        if (sec < 0.9995f) std::snprintf(txt[k], sizeof txt[k], "%d ms", static_cast<int>(sec * 1000.0f + 0.5f)); else std::snprintf(txt[k], sizeof txt[k], "%.1f s", sec);
+    }
+    for (int k = 3; k < 6; ++k) std::snprintf(txt[k], sizeof txt[k], "%d%%", static_cast<int>(v[k] * 100.0f + 0.5f));
     static const char* const kHint[6] = {
         "CUTOFF: how bright the chords are (the filter of the chord instrument). Lower = darker, softer.",
         "ATTACK: how fast a chord comes in. Longer = it swells in, like a pad.",
@@ -1875,14 +1882,9 @@ bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
         "REVERB: how much of the chords goes to the reverb of the project.",
         "LEVEL: how loud the chord track is (its fader in the mixer).",
     };
-    // one size for the six captions: 11 px, smaller only when RELEASE (the longest) would not fit
-    const float relW = ImGui::GetFont()->CalcTextSizeA(11.0f, FLT_MAX, 0.0f, "RELEASE").x;
-    const float capSize = std::clamp(11.0f * cw / std::max(1.0f, relW), 8.0f, 11.0f);
     for (int k = 0; k < 6; ++k) {
-        const float x = a.x + k * (cw + 5.0f);
         const bool on = !(k == 0 && fm);
-        dl->AddText(nullptr, capSize, ImVec2(x, ky), vis::kTextDim, kCap[k]);
-        ImGui::SetCursorScreenPos(ImVec2(x, ky + 16.0f));
+        ImGui::SetCursorScreenPos(ImVec2((k < 4 ? a.x : f2.x) + 5.0f + (k % 4) * cw, (k < 4 ? ky : f2.y) + 3.0f));
         ValueSpec sp;
         if (k < 3) {   // typed in Hz / ms (the review of #50 found 800 typed into CUTOFF giving 18 kHz)
             sp.lo = 0.0f; sp.hi = 1.0f; sp.step = 0.004f; sp.wheel = 0.02f; sp.text = on ? txt[k] : "-"; sp.unit = k == 0 ? " Hz" : " ms";
@@ -1891,9 +1893,10 @@ bool ContextPanel::DrawChordSoundColumn(AppState& app, ImVec2 a, float w) {
         }
         else { sp.lo = 0.0f; sp.hi = k == 3 ? 2.0f : 1.0f; sp.step = 0.005f; sp.wheel = 0.01f; sp.scale = 100.0f; sp.unit = " %"; sp.text = txt[k]; }
         sp.def = k == 0 ? std::log(9.0f) / std::log(180.0f) : k == 1 ? std::sqrt(0.0025f) : k == 2 ? 0.2f : k == 3 ? 1.0f : k == 4 ? 0.0f : 0.8f;
+        sp.box = true; sp.caption = kCap[k]; sp.height = cellH - 6.0f;
         float nv = v[k];
         char id[16]; std::snprintf(id, sizeof id, "##lk%d", k);
-        const ValueResult r = ValueField(id, &nv, sp, cw, on);
+        const ValueResult r = ValueField(id, &nv, sp, cw - 4.0f, on);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { if (on) Hint("%s", kHint[k]); else Hint("This FM sound has no filter: CUTOFF does nothing here."); }
         if (r.started) app.PushUndo();
         if (r.changed) {

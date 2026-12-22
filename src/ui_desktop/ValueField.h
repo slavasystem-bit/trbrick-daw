@@ -16,6 +16,7 @@
 //             caller takes back the undo step that `started` pushed (AppState::DropLastUndo)
 //             (Esc while typing just closes the field: nothing started, nothing to take back)
 #include "imgui.h"
+#include "CellFace.h"
 #include "Interaction.h"
 #include "InfoLine.h"
 #include "LiveWidgets.h"
@@ -56,12 +57,24 @@ struct ValueSpec {
     float height = 0.0f;        // 0 = the frame height
     // Box look (the MASTER FX knobs, C3; drawn as a rotary knob since C5): drag up / down; the number is drawn by the caller.
     bool box = false;
+    // The look of every parameter (CellFace.h): with a caption the field is a cell of width x `height`, the caption on top; with `box` a
+    // knob and its value, without it a framed choice. `text` = the value as it is shown.
+    const char* caption = nullptr;
+    int mark = -1;              // its place in a four the Launchkey turns (circle, square, triangle, diamond), -1 = none
 };
 
 // A box knob of `size` (C3): the whole height is the whole range, like the old MASTER FX knobs.
 inline ValueSpec BoxSpec(float lo, float hi, float def, float height) {
     ValueSpec s; s.lo = lo; s.hi = hi; s.def = def; s.box = true; s.height = height;
     s.step = height > 1.0f ? (hi - lo) / height : 0.01f;
+    s.wheel = (hi - lo) / 50.0f;
+    return s;
+}
+
+// A cell of `height` in the look of the sound block: drag up / down, 120 px = the whole range, whatever the size of the cell.
+inline ValueSpec CellSpec(const char* caption, float lo, float hi, float def, float height) {
+    ValueSpec s; s.lo = lo; s.hi = hi; s.def = def; s.box = true; s.caption = caption; s.height = height;
+    s.step = (hi - lo) / 120.0f;
     s.wheel = (hi - lo) / 50.0f;
     return s;
 }
@@ -126,6 +139,10 @@ inline ValueResult ValueField(const char* id, float* value, const ValueSpec& sp,
     Edit& ed = E();
 
     if (ed.id == wid) {   // ---- typing -------------------------------------------------------------------------------
+        if (sp.caption) {   // typed in the place of the value; the caption stays
+            ParamCellCenteredText(ImGui::GetWindowDrawList(), p0, ImVec2(p1.x, p0.y + ImGui::GetTextLineHeight() + 2.0f), sp.caption, vis::kTextDim, true);
+            ImGui::SetCursorScreenPos(ImVec2(p0.x, std::max(p0.y, std::min(p1.y - ImGui::GetFrameHeight(), p0.y + (h + ImGui::GetTextLineHeight() - ImGui::GetFrameHeight()) * 0.5f))));
+        }
         ImGui::SetNextItemWidth(width);
         if (ed.focus) { ImGui::SetKeyboardFocusHere(); ed.focus = false; }
         ImGui::InputText("##typed", ed.buf, sizeof ed.buf,
@@ -150,7 +167,7 @@ inline ValueResult ValueField(const char* id, float* value, const ValueSpec& sp,
         if (sp.offText && *value <= sp.lo) std::snprintf(txt, sizeof txt, "%s", sp.offText);
         else std::snprintf(txt, sizeof txt, "%s%s", num, sp.unit);
         bool newGesture = false;
-        const int d = midilearn::Item(mlKey, midilearn::FieldLabel(id), txt, true, &newGesture, !sp.bar);
+        const int d = midilearn::Item(mlKey, sp.caption ? std::string(sp.caption) : midilearn::FieldLabel(id), txt, true, &newGesture, !sp.bar);
         if (d != 0 && enabled && !midilearn::On()) {
             const float w = sp.integer ? std::max(1.0f, sp.wheel) : (sp.hi - sp.lo) / 100.0f;
             const float v = Snap(*value + d * w, sp);
@@ -244,6 +261,20 @@ inline ValueResult ValueField(const char* id, float* value, const ValueSpec& sp,
         ImGui::PopID();
         return r;
     }
+    if (sp.caption) {
+        char val[48];
+        if (sp.text) std::snprintf(val, sizeof val, "%s", sp.text);
+        else if (sp.offText && *value <= sp.lo) std::snprintf(val, sizeof val, "%s", sp.offText);
+        else { char num[32]; std::snprintf(num, sizeof num, sp.fmt, static_cast<double>(*value * sp.scale)); std::snprintf(val, sizeof val, "%s%s", num, sp.unit); }
+        CellFace f;
+        f.norm = !sp.box ? -1.0f : sp.hi > sp.lo ? std::clamp((*value - sp.lo) / (sp.hi - sp.lo), 0.0f, 1.0f) : 0.0f;
+        f.mark = sp.mark; f.hovered = hovered; f.active = active; f.dim = !enabled;
+        DrawCellFace(dl, p0, p1, sp.caption, val, f);
+        if (hovered || active) HintValue(sp.caption, val);
+        midilearn::Overlay(mlKey, p0, p1);
+        ImGui::PopID();
+        return r;
+    }
     if (sp.box) {
         const float norm = sp.hi > sp.lo ? std::clamp((*value - sp.lo) / (sp.hi - sp.lo), 0.0f, 1.0f) : 0.0f;
         vis::DrawKnob(dl, p0, p1, norm, false, hovered, active, !enabled);   // C5: the same rotary knob as the instrument cells
@@ -294,7 +325,22 @@ inline bool Check(const char* label, bool* on, float width = 0.0f) {
 // ChoiceBegin / ChoiceEnd are the only places in ui_desktop that touch ImGui::BeginCombo (a test counts them), so every list of
 // the program opens the same way. Use Choice for a plain array; ChoiceBegin + Selectable + ChoiceEnd for items built on the fly
 // (groups, separators, names from a folder). Up to four short exclusive options are a Segmented, not a Choice.
-inline bool ChoiceBegin(const char* id, const char* preview, ImGuiComboFlags flags = 0) { return ImGui::BeginCombo(id, preview, flags); }
+// A list looks like the preset name button: a thin frame and a small triangle (mockup one_look_controls).
+inline bool ChoiceBegin(const char* id, const char* preview, ImGuiComboFlags flags = 0) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const float w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight();
+    const bool plain = !(flags & (ImGuiComboFlags_NoArrowButton | ImGuiComboFlags_NoPreview | ImGuiComboFlags_WidthFitPreview));
+    const bool open = ImGui::BeginCombo(id, preview, flags);
+    if (plain) {   // over ImGui's own arrow, in the parent's list (an open combo has begun its popup by now)
+        const ImVec2 p1(p0.x + w, p0.y + h);
+        const bool hov = !open && ImGui::IsItemHovered();
+        dl->AddRectFilled(ImVec2(p1.x - h, p0.y), p1, hov || open ? vis::kCellHover : vis::kCell, 4.0f);
+        dl->AddRect(p0, p1, hov ? vis::kAccent : vis::kLineHi, 4.0f);
+        DrawListMark(dl, p0, p1);
+    }
+    return open;
+}
 inline void ChoiceEnd() { ImGui::EndCombo(); }
 inline bool Choice(const char* id, int* index, const char* const* items, int n, float width) {
     bool changed = false;
