@@ -29,6 +29,7 @@
 #include "ui_desktop/SynthSync.h"
 #include "ui_desktop/Visual.h"
 #include "app/MidiMap.h"
+#include "app/LaunchkeyDaw.h"
 
 #include <functional>
 #include <algorithm>
@@ -404,6 +405,11 @@ void FirstClick(Runner& r) {
         r.Click(rows[1]); r.Frames(30);
         const int v = variant();
         fail(app.undoStack.size() == undo + 1 && open(), "a click on a sample of the kit takes it in one Undo step and the window stays");
+        { SceneLock lock(app.sequencer.PatternMutex(), "UITEST"); app.Undo(); }
+        r.Frames(30);
+        fail(variant() != v, "Undo takes the sample back");
+        r.Click(rows[1]); r.Frames(30);
+        fail(variant() == v, "after an Undo a click on the same sample takes it again");
         undo = app.undoStack.size();
         r.Click(rows[0], 0, true); r.Frames(30);
         fail(variant() != v && app.undoStack.size() == undo + 1 && !open(), "a double-click takes the sample once and closes");
@@ -456,6 +462,29 @@ void TouchTour(Runner& r) {
         show(std::string("MASTER FX ") + page);
         for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
             if (w->Active && std::strstr(w->Name, "TouchMasterFx") && w->ScrollMax.y > 0.0f) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: MASTER FX %s scrolls by %.0f\n", page, static_cast<double>(w->ScrollMax.y)); }
+    }
+    {   // the tab follows the turned knob: a learned one on the hidden tab (both ways), and the Launchkey's own delay
+        midimap::State& mg = midimap::G();
+        const auto keyOf = [&](const char* label) { for (const auto& e : mg.seen) if (e.second.label == label && mg.Find(e.first)) return e.first; return std::string(); };
+        const auto expect = [&](bool ok, const char* what) { if (!ok) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: MASTER FX tabs: %s\n", what); } };
+        const auto learned = [&](const std::string& key, const char* label, int delta) {
+            midimap::Binding b; b.key = key; b.label = label; b.tab = 2; b.tool = static_cast<int>(AppState::Tool::MasterFx);
+            mg.map.Bind(1, 2, b);
+            mg.Turn(1, 2, delta); r.Frames(5);
+        };
+        const std::string time = keyOf("TIME");
+        press("MASTER CHAIN", "TouchMasterFx"); r.Frames(3);
+        const std::string ceiling = keyOf("CEILING");
+        expect(time.rfind("v:", 0) == 0 && !ceiling.empty(), "DELAY TIME and CEILING can be learned, as knobs of MASTER FX");
+        const int division = app.project.fx.delayDivisionIndex;
+        learned(time, "TIME", division > 0 ? -1 : 1);
+        expect(app.project.fx.delayDivisionIndex != division, "a learned DELAY TIME turns while MASTER CHAIN is open");
+        const float db = app.project.fx.master.ceilingDb;
+        learned(ceiling, "CEILING", db < -1.0f ? 3 : -3);
+        expect(app.project.fx.master.ceilingDb != db, "a learned CEILING turns while the effects are open");
+        LaunchkeyDaw::ShowInDaw(app, lk::kMoreSlot0 + lk::kMoreDlyTime); r.Frames(3);
+        expect(mg.Find(time) != nullptr, "the Launchkey's DELAY TIME opens the tab of the effects");
+        mg.map.ResetAll(); mg.pending.clear(); mg.message.clear();
     }
     go(4, AppState::Tool::None);
     for (int mode = 0; mode < 3; ++mode) { app.trackEditMode = mode; show("TRACK mode " + std::to_string(mode)); }

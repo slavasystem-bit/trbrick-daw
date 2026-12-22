@@ -255,6 +255,7 @@ struct State {
     // where a turned knob should be brought up (the shell / instrument block read these, then clear them)
     int wantTab = 0, wantTool = -1;
     std::string wantPanelTab;
+    bool wantFxSends = false;   // a Launchkey knob turned the delay, the reverb or DRIVE: MASTER FX shows that tab (touch)
     std::string wantPanelKey;                                          // the learned cell itself: the block knows the tab it is on now
     std::array<int, 8> dawSlots{{-1, -1, -1, -1, -1, -1, -1, -1}};     // the jobs the Launchkey's 8 knobs have now (LaunchkeyDaw.h), -1 = none for the instrument block
 

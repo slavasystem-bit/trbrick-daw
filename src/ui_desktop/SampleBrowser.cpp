@@ -112,7 +112,7 @@ void SampleBrowser::Open(AppState& app, AppState::LibTarget target, int brick) {
         if (slot >= 0 && slot < 6) type_ = kSlotCat[slot];
     } else if (TransLike(target)) type_ = 7;   // FX
     search_[0] = '\0'; sel_ = -1; scrollToSel_ = true; focusSearch_ = false; dirty_ = true;
-    wavePtr_ = nullptr; kitAudition_.clear(); kitWanted_.clear(); putOnKey_.clear();
+    wavePtr_ = nullptr; kitAudition_.clear(); kitWanted_.clear(); putOnKey_.clear(); redoSeen_ = app.redoStack.size();
     kitItems_.clear(); kitScanDone_ = false;
     if (target == AppState::LibTarget::Drum) ScanKits(app);
     folder_.clear();
@@ -1048,6 +1048,11 @@ void SampleBrowser::Draw(AppState& app) {
                         n, target_ == AppState::LibTarget::Sampler ? "click = put it on" : target_ == AppState::LibTarget::Drum ? "click = select (THIS KIT: put it on)" : "click = select", search_[0] ? "clear search" : "close");
 
     if (trashBusy) { wantHear = false; pick = putOn = false; }
+    {   // an Undo from the Launchkey takes the file off again: then the same click puts it on again
+        const size_t redo = app.redoStack.size();
+        if (redo > redoSeen_) putOnKey_.clear();
+        redoSeen_ = redo;
+    }
     if (putOn && !pick && cur && cur->favKey != putOnKey_) { Take(app, *cur, false); putOnKey_ = cur->favKey; }
     if (wantHear && cur) Hear(app, *cur);   // after the change: AUTO-HEAR is not cut off by it
     if (!trashBusy && !fieldTyping) {

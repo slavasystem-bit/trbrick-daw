@@ -57,7 +57,7 @@ inline void DrawCellFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* capti
         capMin.x += 15.0f;
     }
     ParamCellCenteredText(dl, capMin, capMax, caption,
-                          f.selected ? vis::kAccentHi : (f.dim ? IM_COL32(95, 99, 112, 255) : vis::kTextDim), compact || f.mark >= 0);
+                          f.selected ? vis::kAccentHi : (f.dim ? IM_COL32(95, 99, 112, 255) : vis::kTextDim), compact || f.beside || f.mark >= 0);
 
     if (discrete) {   // a choice (ON / OFF, SINE / SAW ...): a small button-like box, as before
         ImU32 bg = f.active ? IM_COL32(40, 36, 28, 255) : vis::kCell;

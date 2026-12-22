@@ -2620,7 +2620,10 @@ public:
     static void ShowInDaw(AppState& app, int k) {
         if (lk::IsTrackLenSlot(k) || lk::IsEuclidSlot(k)) { app.detailOpen = true; app.touchFollow = 1; return; }
         const int i = k - lk::kMoreSlot0;
-        if (lk::IsProjectSlot(k) && i != lk::kMoreVolume && i != lk::kMoreFilter && !app.ToolOpen(AppState::Tool::MasterFx)) app.OpenTool(AppState::Tool::MasterFx);
+        if (lk::IsProjectSlot(k) && i != lk::kMoreVolume && i != lk::kMoreFilter) {
+            if (!app.ToolOpen(AppState::Tool::MasterFx)) app.OpenTool(AppState::Tool::MasterFx);
+            midimap::G().wantFxSends = true;
+        }
     }
     // SCENE LEN once the knob rests, like the header's LEN field (one undo step, growing repeats the steps). Under the scene lock.
     void ApplySceneLen(AppState& app, double now) {

@@ -29,6 +29,25 @@ bool OnLaunchkey(const int (&jobs)[4]) {
 constexpr float kGap = 8.0f;
 } // namespace
 
+// The tab follows a turned knob (touch; on the Mac both halves are drawn and `page_` is not used).
+void FxPanel::FollowKnobs() {
+    midimap::State& mg = midimap::G();
+    if (mg.wantFxSends) { page_ = 0; mg.wantFxSends = false; }   // the Launchkey's own DELAY / REVERB / DRIVE
+    // A learned knob of MASTER FX that waits and was not drawn in the last frame stands on the other tab. Once per knob: one that is
+    // on neither must not make the tabs flicker.
+    const bool wasDrawn = drawnAt_ == mg.frame - 1;
+    drawnAt_ = mg.frame;
+    if (mg.pending.empty()) { flippedFor_.clear(); return; }
+    if (!wasDrawn) return;
+    for (const midimap::Pending& p : mg.pending) {
+        const midimap::Binding* b = mg.map.BindingOf(p.key);
+        if (b == nullptr || b->tool != static_cast<int>(AppState::Tool::MasterFx) || mg.Find(p.key) != nullptr || p.key == flippedFor_) continue;
+        page_ = 1 - page_;
+        flippedFor_ = p.key;
+        return;
+    }
+}
+
 // One card per block: its name (and switches) on top, its picture at the left, its knobs in fours at the right -- the same picture, fours
 // and cells as the sound block (approved mockup mockups/one_look_controls, sem 2026-12-22). Two columns on the Mac: DELAY, REVERB, DRIVE
 // and the master chain. On the touch screen the two columns are two tabs and a card is one row, so nothing scrolls.
@@ -45,9 +64,7 @@ void FxPanel::Draw(AppState& app) {
     const ImVec2 at = ImGui::GetCursorScreenPos(), room = ImGui::GetContentRegionAvail();
     const bool narrow = room.x < 1150.0f;
     const bool lkDelay = OnLaunchkey(kDelaySlots), lkReverb = OnLaunchkey(kReverbSlots);
-    const bool lkHere = lkDelay || lkReverb;
-    if (lkHere && !lkWas_) page_ = 0;   // the screen follows the Launchkey: its knobs went to the effects
-    lkWas_ = lkHere;
+    FollowKnobs();
     const bool showFx = !narrow || page_ == 0, showChain = !narrow || page_ == 1;
 
     const float line = ImGui::GetTextLineHeight(), frameH = ImGui::GetFrameHeight() + (narrow ? 8.0f : 0.0f);
@@ -158,13 +175,14 @@ void FxPanel::Draw(AppState& app) {
              "The echoes: grey = the note, amber = its repeats. TIME spaces them, FEEDBACK makes them last, LEVEL = how loud, TONE darkens the later ones. PING-PONG: left (top), right (bottom).");
         {   // a note length from a fixed list, so a choice and not a knob
             const ImVec2 s = place(0);
-            NextCellStyle().mark = 0; NextCellStyle().beside = true;
-            const ParamCellResult r = ParamCell("fxtime", "TIME", kDelayDivisions[std::clamp(fx.delayDivisionIndex, 0, kNumDelayDivisions - 1)].label, -1.0f, false, &timeAcc_, 14.0f, s);
-            if (r.hovered) Hint("DELAY TIME as a note length: it follows the tempo.");
-            if (r.steps != 0 || r.reset) {
-                const int n = r.reset ? kFxDef.delayDivisionIndex : ((fx.delayDivisionIndex + r.steps) % kNumDelayDivisions + kNumDelayDivisions) % kNumDelayDivisions;
-                if (n != fx.delayDivisionIndex) { touch(); fx.delayDivisionIndex = n; }
-            }
+            const int now = std::clamp(fx.delayDivisionIndex, 0, kNumDelayDivisions - 1);
+            ValueSpec sp; sp.lo = 0.0f; sp.hi = static_cast<float>(kNumDelayDivisions - 1); sp.step = 1.0f / 14.0f; sp.wheel = 1.0f; sp.integer = true;
+            sp.def = static_cast<float>(kFxDef.delayDivisionIndex); sp.text = kDelayDivisions[now].label; sp.caption = "TIME"; sp.mark = 0; sp.height = s.y;
+            float v = static_cast<float>(now);
+            ValueField("fxtime", &v, sp, s.x);
+            if (ImGui::IsItemHovered()) Hint("DELAY TIME as a note length: it follows the tempo.");
+            const int n = std::clamp(static_cast<int>(std::lround(v)), 0, kNumDelayDivisions - 1);
+            if (n != now) { touch(); fx.delayDivisionIndex = n; }
         }
         { const ImVec2 s = place(1); set(fx.delayFeedback, KnobAbsolute("fb", "FEEDBACK", pct(fx.delayFeedback), fx.delayFeedback, 0.0f, 0.9f, "DELAY FEEDBACK %.0f%%", s, kFxDef.delayFeedback, 100.0f, 1)); }
         { const ImVec2 s = place(2); set(fx.delayTone, KnobAbsolute("dtone", "TONE", pct(fx.delayTone), fx.delayTone, 0.0f, 1.0f, "DELAY TONE %.0f%%", s, kFxDef.delayTone, 100.0f, 2)); }

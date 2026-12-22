@@ -773,6 +773,7 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
     }
     {
         ValueSpec sp = cell("PAN", -1.0f, 1.0f, 0.0f); sp.scale = 100.0f; sp.fmt = "%.0f"; sp.fromCenter = true;
+        sp.wheel = 0.07f;   // past the notch at the centre (0.06), or a wheel step from there does nothing
         char pb[24]; if (std::fabs(tk.pan) < 0.005f) std::snprintf(pb, sizeof pb, "C"); else std::snprintf(pb, sizeof pb, "%s %.0f", tk.pan < 0 ? "L" : "R", static_cast<double>(std::fabs(tk.pan) * 100.0f));
         sp.text = pb;
         float v = tk.pan;
