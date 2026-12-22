@@ -444,13 +444,14 @@ void SidechainPanel::DrawPresets(AppState& app, std::array<PumpSettings, kNumPum
         if (ImGui::Button(pr.name, ImVec2(bw, 0))) {
             int free = -1;
             for (int p = 0; p < kNumPumps && free < 0; ++p) if (!PumpInUse(np[static_cast<size_t>(p)])) free = p;
-            if (free < 0) app.SetStatus("SIDECHAIN: ALL 4 PUMPS ARE IN USE - REMOVE ONE FIRST (X ON THE PUMP)");
+            if (free < 0) app.SetStatus("SIDECHAIN: ALL 4 PUMPS ARE IN USE - REMOVE ONE FIRST");
             else {
                 PumpSettings& ps = np[static_cast<size_t>(free)];
                 ps = PumpSettings{};
                 ps.on = true; ps.source = pr.source; ps.attackMs = pr.attack; ps.holdMs = pr.hold;
                 ps.releaseMs = pr.release > 0 ? pr.release : 100.0f; ps.releaseDiv = pr.div; ps.curve = pr.curve;
                 for (int t = 0; t < kNumTracks; ++t) ps.depth[static_cast<size_t>(t)] = pr.d[t];
+                page_ = free;   // touch: open the pump the preset filled
                 app.SetStatus(std::string("SIDECHAIN: ") + pr.name + " IN PUMP " + std::to_string(free + 1) + " (CMD+Z UNDOES IT)");
             }
         }
@@ -468,21 +469,24 @@ namespace { constexpr float kFingerGap = 14.0f, kDangerGap = 32.0f; }
 void SidechainPanel::DrawNarrow(AppState& app, std::array<PumpSettings, kNumPumps>& np, int shown, float width, float height) {
     page_ = std::clamp(page_, 0, shown - 1);
     const float btnH = 40.0f;
-    // ---- row 1: one tab per pump, + ADD PUMP; QUICK START and ALL OFF at the right end
+    // ---- row 1: one tab per pump, + ADD PUMP; QUICK START and ALL OFF at the right end. The tabs share the room that is left.
+    const float allOffW = 150.0f, quickW = 150.0f;
+    const float tabRoom = width - allOffW - kDangerGap - quickW - 8.0f - kFingerGap;
+    const int nTabs = shown + (shown < kNumPumps ? 1 : 0);
+    const float tabW = std::min(160.0f, (tabRoom - static_cast<float>(nTabs - 1) * kFingerGap) / static_cast<float>(nTabs));
     for (int p = 0; p < shown; ++p) {
         const PumpSettings& ps = np[static_cast<size_t>(p)];
         char lb[48];
         std::snprintf(lb, sizeof lb, "PUMP %d \xc2\xb7 %s%s###tab%d", p + 1, PumpInUse(ps) ? PumpSourceName(ps.source) : "empty", ps.on ? "  \xe2\x97\x8f" : "", p);
         if (p > 0) ImGui::SameLine(0, kFingerGap);
-        if (ToggleButton(lb, page_ == p, ImVec2(160.0f, btnH))) page_ = p;
+        if (ToggleButton(lb, page_ == p, ImVec2(tabW, btnH))) page_ = p;
         if (ImGui::IsItemHovered()) Hint("PUMP %d: open it (its source, shape and who it turns down). The dot = it is on.", p + 1);
     }
     if (shown < kNumPumps) {
         ImGui::SameLine(0, kFingerGap);
-        if (ImGui::Button("+ ADD PUMP", ImVec2(140.0f, btnH))) { ++shownExtra_; page_ = shown; }
+        if (ImGui::Button("+ ADD PUMP", ImVec2(tabW, btnH))) { ++shownExtra_; page_ = shown; }
         if (ImGui::IsItemHovered()) Hint("Another pump: its own source, shape and instruments. Up to 4.");
     }
-    const float allOffW = 150.0f, quickW = 150.0f;
     ImGui::SameLine(width - allOffW - kDangerGap - quickW - 8.0f);
     if (ImGui::Button("QUICK START v", ImVec2(quickW, btnH))) ImGui::OpenPopup("##scQuick");
     if (ImGui::IsItemHovered()) Hint("QUICK START: ready pumps (classic pump, soft glue ...). One fills a free pump; Cmd+Z undoes it.");
@@ -615,7 +619,7 @@ void SidechainPanel::DrawNarrowCells(AppState& app, std::array<PumpSettings, kNu
     const float cw = (w - colGap) * 0.5f;
     const float avail = h - (g0.y - ImGui::GetWindowPos().y) + 8.0f;
     const float pitch = std::max(30.0f, avail / 6.0f);
-    const float cellH = std::min(54.0f, pitch - 8.0f);
+    const float cellH = std::min(58.0f, pitch - 6.0f);
     const float lineH = ImGui::GetTextLineHeight();
     for (int i = 0; i < kNumTracks; ++i) {
         const int t = kTrackOrder[static_cast<size_t>(i)];
@@ -629,7 +633,7 @@ void SidechainPanel::DrawNarrowCells(AppState& app, std::array<PumpSettings, kNu
         dl->AddRectFilled(c0, c1, vis::kCell, 6.0f);
         dl->AddRect(c0, c1, isSource ? vis::kAccent : vis::kLine, 6.0f);
         // name and value: centred in an empty cell, on a top line above the bar in a cell this pump reaches
-        const float ty = reached ? c0.y + 4.0f : c0.y + (cellH - lineH) * 0.5f;
+        const float ty = reached ? c0.y + 2.0f : c0.y + (cellH - lineH) * 0.5f;
         dl->AddCircleFilled(ImVec2(c0.x + 14.0f, ty + lineH * 0.5f), 5.0f, TrackColor(t));
         dl->AddText(ImVec2(c0.x + 26.0f, ty), (isSource || reached) ? vis::kText : vis::kTextDim, MixTrackName(t));
         char val[24];
@@ -642,12 +646,12 @@ void SidechainPanel::DrawNarrowCells(AppState& app, std::array<PumpSettings, kNu
             ImGui::SetCursorScreenPos(c0);
             ImGui::InvisibleButton("##cell", ImVec2(cw, cellH));
             if (!isSource && ImGui::IsItemClicked()) { d = 0.5f; sel_ = t; }   // a tap on an empty bar
-        } else {   // the same fader as the wide cell (ValueField): drag left / right, double-tap to type; under the name line
-            const float bx = c0.x + 12.0f, bw = cw - 24.0f, by = c0.y + lineH + 6.0f;
+        } else {   // the same fader as the wide cell (ValueField): the whole cell takes the drag; its track runs under the name line
+            const float bx = c0.x + 10.0f, bw = cw - 20.0f, by = c0.y;
             ValueSpec sp = BarSpec(0.0f, 1.0f, 0.0f, bw);
             sp.color = kPumpAmber;
             sp.scale = 100.0f; sp.unit = "%"; sp.fmt = "%.0f";
-            sp.height = c1.y - by - 2.0f;
+            sp.height = cellH;   // the whole cell; the track sits in its middle, under the name line
             const float live = ps.on ? app.engine.PumpLevel(p) * d : 0.0f;
             if (live > 0.0f) sp.meter = live;
             float v = d;
