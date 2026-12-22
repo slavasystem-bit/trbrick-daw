@@ -248,7 +248,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
                     p.contextPanel.ShowChordSound();
                     p.contextPanel.Draw(a, keys);
                 });
-                p.chordLabPanel.SetSoundColumn([&](AppState& a, ImVec2 at, float w) { return p.contextPanel.DrawChordSoundColumn(a, at, w); });
+                p.chordLabPanel.SetSoundColumn([&](AppState& a, ImVec2 at, float w, float h) { return p.contextPanel.DrawChordSoundColumn(a, at, w, h); });
                 p.chordLabPanel.Draw(app, ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y);
                 ImGui::EndChild();
                 ImGui::PopStyleVar();
@@ -289,7 +289,7 @@ void DrawShellFrame(AppState& app, ShellPanels& p, const DesktopFonts& fonts) {
             ImGui::SameLine(right - xw - 120.0f);
             ImGui::TextDisabled("%s or Esc closes", key);
             ImGui::SameLine(right - xw);
-            if (ImGui::Button("x##toolClose", ImVec2(xw, 0))) app.OpenTool(AppState::Tool::None);
+            if (CloseKey("##xtoolClose", xw)) app.OpenTool(AppState::Tool::None);
             if (ImGui::IsItemHovered()) Hint(t == AppState::Tool::ChordLab ? "Close CHORD LAB (key C or Esc). A draft stays in its chord slot." : "Close (the same key or Esc).");
             ImGui::EndChild();
             ImGui::PopStyleVar();

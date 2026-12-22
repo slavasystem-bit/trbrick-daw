@@ -483,8 +483,7 @@ void ChainPanel::Draw(AppState& app) {
         char goLbl[24];
         std::snprintf(goLbl, sizeof(goLbl), apart ? "GO %02d###GO" : "GO###GO", proj.currentPattern + 1);
         ImGui::BeginDisabled(!apart);
-        ToggleColors gc; gc.on = vis::kOnV; gc.textOn = vis::kTextOnV;
-        if (ToggleButton(goLbl, apart, ImVec2(54, bh), gc)) app.GoToEditedScene();
+        if (ToggleButton(goLbl, apart, ImVec2(54, bh))) app.GoToEditedScene();
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(apart ? "GO: launch the open scene (quantized by LAUNCH in the header)." : "GO: lights up when the open scene is not the one that plays.");
         ImGui::PopStyleVar();

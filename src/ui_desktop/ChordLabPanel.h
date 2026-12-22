@@ -24,7 +24,7 @@ public:
     // v44.46: how the SOUND view draws the chord instrument (main passes the context panel)
     void SetSoundBody(std::function<void(AppState&)> f) { soundBody_ = std::move(f); }
     // C2 part 3: the short SOUND column under PLAY (main passes the context panel); returns true for ALL KNOBS...
-    void SetSoundColumn(std::function<bool(AppState&, ImVec2, float)> f) { soundColumn_ = std::move(f); }   // the panel is not shown: stops a chord that is being auditioned
+    void SetSoundColumn(std::function<bool(AppState&, ImVec2, float, float)> f) { soundColumn_ = std::move(f); }   // the panel is not shown: stops a chord that is being auditioned
 
     void ShowNarrowPlay() { narrowRight_ = 1; }   // E3: the Launchkey ARP brings PLAY Â· SOUND up in the narrow (touch) layout
 private:
@@ -81,7 +81,7 @@ private:
     int abSlot_ = 0;
     uint64_t labMark_ = 0;               // C2: the undo marker taken when CHORD LAB was opened (UNDO ALL goes back to it)
     std::function<void(AppState&)> soundBody_;
-    std::function<bool(AppState&, ImVec2, float)> soundColumn_;
+    std::function<bool(AppState&, ImVec2, float, float)> soundColumn_;
     int defLen_ = 1;                     // new block: 0 half a bar, 1 a bar, 2 two bars
     int dragRow_ = -1, dragCol_ = -1;    // a palette chip being dragged towards the loop
     int resizeBlk_ = -1;                 // a block edge being dragged

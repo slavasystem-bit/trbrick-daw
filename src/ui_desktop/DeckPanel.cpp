@@ -33,7 +33,7 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
     ImGui::SetCursorPosY(ty);
     if (deckB) {
         ImGui::PushID("deckB");
-        if (ImGui::ArrowButton("##prev", ImGuiDir_Left)) app.DeckSetNext(AppState::DeckStep(app.deckNext, -1, a));
+        if (ArrowKey("##<prev", ImGuiDir_Left)) app.DeckSetNext(AppState::DeckStep(app.deckNext, -1, a));
         if (ImGui::IsItemHovered()) Hint("The previous scene on deck B (the scene that plays is skipped).");
         ImGui::SameLine(0, 6);
         ImGui::SetCursorPosY(ty);
@@ -41,7 +41,7 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
         ImGui::Text("SCENE %02d", scene + 1);
         ImGui::SameLine(0, 6);
         ImGui::SetCursorPosY(ty);
-        if (ImGui::ArrowButton("##next", ImGuiDir_Right)) app.DeckSetNext(AppState::DeckStep(app.deckNext, 1, a));
+        if (ArrowKey("##>next", ImGuiDir_Right)) app.DeckSetNext(AppState::DeckStep(app.deckNext, 1, a));
         if (ImGui::IsItemHovered()) Hint("The next scene on deck B (the scene that plays is skipped).");
         ImGui::PopID();
     } else {
@@ -129,8 +129,7 @@ void DeckPanel::DrawHeader(AppState& app, bool deckB) {
         const float gw = 84.0f;
         ImGui::SameLine(o.x + w - gw - 2.0f);
         ImGui::SetCursorPosY(ty);
-        ToggleColors gc; gc.on = vis::kOnV; gc.textOn = vis::kTextOnV;
-        if (ToggleButton(lbl, queued, ImVec2(gw, bh), gc)) app.DeckGo();
+        if (ToggleButton(lbl, queued, ImVec2(gw, bh))) app.DeckGo();
         if (ImGui::IsItemHovered()) {
             if (queued) Hint("GO: scene %02d starts in %.1f beats. Click GO again to cancel.", app.deckNext + 1, app.sequencer.BeatsUntilLaunch());
             else Hint("GO (key G): scene %02d plays from the %s (LAUNCH in the header). Deck B then moves over to deck A.", app.deckNext + 1, app.DeckLaunchWord());

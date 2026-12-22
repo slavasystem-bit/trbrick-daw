@@ -29,6 +29,7 @@
 #include "ui_desktop/SynthSync.h"
 #include "ui_desktop/Visual.h"
 #include "app/MidiMap.h"
+#include "app/LaunchkeyDaw.h"
 
 #include <functional>
 #include <algorithm>
@@ -38,6 +39,8 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <chrono>
+#include <thread>
 #include <vector>
 
 using namespace t8;
@@ -363,6 +366,57 @@ void Tour(Runner& r) {
         r.Key(k);
 }
 
+// The first click in a list of sounds puts the sound on, a double-click does the same once and closes (one_look_controls).
+void FirstClick(Runner& r) {
+    AppState& app = r.app;
+    auto fail = [&](bool ok, const char* what) { if (!ok) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: first click: %s\n", what); } };
+    auto open = [&]() { for (const ImGuiPopupData& pd : ImGui::GetCurrentContext()->OpenPopupStack) if (pd.Window && pd.Window->Active) return true; return false; };
+    auto items = [&](const char* label) { std::vector<ImVec2> v; for (const SeenControl& c : g_lastFrame) if (c.label == label) v.push_back(c.bb.GetCenter()); return v; };
+    g_phase = "first click: kits";
+    app.uiTabRequest = 2; app.OpenTool(AppState::Tool::None); app.seqCursorTrack = 0; r.Frames(3);
+    auto kit = [&]() { return app.TrackKitFolder(app.project.currentPattern, 0); };
+    app.kitBrowserRequest = true; r.Frames(5);
+    std::vector<ImVec2> cards = items("##card");
+    fail(cards.size() > 4, "no cards in the kit browser");
+    if (cards.size() > 4) {
+        std::string was = kit(); size_t undo = app.undoStack.size();
+        const size_t a = app.KitFolders()[1] == was ? 2 : 1;
+        r.Click(cards[a]); r.Frames(30);
+        fail(kit() != was && app.undoStack.size() == undo + 1 && open(), "a click on a kit loads it in one Undo step and the window stays");
+        was = kit(); undo = app.undoStack.size();
+        r.Click(cards[a + 1], 0, true); r.Frames(30);
+        fail(kit() != was && app.undoStack.size() == undo + 1 && !open(), "a double-click loads the kit once and closes");
+    }
+    r.Calm();
+    g_phase = "first click: samples of the kit";
+    app.OpenLibrary(AppState::LibTarget::Drum); r.Frames(8);
+    const std::vector<ImVec2> sources = items("##r");   // THIS KIT is the first source
+    if (!sources.empty()) r.Click(sources[0]);
+    r.Frames(8);
+    std::vector<ImVec2> rows = items("##row");
+    for (int i = 0; i < 200 && rows.size() < 2; ++i) {   // the kit is read on the loader thread
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        r.Frame();
+        rows = items("##row");
+    }
+    if (rows.size() >= 2) {
+        const auto variant = [&]() { return static_cast<int>(app.CurrentPattern().tracks[0].defaultVariant); };
+        size_t undo = app.undoStack.size();
+        r.Click(rows[1]); r.Frames(30);
+        const int v = variant();
+        fail(app.undoStack.size() == undo + 1 && open(), "a click on a sample of the kit takes it in one Undo step and the window stays");
+        { SceneLock lock(app.sequencer.PatternMutex(), "UITEST"); app.Undo(); }
+        r.Frames(30);
+        fail(variant() != v, "Undo takes the sample back");
+        r.Click(rows[1]); r.Frames(30);
+        fail(variant() == v, "after an Undo a click on the same sample takes it again");
+        undo = app.undoStack.size();
+        r.Click(rows[0], 0, true); r.Frames(30);
+        fail(variant() != v && app.undoStack.size() == undo + 1 && !open(), "a double-click takes the sample once and closes");
+    } else fail(false, "fewer than two samples listed for the kick of the kit");
+    r.Calm();
+}
+
 // The touch layout (7-inch screen, 1024 x 576 points): every tab and page, every instrument on SOUND with every sound tab.
 void TouchTour(Runner& r) {
     AppState& app = r.app;
@@ -395,12 +449,43 @@ void TouchTour(Runner& r) {
     app.seqCursorTrack = kChordTrackIndex;
     go(2, AppState::Tool::ChordLab); r.Frames(10); show("CHORDS");
     press("PLAY \xC2\xB7 SOUND", ""); show("CHORDS play");
+    for (const char* mode : {"ARP", "STRUM", "RHYTHM", "STACK"}) { if (press(mode, "")) show(std::string("CHORDS play ") + mode); }
     if (press("ALL KNOBS...", "")) { tabsSeen += SoundTabs(r, "chordsound", kChordTrackIndex, kChordTrackIndex, show); press("< BACK TO THE JAM", ""); r.Frames(3); press("WHAT FITS", ""); }
     else { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: no ALL KNOBS in CHORDS\n"); }
     t.mixView = 0; go(3, AppState::Tool::None); show("MIXER");
     t.mixView = 1; go(3, AppState::Tool::MixLab); r.Frames(30); show("MIX LAB");
     for (const char* page : {"FIXES", "BALANCE", "WHO KEEPS", "CHANNEL"}) if (press(page, "")) show(std::string("MIX LAB ") + page);
-    t.mixView = 2; go(3, AppState::Tool::MasterFx); show("MASTER FX");
+    t.mixView = 2; go(3, AppState::Tool::MasterFx);
+    for (const char* page : {"MASTER CHAIN", "DELAY  REVERB  DRIVE"}) {
+        show("MASTER FX");
+        if (!press(page, "TouchMasterFx")) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: no tab %s in MASTER FX\n", page); }
+        show(std::string("MASTER FX ") + page);
+        for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active && std::strstr(w->Name, "TouchMasterFx") && w->ScrollMax.y > 0.0f) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: MASTER FX %s scrolls by %.0f\n", page, static_cast<double>(w->ScrollMax.y)); }
+    }
+    {   // the tab follows the turned knob: a learned one on the hidden tab (both ways), and the Launchkey's own delay
+        midimap::State& mg = midimap::G();
+        const auto keyOf = [&](const char* label) { for (const auto& e : mg.seen) if (e.second.label == label && mg.Find(e.first)) return e.first; return std::string(); };
+        const auto expect = [&](bool ok, const char* what) { if (!ok) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: MASTER FX tabs: %s\n", what); } };
+        const auto learned = [&](const std::string& key, const char* label, int delta) {
+            midimap::Binding b; b.key = key; b.label = label; b.tab = 2; b.tool = static_cast<int>(AppState::Tool::MasterFx);
+            mg.map.Bind(1, 2, b);
+            mg.Turn(1, 2, delta); r.Frames(5);
+        };
+        const std::string time = keyOf("TIME");
+        press("MASTER CHAIN", "TouchMasterFx"); r.Frames(3);
+        const std::string ceiling = keyOf("CEILING");
+        expect(time.rfind("v:", 0) == 0 && !ceiling.empty(), "DELAY TIME and CEILING can be learned, as knobs of MASTER FX");
+        const int division = app.project.fx.delayDivisionIndex;
+        learned(time, "TIME", division > 0 ? -1 : 1);
+        expect(app.project.fx.delayDivisionIndex != division, "a learned DELAY TIME turns while MASTER CHAIN is open");
+        const float db = app.project.fx.master.ceilingDb;
+        learned(ceiling, "CEILING", db < -1.0f ? 3 : -3);
+        expect(app.project.fx.master.ceilingDb != db, "a learned CEILING turns while the effects are open");
+        LaunchkeyDaw::ShowInDaw(app, lk::kMoreSlot0 + lk::kMoreDlyTime); r.Frames(3);
+        expect(mg.Find(time) != nullptr, "the Launchkey's DELAY TIME opens the tab of the effects");
+        mg.map.ResetAll(); mg.pending.clear(); mg.message.clear();
+    }
     go(4, AppState::Tool::None);
     for (int mode = 0; mode < 3; ++mode) { app.trackEditMode = mode; show("TRACK mode " + std::to_string(mode)); }
     app.trackEditMode = 0;
@@ -462,7 +547,8 @@ void Sweep(Runner& r) {
         setUp();
         std::vector<SeenControl> controls;
         for (const SeenControl& c : g_lastFrame) {
-            if (c.label.empty() || c.label.compare(0, 2, "##") == 0) continue;
+            const std::string head = c.label.substr(0, 3);
+            if (c.label.empty() || (head.compare(0, 2, "##") == 0 && head != "##<" && head != "##>" && head != "##x")) continue;   // the drawn arrows and crosses too
             if (c.bb.GetWidth() < 2.0f || c.bb.GetHeight() < 2.0f || c.bb.Max.x < 0 || c.bb.Max.y < 0 || c.bb.Min.x > r.size.x || c.bb.Min.y > r.size.y) continue;
             bool dup = false;
             for (const SeenControl& d : controls) if (d.id == c.id) dup = true;
@@ -677,6 +763,7 @@ int main(int argc, char** argv) {
     SpaceKey(r);
     MidiLearn(r);
     PresetNames(r);
+    FirstClick(r);
     Tour(r);
     TouchTour(r);
     Sweep(r);

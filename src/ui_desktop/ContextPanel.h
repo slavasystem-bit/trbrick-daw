@@ -36,7 +36,7 @@ public:
     // C2 part 3: the short SOUND column of CHORD LAB: the preset of the chord instrument (< >, the browser), ALL KNOBS... and six knobs
     // (CUTOFF, ATTACK, RELEASE of the patch; WIDTH, REVERB, LEVEL of the chord track). The same values the instrument block edits.
     // Returns true when ALL KNOBS... was pressed (CHORD LAB then shows the whole instrument block).
-    bool DrawChordSoundColumn(AppState& app, ImVec2 at, float width);
+    bool DrawChordSoundColumn(AppState& app, ImVec2 at, float width, float height);
 
 private:
     bool stacked_ = false;

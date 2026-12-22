@@ -694,13 +694,16 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
     // header: CHANNEL  < name >     FLAT EQ   TO ALL SCENES
     dl->AddText(ImVec2(wp.x + 10, wp.y + 8), vis::kTextDim, "CHANNEL");
     auto step = [&](int dir) { int pos = TrackDisplayPos(std::clamp(chan_, 0, kNumTracks - 1)); for (int k = 0; k < kNumTracks; ++k) { pos = (pos + dir + kNumTracks) % kNumTracks; const int t = kTrackOrder[pos]; if (sp.present[static_cast<size_t>(t)]) { chan_ = t; return; } } };   // in screen order
-    ImGui::SetCursorScreenPos(ImVec2(wp.x + 70, wp.y + 4));
+    const float titleW = ImGui::CalcTextSize("CHANNEL").x, nameX = wp.x + 10.0f + titleW + 10.0f;
+    float nameW = 0.0f; for (int k = 0; k < kNumTracks; ++k) nameW = std::max(nameW, ImGui::CalcTextSize(MixTrackName(k)).x);   // the right arrow stands still
+    nameW += 18.0f;
     ImGui::PushID("chan");
-    if (ToggleButton("<", false, ImVec2(22, 22))) step(-1);
-    ImGui::SameLine(0, 4);
-    if (ToggleButton(">", false, ImVec2(22, 22))) step(1);
+    ImGui::SetCursorScreenPos(ImVec2(nameX, wp.y + 4));
+    if (ArrowKey("##<", ImGuiDir_Left, ImVec2(22, 22))) step(-1);
+    ImGui::SetCursorScreenPos(ImVec2(nameX + 22.0f + 4.0f + nameW + 4.0f, wp.y + 4));
+    if (ArrowKey("##>", ImGuiDir_Right, ImVec2(22, 22))) step(1);
     ImGui::PopID();
-    float cw0 = 0.0f; Chip(dl, ImVec2(wp.x + 126, wp.y + 5), MixTrackName(chan_), col, &cw0);
+    float cw0 = 0.0f; Chip(dl, ImVec2(nameX + 26.0f + std::max(0.0f, (nameW - ImGui::CalcTextSize(MixTrackName(chan_)).x - 14.0f) * 0.5f), wp.y + 5), MixTrackName(chan_), col, &cw0);
     const float bx = wp.x + w - 10.0f;
     ImGui::SetCursorScreenPos(ImVec2(bx - 112.0f - 6.0f - 64.0f, wp.y + 4));
     if (ToggleButton("FLAT", false, ImVec2(64, 22))) EditStrip(app, chan_, [](Track& t) { t.eqHpfHz = 20.0f; t.eqLowDb = 0.0f; t.eqMidDb = 0.0f; t.eqHighDb = 0.0f; });
@@ -711,7 +714,8 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
 
     // EQ: the shared picture (EqWidget.h, the same as the EQ tab of the instrument block), here big and over the instrument's
     // spectrum and the overlap zones it is part of. Every edit goes through EditStrip (A / B, one Undo step for the lab session).
-    const float ex0 = wp.x + 10.0f, ex1 = wp.x + w - 10.0f, ey0 = wp.y + 34.0f, ey1 = wp.y + h - 112.0f;
+    const float ex0 = wp.x + 10.0f, ex1 = wp.x + w - 10.0f, ey0 = wp.y + 32.0f;
+    const float rowH = std::clamp((h - 40.0f) * 0.27f, 50.0f, 72.0f), ey1 = wp.y + h - 2.0f * (rowH + 6.0f) - 8.0f;   // two rows of five knobs under the picture
     const TrackEqParams ep = TrackEqOf(tk);
     ImGui::SetCursorScreenPos(ImVec2(ex0, ey0));
     const EqGesture g = EqCurve("##eqhit", ImVec2(ex1 - ex0, ey1 - ey0), ep, app.engine.SampleRate(), &eqDrag_, MixTrackName(chan_),
@@ -749,91 +753,90 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
     if (g.qMul != 1.0f) { const float m = g.qMul; EditStrip(app, chan_, [m](Track& t) { t.eqMidQ = std::clamp(t.eqMidQ * m, 0.3f, 6.0f); }); reanalyse_ = true; }
     if (g.end) reanalyse_ = true;
 
-    // the band values as small fields under the picture (C3 part 3: the same bands as the EQ tab; drag, wheel, double click = type)
+    // LEVEL, PAN and the bands, two rows of five in the look every knob has (CellFace.h, approved mockup one_look_controls); the order is
+    // the one of the EQ tab. Drag, wheel, Up / Down, double click = type, Option+click = default, Esc during a drag puts it back.
+    const float cw = (w - 20.0f - 8.0f) / 5.0f;
+    for (int q = 0; q < 2; ++q) {
+        const float y = ey1 + 6.0f + q * (rowH + 6.0f);
+        DrawFourFrame(dl, ImVec2(ex0, y), ImVec2(ex1, y + rowH));
+    }
+    auto place = [&](int i) { ImGui::SetCursorScreenPos(ImVec2(ex0 + 5.0f + (i % 5) * cw, ey1 + 6.0f + (i / 5) * (rowH + 6.0f) + 3.0f)); };
+    auto cell = [&](const char* caption, float lo, float hi, float def) { return CellSpec(caption, lo, hi, def, rowH - 6.0f); };
     {
-        struct Band { const char* name; bool first; const char* id; int kind; };   // first: the band's first field (its name is drawn over it); kind: 0 Hz (log), 1 dB, 2 Q
-        static const Band kB[8] = {{"LOW CUT", true, "bhpf", 0}, {"LOW SHELF", true, "blg", 1}, {"LOW SHELF", false, "blf", 0}, {"MID BELL", true, "bmg", 1},
-                                   {"MID BELL", false, "bmf", 0}, {"MID BELL", false, "bmq", 2}, {"HIGH SHELF", true, "bhg", 1}, {"HIGH SHELF", false, "bhf", 0}};
-        float Track::*const kF[8] = {&Track::eqHpfHz, &Track::eqLowDb, &Track::eqLowHz, &Track::eqMidDb, &Track::eqMidHz, &Track::eqMidQ, &Track::eqHighDb, &Track::eqHighHz};
-        const float kLo[8] = {20.0f, kEqMinDb, 30.0f, kEqMinDb, 80.0f, 0.3f, kEqMinDb, 1500.0f};
-        const float kHi[8] = {500.0f, kEqMaxDb, 500.0f, kEqMaxDb, 10000.0f, 6.0f, kEqMaxDb, 16000.0f};
-        const float kDef[8] = {20.0f, 0.0f, 120.0f, 0.0f, 1000.0f, 1.0f, 0.0f, 6000.0f};
-        const float gap = 4.0f, groupGap = 10.0f;
-        const float fw = (w - 20.0f - 7 * gap - 3 * (groupGap - gap)) / 8.0f;
-        const float by = ey1 + 18.0f;
-        float x = ex0;
+        ValueSpec sp = cell("LEVEL", 0.0f, 1.0f, 0.8f); sp.scale = 100.0f; sp.fmt = "%.0f"; sp.unit = "%";
+        float v = tk.volume;
+        place(0);
+        const ValueResult r = ValueField("##lvl", &v, sp, cw - 4.0f);
+        if (ImGui::IsItemHovered()) Hint("%s level. Drag to change (Shift = finer), Option+click = 80%%, double click = type. The picture follows when you let go.", MixTrackName(chan_));
+        if (r.changed) EditStrip(app, chan_, [v](Track& t) { t.volume = std::round(std::clamp(v, 0.0f, 1.0f) * 100.0f) / 100.0f; });
+        if (r.finished) reanalyse_ = true;
+    }
+    {
+        ValueSpec sp = cell("PAN", -1.0f, 1.0f, 0.0f); sp.scale = 100.0f; sp.fmt = "%.0f"; sp.fromCenter = true;
+        sp.wheel = 0.07f;   // past the notch at the centre (0.06), or a wheel step from there does nothing
+        char pb[24]; if (std::fabs(tk.pan) < 0.005f) std::snprintf(pb, sizeof pb, "C"); else std::snprintf(pb, sizeof pb, "%s %.0f", tk.pan < 0 ? "L" : "R", static_cast<double>(std::fabs(tk.pan) * 100.0f));
+        sp.text = pb;
+        float v = tk.pan;
+        place(1);
+        const ValueResult r = ValueField("##pan", &v, sp, cw - 4.0f);
+        if (ImGui::IsItemHovered()) Hint("%s pan. Drag to change (Shift = finer), Option+click = centre, double click = type.", MixTrackName(chan_));
+        if (r.changed) EditStrip(app, chan_, [v](Track& t) { t.pan = std::fabs(v) < 0.04f ? 0.0f : std::round(std::clamp(v, -1.0f, 1.0f) * 100.0f) / 100.0f; });
+        if (r.finished) reanalyse_ = true;
+    }
+    {
+        struct Band { const char* caption; const char* id; int kind; float Track::*f; float lo, hi, def; const char* what; };   // kind: 0 Hz (log), 1 dB, 2 Q
+        static const Band kB[8] = {
+            {"LOW CUT", "bhpf", 0, &Track::eqHpfHz, 20.0f, 500.0f, 20.0f, "LOW CUT frequency"},
+            {"LOW", "blg", 1, &Track::eqLowDb, kEqMinDb, kEqMaxDb, 0.0f, "LOW SHELF gain"},
+            {"LOW FRQ", "blf", 0, &Track::eqLowHz, 30.0f, 500.0f, 120.0f, "LOW SHELF frequency"},
+            {"MID", "bmg", 1, &Track::eqMidDb, kEqMinDb, kEqMaxDb, 0.0f, "MID BELL gain"},
+            {"MID FRQ", "bmf", 0, &Track::eqMidHz, 80.0f, 10000.0f, 1000.0f, "MID BELL frequency"},
+            {"MID Q", "bmq", 2, &Track::eqMidQ, 0.3f, 6.0f, 1.0f, "MID BELL width (Q)"},
+            {"HIGH", "bhg", 1, &Track::eqHighDb, kEqMinDb, kEqMaxDb, 0.0f, "HIGH SHELF gain"},
+            {"HI FRQ", "bhf", 0, &Track::eqHighHz, 1500.0f, 16000.0f, 6000.0f, "HIGH SHELF frequency"}};
         for (int i = 0; i < 8; ++i) {
-            if (i > 0) x += kB[i].first ? groupGap : gap;
-            if (kB[i].first) dl->AddText(ImVec2(x, ey1 + 3.0f), vis::kTextDim, kB[i].name);
-            const float cur = tk.*kF[i];
+            const Band& bd = kB[i];
+            const float cur = tk.*bd.f;
             float v = cur;
             char txt[24];
             ValueSpec vs;
-            if (kB[i].kind == 0) {   // Hz on a log scale: the field moves log2(Hz), typing is in Hz
-                v = std::log2(cur); vs.lo = std::log2(kLo[i]); vs.hi = std::log2(kHi[i]); vs.def = std::log2(kDef[i]);
-                vs.step = (vs.hi - vs.lo) / 200.0f; vs.wheel = 1.0f / 12.0f;
-                vs.toTyped = [](float q) { return std::exp2(q); }; vs.fromTyped = [](float hz) { return std::log2(std::max(1.0f, hz)); };
-                if (i == 0 && cur <= 20.5f) std::snprintf(txt, sizeof txt, "OFF"); else if (cur >= 1000.0f) std::snprintf(txt, sizeof txt, "%.1fK", static_cast<double>(cur / 1000.0f)); else std::snprintf(txt, sizeof txt, "%.0f Hz", static_cast<double>(cur));
-            } else if (kB[i].kind == 1) {
-                vs.lo = kLo[i]; vs.hi = kHi[i]; vs.def = 0.0f; vs.step = 0.1f; vs.wheel = 0.5f;
+            if (bd.kind == 1) {
+                vs = cell(bd.caption, bd.lo, bd.hi, bd.def); vs.step = 0.1f; vs.wheel = 0.5f; vs.fmt = "%.1f";
                 std::snprintf(txt, sizeof txt, "%+.1f", static_cast<double>(cur));
-            } else {
-                v = std::log2(cur); vs.lo = std::log2(kLo[i]); vs.hi = std::log2(kHi[i]); vs.def = 0.0f;
-                vs.step = (vs.hi - vs.lo) / 200.0f; vs.wheel = 1.0f / 12.0f;
-                vs.toTyped = [](float q) { return std::exp2(q); }; vs.fromTyped = [](float q) { return std::log2(std::max(0.01f, q)); };
-                std::snprintf(txt, sizeof txt, "Q %.1f", static_cast<double>(cur));
+            } else {   // Hz and Q on a log scale: the knob moves log2, typing is in Hz / Q
+                v = std::log2(cur);
+                vs = cell(bd.caption, std::log2(bd.lo), std::log2(bd.hi), std::log2(bd.def));
+                vs.step = (vs.hi - vs.lo) / 200.0f; vs.wheel = 1.0f / 12.0f; vs.fmt = bd.kind == 2 ? "%.1f" : "%.0f";
+                vs.toTyped = [](float q) { return std::exp2(q); }; vs.fromTyped = [](float x) { return std::log2(std::max(0.01f, x)); };
+                if (bd.kind == 2) std::snprintf(txt, sizeof txt, "%.1f", static_cast<double>(cur));
+                else if (i == 0 && cur <= 20.5f) std::snprintf(txt, sizeof txt, "OFF");
+                else if (cur >= 1000.0f) std::snprintf(txt, sizeof txt, "%.1fk", static_cast<double>(cur / 1000.0f));
+                else std::snprintf(txt, sizeof txt, "%.0f Hz", static_cast<double>(cur));
             }
             vs.text = txt;
-            ImGui::SetCursorScreenPos(ImVec2(x, by));
-            const ValueResult r = ValueField(kB[i].id, &v, vs, fw);
-            if (ImGui::IsItemHovered()) Hint("%s %s%s: drag or wheel to change (Shift = finer), double click = type, Option+click = default.", MixTrackName(chan_),
-                                             kB[i].name, kB[i].kind == 0 ? " frequency" : kB[i].kind == 1 ? " gain" : " width (Q)");
+            place(i + 2);
+            const ValueResult r = ValueField(bd.id, &v, vs, cw - 4.0f);
+            if (ImGui::IsItemHovered()) Hint("%s %s: drag or wheel to change (Shift = finer), double click = type, Option+click = default.", MixTrackName(chan_), bd.what);
             if (r.changed) {
-                float nv = kB[i].kind == 1 ? std::round(v * 2.0f) / 2.0f : std::exp2(v);
-                nv = std::clamp(nv, kLo[i], kHi[i]);
+                float nv = bd.kind == 1 ? std::round(v * 2.0f) / 2.0f : std::exp2(v);
+                nv = std::clamp(nv, bd.lo, bd.hi);
                 if (i == 0 && nv < 22.0f) nv = 20.0f;
-                float Track::*fld = kF[i];
+                float Track::*fld = bd.f;
                 EditStrip(app, chan_, [fld, nv](Track& t) { t.*fld = nv; });
             }
             if (r.finished) reanalyse_ = true;
-            x += fw;
         }
     }
 
-    // level and pan
-    // C3 (UI-3): LEVEL and PAN are ValueField bars like every other fader: a drag moves from where the value is (a click does not
-    // jump), Shift = finer, Option+click = the default, double click = type, Esc during a drag puts it back.
-    auto slider = [&](const char* id, float x, float y, float sw, float v, float lo, float hi, const char* label, const std::string& text, float def, const std::function<void(float)>& set) {
-        dl->AddText(ImVec2(x, y + 1), vis::kTextDim, label);
-        const float tx = x + 40.0f, tw = sw - 40.0f - 52.0f;
-        ImGui::SetCursorScreenPos(ImVec2(tx, y));
-        ValueSpec sp = BarSpec(lo, hi, def, tw);
-        sp.fromCenter = lo < 0.0f; sp.color = col; sp.height = 18.0f; sp.scale = 100.0f; sp.fmt = "%.0f";
-        float nv = v;
-        const ValueResult r = ValueField(id, &nv, sp, tw);
-        const bool hov = ImGui::IsItemHovered();
-        if (r.changed) set(std::clamp(nv, lo, hi));
-        if (r.finished) reanalyse_ = true;
-        dl->AddText(ImVec2(tx + tw + 8.0f, y + 1), vis::kText, text.c_str());
-        return hov;
-    };
-    const float sy = wp.y + h - 58.0f, sw = (w - 28.0f) * 0.5f;
-    char vb[24]; std::snprintf(vb, sizeof vb, "%.0f%%", static_cast<double>(tk.volume * 100.0f));
-    if (slider("##lvl", wp.x + 10.0f, sy, sw, tk.volume, 0.0f, 1.0f, "LEVEL", vb, 0.8f, [&](float v) { EditStrip(app, chan_, [v](Track& t) { t.volume = std::round(v * 100.0f) / 100.0f; }); }))
-        Hint("%s level. Drag to change (Shift = finer), Option+click = 80%%, double click = type. The picture follows when you let go.", MixTrackName(chan_));
-    char pb[24]; if (std::fabs(tk.pan) < 0.005f) std::snprintf(pb, sizeof pb, "C"); else std::snprintf(pb, sizeof pb, "%s %.0f", tk.pan < 0 ? "L" : "R", static_cast<double>(std::fabs(tk.pan) * 100.0f));
-    if (slider("##pan", wp.x + 18.0f + sw, sy, sw, tk.pan, -1.0f, 1.0f, "PAN", pb, 0.0f, [&](float v) { EditStrip(app, chan_, [v](Track& t) { t.pan = std::fabs(v) < 0.04f ? 0.0f : std::round(v * 100.0f) / 100.0f; }); }))
-        Hint("%s pan. Drag to change (Shift = finer), Option+click = centre, double click = type.", MixTrackName(chan_));
-
     // where this instrument is part of a fight
-    std::string line = "Not part of any overlap.";
+    std::string line = "not part of any overlap";
     for (size_t i = 0; i < rep.spots.size(); ++i) {
         const MixSpot& s = rep.spots[i];
         if (std::find(s.tracks.begin(), s.tracks.end(), chan_) == s.tracks.end()) continue;
-        char b[160]; std::snprintf(b, sizeof b, "In overlap %d (%s-%s Hz): %s.", static_cast<int>(i) + 1, HzLabel(s.loHz).c_str(), HzLabel(s.hiHz).c_str(), s.yielder == chan_ ? "this one is asked to make room - cut in the red zone" : "this one keeps the space");
+        char b[160]; std::snprintf(b, sizeof b, "overlap %d (%s-%s Hz): %s", static_cast<int>(i) + 1, HzLabel(s.loHz).c_str(), HzLabel(s.hiHz).c_str(), s.yielder == chan_ ? "make room, cut in the red" : "keeps the space");
         line = b; break;
     }
-    WrapText(dl, ImVec2(wp.x + 12, wp.y + h - 32.0f), w - 24.0f, vis::kTextDim, line, 15.0f, 2);
+    dl->AddText(ImVec2(ex1 - 6.0f - ImGui::CalcTextSize(line.c_str()).x, ey0 + 4.0f), vis::kTextDim, line.c_str());   // in the picture, over the red zone it speaks of
 }
 
 } // namespace t8::desktop

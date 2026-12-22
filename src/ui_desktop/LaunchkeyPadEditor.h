@@ -117,11 +117,11 @@ inline void DrawPadEditor(AppState& app, PadEditorUi& ui) {
         if (ImGui::IsItemHovered()) Hint("Drag the page up or down: the pad arrows go round the pages in this order.");
         ImGui::SameLine(0, 2);
         ImGui::BeginDisabled(p == 0);
-        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) { movePage = p; moveTo = p - 1; }
+        if (ArrowKey("##<up", ImGuiDir_Up)) { movePage = p; moveTo = p - 1; }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 2);
         ImGui::BeginDisabled(p + 1 >= static_cast<int>(pages.size()));
-        if (ImGui::ArrowButton("##dn", ImGuiDir_Down)) { movePage = p; moveTo = p + 1; }
+        if (ArrowKey("##>dn", ImGuiDir_Down)) { movePage = p; moveTo = p + 1; }
         ImGui::EndDisabled();
         if (ImGui::Button(pg.hidden ? "SHOW" : "HIDE", ImVec2(50, 20))) { pg.hidden = !pg.hidden; edited = true; }
         if (ImGui::IsItemHovered()) Hint("HIDE = the pad arrows skip this page (it stays here).");

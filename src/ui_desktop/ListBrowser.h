@@ -3,7 +3,7 @@
 // typical drum patterns): a category list with counts on the left (ALL, FAVORITES, then the caller's categories),
 // a search field and tag chips on top, a scrolling grid of cards. The caller owns the data (rebuilt on Open) and
 // decides what a click and a pick do:
-//   click / arrow key   onClick(item)  - e.g. load a kit (silent since v44.2; only when liveSelect is on for arrows)
+//   click / arrow key   onClick(item)  - a kit: puts it on, silently; a beat: selects (arrows call it only when liveSelect is on)
 //   HEAR / Space / AUTO onHear(item)   - plays the selected card without picking it
 //   Enter / double-click onPick(item)  - then the window closes
 // Esc clears the search, then closes. A star on a card toggles a favourite (saved in Config::favFile).

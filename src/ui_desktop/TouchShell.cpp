@@ -310,7 +310,7 @@ void DrawChords(AppState& app, ShellPanels& p, float h) {
         p.contextPanel.ShowChordSound();
         p.contextPanel.Draw(a, ArrowKeys(a));
     });
-    p.chordLabPanel.SetSoundColumn([&](AppState& a, ImVec2 at, float w) { return p.contextPanel.DrawChordSoundColumn(a, at, w); });
+    p.chordLabPanel.SetSoundColumn([&](AppState& a, ImVec2 at, float w, float h) { return p.contextPanel.DrawChordSoundColumn(a, at, w, h); });
     p.chordLabPanel.Draw(app, ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y);
     ImGui::EndChild();
     ImGui::PopStyleVar();
@@ -371,7 +371,7 @@ void DrawMix(AppState& app, ShellPanels& p, float h) {
         p.mixLabPanel.Draw(app, ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y);
         EndBox();
     } else {
-        BeginBox("TouchMasterFx", rest, ImVec2(12, 8), ImGuiWindowFlags_None);   // scrolls: MASTER FX is taller than the screen
+        BeginBox("TouchMasterFx", rest, ImVec2(12, 8), ImGuiWindowFlags_None);   // two tabs, nothing scrolls
         p.headerPanel.DrawMasterFx(app);
         EndBox();
     }

@@ -7097,7 +7097,7 @@ int main(int argc, char** argv) {
                           lim < 10.0f ? "c3: PITCH (+-8 %) takes 0.3 % typed and a fine drag, 0.1 % snaps to 0" : "c3: PITCH (+-16 %) takes 0.3 % typed and a fine drag, 0.1 % snaps to 0");
                 }
             }
-            check(ml.find("ValueField(id, &nv, sp, tw)") != std::string::npos && ml.find("MousePos.x - tx") == std::string::npos,
+            check(ml.find("ValueField(\"##lvl\", &v, sp, cw - 4.0f)") != std::string::npos && ml.find("ValueField(\"##pan\", &v, sp, cw - 4.0f)") != std::string::npos && ml.find("MousePos.x - tx") == std::string::npos,
                   "c3: MIX LAB LEVEL / PAN move from where they are, Shift finer");
         }
         {   // C3 part 2 (CODE-2): the channel values live in ONE place (ChannelMix + kChannelFields)
@@ -7168,7 +7168,7 @@ int main(int argc, char** argv) {
                   sh.find("interaction::ClaimArrowsForHoveredValue();") != std::string::npos &&
                   sh.find("interaction::ClaimArrowsForHoveredValue();") < sh.find("HandleShortcuts(app);"),
                   "c3 keys: the value under the mouse takes Up / Down for the frame, before anything else reads them");
-            check(kw.find("ValueField(id, &v, sp, size.x)") != std::string::npos && kw.find("MouseDelta") == std::string::npos,
+            check(kw.find("ValueField(id, &v, sp, size.x, enabled)") != std::string::npos && kw.find("MouseDelta") == std::string::npos,
                   "c3 keys: a MASTER FX knob is a ValueField (drag from where it is, Shift, Option+click, wheel, Up / Down, typing)");
             size_t calls = 0, withDef = 0;
             for (size_t at = fp.find("KnobAbsolute("); at != std::string::npos; at = fp.find("KnobAbsolute(", at + 1)) {
@@ -9619,7 +9619,7 @@ int main(int argc, char** argv) {
     {   // C1 (UI-6, UI-7): one word for a scene, labels that fit (source ratchets)
         auto slurp = [](const std::string& path) { std::ifstream in(path); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); };
         const std::string seq = slurp("src/ui_desktop/SequencerPanel.cpp"), chain = slurp("src/ui_desktop/ChainPanel.cpp"), head = slurp("src/ui_desktop/HeaderPanel.cpp");
-        const std::string roll = slurp("src/ui_desktop/PianoRollPanel.cpp"), cell = slurp("src/ui_desktop/ParamCell.h"), ctx = slurp("src/ui_desktop/ContextPanel.cpp");
+        const std::string roll = slurp("src/ui_desktop/PianoRollPanel.cpp"), cell = slurp("src/ui_desktop/CellFace.h"), ctx = slurp("src/ui_desktop/ContextPanel.cpp");
         check(seq.find("\"Paste whole scene\"") != std::string::npos && seq.find("whole pattern") == std::string::npos, "c1 ui-6: Paste whole scene under Copy whole scene");
         check(chain.find("\"Change scene\"") != std::string::npos && chain.find("\"Pattern %02d\"") == std::string::npos, "c1 ui-6: the brick slot menu says Change scene");
         check(head.find("Pattern length") == std::string::npos && head.find("of this pattern") == std::string::npos, "c1 ui-6: the header hints say scene");
