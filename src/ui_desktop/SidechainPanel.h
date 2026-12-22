@@ -11,8 +11,15 @@ namespace t8::desktop {
 class SidechainPanel {
 public:
     void Draw(AppState& app, float width, float height);
+    static constexpr float kNarrowW = 1150.0f;   // below this (the Pi touch layout) one pump at a time, all 12 instruments in two columns
 
 private:
+    // Narrow (touch, approved mockup mockups/pi_sidechain_touch/ 2026-12-22): pump tabs on top, the open pump on the left,
+    // who it turns down on the right as 12 big drag bars; QUICK START is a pop-up; REMOVE / ALL OFF sit away from the rest.
+    void DrawNarrow(AppState& app, std::array<PumpSettings, kNumPumps>& np, int shown, float width, float height);
+    void DrawNarrowPump(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, int shown, float w, float h);
+    void DrawNarrowCells(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, float w, float h);
+    void DrawAllOff(std::array<PumpSettings, kNumPumps>& np, float w);
     void DrawPump(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, int shown, float w, float h);
     // X / right-click "Remove pump": the pump goes back to empty (off, reaches nobody); the last column closes. Cmd+Z undoes it.
     void RemovePump(AppState& app, std::array<PumpSettings, kNumPumps>& np, int p, int shown);
@@ -22,6 +29,7 @@ private:
     int shownExtra_ = 0;   // pumps revealed with + ADD PUMP that are still empty
     std::array<bool, kNumPumps> abOn_{};   // ALL OFF (A/B): which pumps were on before, so a second press puts them back
     bool abOff_ = false;
+    int page_ = 0;         // narrow: the open pump
     int sel_ = -1;         // the instrument shown on the right (-1 = the first one any pump reaches)
 };
 
