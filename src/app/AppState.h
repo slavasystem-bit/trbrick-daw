@@ -556,6 +556,7 @@ struct AppState {
         return -1;
     }
     bool Undo() {
+        sequencer.CheckSceneLock("Undo");   // replaces scene data the audio thread reads
         const int i = FindApplicable(undoStack);
         if (i < 0) return false;
         UndoEntry e = std::move(undoStack[static_cast<size_t>(i)]);
@@ -567,6 +568,7 @@ struct AppState {
         return true;
     }
     bool Redo() {
+        sequencer.CheckSceneLock("Redo");
         const int i = FindApplicable(redoStack);
         if (i < 0) return false;
         UndoEntry e = std::move(redoStack[static_cast<size_t>(i)]);
