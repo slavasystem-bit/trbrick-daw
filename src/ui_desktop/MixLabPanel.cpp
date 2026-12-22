@@ -709,7 +709,7 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
     if (ToggleButton("TO ALL SCENES", false, ImVec2(112, 22))) ApplyAll(app, chan_);
     if (ImGui::IsItemHovered()) Hint("Copy this instrument's LEVEL, PAN and EQ into every other scene and brick (see the scope switch next to APPLY TO ALL). Each scene gets its own Undo step.");
 
-    // EQ: the shared picture (EqWidget.h, the same as the CHANNEL tab of the instrument block), here big and over the instrument's
+    // EQ: the shared picture (EqWidget.h, the same as the EQ tab of the instrument block), here big and over the instrument's
     // spectrum and the overlap zones it is part of. Every edit goes through EditStrip (A / B, one Undo step for the lab session).
     const float ex0 = wp.x + 10.0f, ex1 = wp.x + w - 10.0f, ey0 = wp.y + 34.0f, ey1 = wp.y + h - 112.0f;
     const TrackEqParams ep = TrackEqOf(tk);
@@ -749,7 +749,7 @@ void MixLabPanel::DrawChannel(AppState& app, float w, float h) {
     if (g.qMul != 1.0f) { const float m = g.qMul; EditStrip(app, chan_, [m](Track& t) { t.eqMidQ = std::clamp(t.eqMidQ * m, 0.3f, 6.0f); }); reanalyse_ = true; }
     if (g.end) reanalyse_ = true;
 
-    // the band values as small fields under the picture (C3 part 3: the same bands as the CHANNEL tab; drag, wheel, double click = type)
+    // the band values as small fields under the picture (C3 part 3: the same bands as the EQ tab; drag, wheel, double click = type)
     {
         struct Band { const char* name; bool first; const char* id; int kind; };   // first: the band's first field (its name is drawn over it); kind: 0 Hz (log), 1 dB, 2 Q
         static const Band kB[8] = {{"LOW CUT", true, "bhpf", 0}, {"LOW SHELF", true, "blg", 1}, {"LOW SHELF", false, "blf", 0}, {"MID BELL", true, "bmg", 1},

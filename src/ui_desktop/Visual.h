@@ -30,6 +30,10 @@ constexpr ImU32 kPlaying   = kTeal;
 constexpr ImU32 kChord     = kViolet;
 constexpr ImU32 kDanger    = kRed;
 // -- text ---------------------------------------------------------------
+// The four knobs under the fingers (circle, square, triangle, diamond), the colours of the approved 4-knob design; then the marks of the
+// tabs EQ, AUTO, CHORDS. A tab of the sound block has the colour of its place in the row (SoundBlock.h).
+inline constexpr ImU32 kKnobMark[7] = {IM_COL32(255, 90, 77, 255), IM_COL32(246, 185, 59, 255), IM_COL32(95, 208, 122, 255), IM_COL32(76, 195, 245, 255),
+                                       kViolet, IM_COL32(255, 154, 74, 255), IM_COL32(226, 120, 222, 255)};
 constexpr ImU32 kText      = IM_COL32(236, 237, 242, 255);
 constexpr ImU32 kTextDim   = IM_COL32(142, 146, 163, 255);
 constexpr ImU32 kInkOnLit  = IM_COL32(18, 20, 26, 225);   // dark marks printed on a lit step cell (badges, the step condition)

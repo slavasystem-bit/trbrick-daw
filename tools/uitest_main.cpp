@@ -26,9 +26,11 @@
 #include "core/SampleLibrary.h"
 #include "ui_desktop/PresetBrowser.h"
 #include "ui_desktop/Shell.h"
+#include "ui_desktop/SynthSync.h"
 #include "ui_desktop/Visual.h"
 #include "app/MidiMap.h"
 
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -222,6 +224,82 @@ void CheckFit(const char* where) {
         }
 }
 
+// A control that lies outside its window where nothing can bring it into view: the person never sees it (the DRIVE knob of MASTER FX
+// on the 7-inch screen, 2026-12). Off by more than 15 % of its size counts.
+void CheckReachable(const char* where, const ImVec2& screen) {
+    for (const SeenControl& c : g_lastFrame) {
+        const float w = c.bb.GetWidth(), h = c.bb.GetHeight();
+        ImGuiWindow* win = ImGui::FindWindowByID(c.window);
+        if (w < 2.0f || h < 2.0f || !win || win->IsFallbackWindow) continue;
+        if (c.id == ImGui::GetWindowScrollbarID(win, ImGuiAxis_X) || c.id == ImGui::GetWindowScrollbarID(win, ImGuiAxis_Y)) continue;   // the bars lie at the edge by nature
+        ImRect clip(ImVec2(0.0f, 0.0f), screen);
+        bool canX = false, canY = false;
+        for (ImGuiWindow* q = win; q; q = q->ParentWindow) {
+            if (!(q->Flags & ImGuiWindowFlags_MenuBar)) clip.ClipWith(q->InnerClipRect);   // a menu bar lies outside the inner rectangle
+            canY = canY || (q->ScrollMax.y > 0.0f && !(q->Flags & ImGuiWindowFlags_NoScrollWithMouse));
+            canX = canX || (q->ScrollMax.x > 0.0f && (q->Flags & ImGuiWindowFlags_HorizontalScrollbar));
+            if (!(q->Flags & ImGuiWindowFlags_ChildWindow)) break;
+        }
+        const float vx = std::max(0.0f, std::min(c.bb.Max.x, clip.Max.x) - std::max(c.bb.Min.x, clip.Min.x)) / w;
+        const float vy = std::max(0.0f, std::min(c.bb.Max.y, clip.Max.y) - std::max(c.bb.Min.y, clip.Min.y)) / h;
+        if ((vx > 0.85f || canX) && (vy > 0.85f || canY)) continue;
+        const std::string msg = "control out of reach: \"" + c.label + "\" in " + win->Name;
+        if (std::find(g_fit.seen.begin(), g_fit.seen.end(), msg) != g_fit.seen.end()) continue;
+        g_fit.seen.push_back(msg); ++g_fit.problems;
+        std::fprintf(stderr, "UITEST FAIL: %s, %.0f x %.0f at %.0f, %.0f, %.0f%% x %.0f%% of it on the screen  (%s)\n", msg.c_str(),
+                     static_cast<double>(w), static_cast<double>(h), static_cast<double>(c.bb.Min.x), static_cast<double>(c.bb.Min.y), static_cast<double>(vx * 100.0f), static_cast<double>(vy * 100.0f), where);
+    }
+}
+
+// Clicks the control `label` in the window whose name contains `window`; false = there is none on the screen.
+bool Press(Runner& r, const char* label, const char* window) {
+    for (const SeenControl& c : g_lastFrame) {
+        const ImGuiWindow* w = ImGui::FindWindowByID(c.window);
+        if (!w || !std::strstr(w->Name, window) || c.label.substr(0, c.label.find("##")) != label) continue;
+        r.Click(c.bb.GetCenter());
+        return true;
+    }
+    return false;
+}
+
+// Every tab of the one sound block, on every instrument and every engine, in the window `window`. `show` checks the page. Also: a cell
+// must be on the tab where MIDI LEARN looks for it (SoundTabOfCell), or a learned knob would open the wrong tab.
+int SoundTabs(Runner& r, const char* window, int firstTrack, int lastTrack, const std::function<void(const std::string&)>& show) {
+    using namespace t8::desktop;
+    AppState& app = r.app;
+    const bool lab = std::strcmp(window, "chordsound") == 0;   // inside CHORD LAB there is no CHORDS tab
+    int tabs = 0;
+    for (int track = firstTrack; track <= lastTrack; ++track) {
+        app.seqCursorTrack = track;
+        const TrackType type = app.CurrentPattern().tracks[track].type;
+        const bool chord = type == TrackType::Chord, synth = chord || type == TrackType::Synth;
+        const int slot = chord ? t8::desktop::PatchIdxForTrack(track) : track - kNumDrumTracks;
+        const SynthEngineType was = synth ? app.EditedPatch(chord, slot).engineType : SynthEngineType::Subtractive;
+        for (int e = 0; e < (synth ? 4 : 1); ++e) {
+            const SynthEngineType eng = static_cast<SynthEngineType>(e);
+            if (synth) { SceneLock lock(app.sequencer.PatternMutex(), "UITEST"); app.EditedPatch(chord, slot).engineType = eng; app.PushEditedPatchToEngine(chord, slot); }
+            r.Frames(3);
+            int here = 0;
+            for (int tb = 0; tb < (chord && !lab ? kNumSoundTabs : kNumSoundTabs - 1); ++tb) {
+                const std::string name = std::string("SOUND ") + TrackNameText(track) + (synth ? std::string(" ") + SynthEngineTypeName(eng) : std::string()) + " " + kSoundTabNames[tb];
+                if (!Press(r, SoundTabLabel(tb, type, eng), window)) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: no tab %s in %s\n", name.c_str(), window); continue; }
+                ++here;
+                show(name);
+                const midimap::State& mg = midimap::G();
+                for (const auto& [key, seen] : mg.seen) {
+                    const int at = seen.frame >= mg.frame - 1 ? SoundTabOfCell(key, type, eng) : -1;
+                    if (at < 0 || at == tb) continue;
+                    ++g_fit.problems;
+                    std::fprintf(stderr, "UITEST FAIL: MIDI LEARN looks for %s on %s, it is on %s\n", key.c_str(), kSoundTabNames[at], name.c_str());
+                }
+            }
+            tabs += here;
+        }
+        if (synth) { SceneLock lock(app.sequencer.PatternMutex(), "UITEST"); app.EditedPatch(chord, slot).engineType = was; app.PushEditedPatchToEngine(chord, slot); }
+    }
+    return tabs;
+}
+
 void Tour(Runner& r) {
     AppState& app = r.app;
     const ImVec2 sizes[] = {{1440.0f, 900.0f}, {800.0f, 520.0f}, {2560.0f, 1440.0f}};
@@ -263,36 +341,19 @@ void Tour(Runner& r) {
         r.Frames(2);
     }
     r.size = sizes[0];
+    app.uiTabRequest = 2;
+    r.Frames(4);
+    auto show = [&](const std::string& name) { g_phase = "tour " + name; r.Frames(3); CheckFit(g_phase.c_str()); CheckReachable(g_phase.c_str(), r.size); };
+    int tabs = SoundTabs(r, "ContextChild", 0, kNumTracks - 1, show);
+    app.seqCursorTrack = kChordTrackIndex;
+    app.OpenTool(AppState::Tool::ChordLab); r.Frames(30);
+    if (Press(r, "ALL KNOBS...", "")) { tabs += SoundTabs(r, "chordsound", kChordTrackIndex, kChordTrackIndex, show); Press(r, "< BACK TO THE JAM", ""); }
+    else { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: no ALL KNOBS in CHORD LAB\n"); }
+    app.OpenTool(AppState::Tool::None); r.Frames(4);
+    std::printf("tour: %d sound tabs\n", tabs);
     g_phase = "tour keys: tab, tools, help";
     for (ImGuiKey k : {ImGuiKey_Tab, ImGuiKey_M, ImGuiKey_M, ImGuiKey_C, ImGuiKey_Escape, ImGuiKey_F, ImGuiKey_F, ImGuiKey_Tab, ImGuiKey_Space, ImGuiKey_Space})
         r.Key(k);
-}
-
-// A control that lies outside its window where nothing can bring it into view: the person never sees it (the DRIVE knob of MASTER FX
-// on the 7-inch screen, 2026-12). Off by more than 15 % of its size counts.
-void CheckReachable(const char* where, const ImVec2& screen) {
-    for (const SeenControl& c : g_lastFrame) {
-        const float w = c.bb.GetWidth(), h = c.bb.GetHeight();
-        ImGuiWindow* win = ImGui::FindWindowByID(c.window);
-        if (w < 2.0f || h < 2.0f || !win || win->IsFallbackWindow) continue;
-        if (c.id == ImGui::GetWindowScrollbarID(win, ImGuiAxis_X) || c.id == ImGui::GetWindowScrollbarID(win, ImGuiAxis_Y)) continue;   // the bars lie at the edge by nature
-        ImRect clip(ImVec2(0.0f, 0.0f), screen);
-        bool canX = false, canY = false;
-        for (ImGuiWindow* q = win; q; q = q->ParentWindow) {
-            if (!(q->Flags & ImGuiWindowFlags_MenuBar)) clip.ClipWith(q->InnerClipRect);   // a menu bar lies outside the inner rectangle
-            canY = canY || (q->ScrollMax.y > 0.0f && !(q->Flags & ImGuiWindowFlags_NoScrollWithMouse));
-            canX = canX || (q->ScrollMax.x > 0.0f && (q->Flags & ImGuiWindowFlags_HorizontalScrollbar));
-            if (!(q->Flags & ImGuiWindowFlags_ChildWindow)) break;
-        }
-        const float vx = std::max(0.0f, std::min(c.bb.Max.x, clip.Max.x) - std::max(c.bb.Min.x, clip.Min.x)) / w;
-        const float vy = std::max(0.0f, std::min(c.bb.Max.y, clip.Max.y) - std::max(c.bb.Min.y, clip.Min.y)) / h;
-        if ((vx > 0.85f || canX) && (vy > 0.85f || canY)) continue;
-        const std::string msg = "control out of reach: \"" + c.label + "\" in " + win->Name;
-        if (std::find(g_fit.seen.begin(), g_fit.seen.end(), msg) != g_fit.seen.end()) continue;
-        g_fit.seen.push_back(msg); ++g_fit.problems;
-        std::fprintf(stderr, "UITEST FAIL: %s, %.0f x %.0f at %.0f, %.0f, %.0f%% x %.0f%% of it on the screen  (%s)\n", msg.c_str(),
-                     static_cast<double>(w), static_cast<double>(h), static_cast<double>(c.bb.Min.x), static_cast<double>(c.bb.Min.y), static_cast<double>(vx * 100.0f), static_cast<double>(vy * 100.0f), where);
-    }
 }
 
 // The touch layout (7-inch screen, 1024 x 576 points): every tab and page, every instrument on SOUND with every sound tab.
@@ -311,15 +372,7 @@ void TouchTour(Runner& r) {
         ++pages;
     };
     auto go = [&](int tab, AppState::Tool tool) { t.tab = tab; app.OpenTool(tool); t.lastTool = static_cast<int>(tool); };
-    auto press = [&](const char* label, const char* window) {
-        for (const SeenControl& c : g_lastFrame) {
-            const ImGuiWindow* w = ImGui::FindWindowByID(c.window);
-            if (!w || !std::strstr(w->Name, window) || c.label.substr(0, c.label.find("##")) != label) continue;
-            r.Click(c.bb.GetCenter());
-            return true;
-        }
-        return false;
-    };
+    auto press = [&](const char* label, const char* window) { return Press(r, label, window); };
     static const char* const kLive[5] = {"STEPS", "NOTES", "LANES", "PERFORM", "DECKS"};
     for (int v = 0; v < 5; ++v)
         for (int track : {0, kNumDrumTracks, kChordTrackIndex, kSamplerTrackIndex}) {
@@ -331,15 +384,12 @@ void TouchTour(Runner& r) {
     t.stepsPage = 0;
     t.songSheet = true; show("SONG sheet"); t.songSheet = false;
     go(1, AppState::Tool::None);
-    int tabsSeen = 0;
-    for (int track = 0; track < kNumTracks; ++track) {
-        app.seqCursorTrack = track;
-        show(std::string("SOUND ") + TrackNameText(track));
-        for (const char* tab : {"VOICE", "OSC", "SOUND", "CHORDS", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"})
-            if (press(tab, "TouchContext")) { ++tabsSeen; show(std::string("SOUND ") + TrackNameText(track) + " " + tab); }
-    }
+    int tabsSeen = SoundTabs(r, "TouchContext", 0, kNumTracks - 1, show);
     app.seqCursorTrack = kChordTrackIndex;
     go(2, AppState::Tool::ChordLab); r.Frames(10); show("CHORDS");
+    press("PLAY \xC2\xB7 SOUND", ""); show("CHORDS play");
+    if (press("ALL KNOBS...", "")) { tabsSeen += SoundTabs(r, "chordsound", kChordTrackIndex, kChordTrackIndex, show); press("< BACK TO THE JAM", ""); r.Frames(3); press("WHAT FITS", ""); }
+    else { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: no ALL KNOBS in CHORDS\n"); }
     t.mixView = 0; go(3, AppState::Tool::None); show("MIXER");
     t.mixView = 1; go(3, AppState::Tool::MixLab); r.Frames(30); show("MIX LAB");
     for (const char* page : {"FIXES", "BALANCE", "WHO KEEPS", "CHANNEL"}) if (press(page, "")) show(std::string("MIX LAB ") + page);
@@ -353,7 +403,6 @@ void TouchTour(Runner& r) {
     app.touchLayout = false;
     r.size = ImVec2(1440.0f, 900.0f);
     r.Frames(3);
-    if (tabsSeen < kNumTracks * 3) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: the touch tour found only %d sound tabs\n", tabsSeen); }
     std::printf("touch tour: %d pages, %d sound tabs\n", pages, tabsSeen);
 }
 

@@ -5944,10 +5944,14 @@ int main(int argc, char** argv) {
             check(ma.UpdateBrickFromLive(0) && ma.project.songChain[0].params.row[0].lane.End() == -40 && ma.project.patterns[slot].params.n == 0, "params v44.39: UPDATE FROM LIVE takes the scene's curves into the brick");
             // source checks
             const std::string cp = slurp("src/ui_desktop/ContextPanel.cpp"), lw = slurp("src/ui_desktop/LaneWidget.h");
-            check(cp.find("\"AUTO\"") != std::string::npos && cp.find("void ContextPanel::DrawAuto") != std::string::npos && cp.find("{\"VOICE\", \"CHANNEL\", \"AUTO\"}") != std::string::npos && cp.find("{\"OSC\", \"FILTER\", \"ENV + LFO\", \"CHANNEL\", \"AUTO\"}") != std::string::npos, "params v44.39: the LIVE instrument block has an AUTO tab for drums and synths (the chord SOUND view shares the synth one)");
+            check(cp.find("\"AUTO\"") != std::string::npos && cp.find("void ContextPanel::DrawAuto") != std::string::npos && slurp("src/ui_desktop/SoundBlock.h").find("{\"VOICE\", \"FX\", \"OSC / LFO\", \"ENV\", \"EQ\", \"AUTO\", \"CHORDS\"}") != std::string::npos, "params v44.39 / one sound block: the same tabs for every instrument, AUTO is one of them");
+            {
+                size_t n = 0, at = 0; while ((at = cp.find("TabRow(app, ti);", at)) != std::string::npos) { ++n; ++at; }
+                check(n == 3, "one sound block: drums, the sampler and the synths / chords all draw the one row of tabs (" + std::to_string(n) + ")");
+            }
             // C3 part 3: one channel strip -- EQ + FX are one CHANNEL tab, the EQ picture is the shared widget, every instrument draws the same OUTPUT
-            check(cp.find("void ContextPanel::DrawChannel") != std::string::npos && cp.find("EqCurve(") != std::string::npos && cp.find("DrawEq(") == std::string::npos && cp.find("DrawCommonRow") == std::string::npos,
-                  "c3 part 3: the instrument block's EQ and FX live in one CHANNEL tab drawn with the shared EQ picture (EqWidget.h)");
+            check(cp.find("void ContextPanel::DrawFx") != std::string::npos && cp.find("void ContextPanel::DrawEqTab") != std::string::npos && cp.find("EqCurve(") != std::string::npos && cp.find("DrawEq(") == std::string::npos && cp.find("DrawCommonRow") == std::string::npos,
+                  "c3 part 3: the instrument block has one FX tab and one EQ tab for all instruments, drawn with the shared EQ picture (EqWidget.h)");
             {
                 size_t n = 0, at = 0; while ((at = cp.find("DrawOutputBlock(app, ti);", at)) != std::string::npos) { ++n; ++at; }
                 const std::string ml = slurp("src/ui_desktop/MixLabPanel.cpp"), mx = slurp("src/ui_desktop/MixerPanel.cpp");
@@ -10355,21 +10359,21 @@ int main(int argc, char** argv) {
             {   // the DAW follows the Launchkey (the person's map of 2026-12-07): a turned knob brings its tab up, LIVE mutes the LIVE tab
                 midimap::G().wantPanelTab.clear();
                 dk.Handle(cc(0x55 + 0, 64 + 1), app, 34.4801); dk.Handle(cc(0x55 + 0, 64 - 1), app, 34.4802);
-                check(midimap::G().wantPanelTab == "FILTER" && app.detailOpen, "launchkey: knob 1 on BASS brings up its FILTER tab");
+                check(midimap::G().wantPanelTab == "VOICE" && app.detailOpen, "launchkey: knob 1 on BASS brings up its VOICE tab");
                 dk.Handle(cc(0x55 + 5, 64 + 1), app, 34.4803); dk.Handle(cc(0x55 + 5, 64 - 1), app, 34.4804);
-                check(midimap::G().wantPanelTab == "ENV + LFO", "launchkey: knob 6 (DECAY) brings up ENV + LFO");
-                check(std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 4)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 2)) == "CHANNEL" &&
-                      std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kEqSlot0)) == "CHANNEL" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 6)) == "VOICE",
-                      "launchkey: drum sample knobs = VOICE, LEVEL / EQ = CHANNEL, sampler sample knobs = VOICE");
-                check(std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kLfoXSlot0 + 2)) == "FILTER" && std::string(lk::PanelTabFor(lk::KnobOwner::Chord, lk::kLfoXSlot0 + 2)) == "FILTER" &&
-                      std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 2)) == "ENV + LFO",
-                      "launchkey: FLT ENV (ENV AMT) stays on the FILTER tab; the sampler's DECAY there stays ENV + LFO");
+                check(midimap::G().wantPanelTab == "ENV", "launchkey: knob 6 (DECAY) brings up ENV");
+                check(std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 4)) == "OSC / LFO" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 2)) == "OUTPUT" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 1)) == "ENV" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 7)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Synth, 8)) == "FX" &&
+                      std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kEqSlot0)) == "EQ" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 6)) == "ENV" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 7)) == "OSC / LFO",
+                      "launchkey: START = the SAMPLE tab, LEVEL = OUTPUT, DECAY / ATTACK = ENV, KEY = drum VOICE / sampler SAMPLE, the sends = FX, EQ = EQ");
+                check(std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kLfoXSlot0 + 2)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Chord, lk::kLfoXSlot0 + 2)) == "VOICE" &&
+                      std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 2)) == "ENV",
+                      "launchkey: FLT ENV (ENV AMT) is beside CUTOFF on VOICE; the sampler's DECAY there is on ENV");
                 {   // sem 2026-12-09: the sampler's FLT ENV can go on a knob too (its LFO page's knob 8)
                     const float fe0 = app.CurrentPattern().samplerPatch.filterEnv;
                     const lk::Knob fk = lk::ReadKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5);
                     lk::TurnKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5, 10);
                     check(fk.active && std::string(fk.name) == "FLT ENV" && app.CurrentPattern().samplerPatch.filterEnv > fe0 &&
-                          std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 5)) == "FILTER", "launchkey: the sampler's FLT ENV is a knob (FILTER tab)");
+                          std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 5)) == "VOICE", "launchkey: the sampler's FLT ENV is a knob (VOICE tab)");
                     lk::TurnKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5, -10);
                 }
                 midimap::G().wantPanelTab.clear();
@@ -10477,6 +10481,7 @@ int main(int argc, char** argv) {
             check(app.rndRiserIndex != riser0 || app.LiveRiserList().empty(), "launchkey: bottom pad 7 = the next riser");
             {
                 sent.clear(); dk.Update(app, 1100.0);
+                check(midimap::G().dawSlots[0] == 0 && midimap::G().dawSlots[1] == 1, "launchkey: the instrument block knows which knobs are under the hands (the frame round their four)");
                 bool fillLit = false;
                 for (const Bytes& b : sent) if (b == lk::PadLight(lk::kPadTop0 + 7, lk::kDimWhite, false)) fillLit = true;
                 check(fillLit, "launchkey: the FILL pad is lit in the LIVE mutes");
