@@ -29,7 +29,7 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
     ImGui::SetCursorPos(ImVec2(origin.x, origin.y + (layout.headerH - ImGui::GetFrameHeight()) * 0.5f));
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("MIXER");
-    {
+    if (!app.touchLayout) {   // the touch layout has pages of its own for the roll and the lanes: these buttons would do nothing there
         // A Synth / Chord track is selected but the roll was closed: offer a
         // one-click way back to it.
         TrackType selType = pat.tracks[std::clamp(app.seqCursorTrack, 0, kNumTracks - 1)].type;
@@ -98,7 +98,7 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
         if (std::abs(mt.pan) < 0.01f) ImGui::TextDisabled("C");
         else ImGui::TextDisabled("%c%d", mt.pan < 0 ? 'L' : 'R', static_cast<int>(std::abs(mt.pan) * 100.0f + 0.5f));
 
-        // C3 part 3: the shape of this instrument's EQ (grey line = flat); a click opens its CHANNEL tab
+        // C3 part 3: the shape of this instrument's EQ (grey line = flat); a click opens its EQ tab
         {
             const float ex = origin.x + innerW - kEqW;
             ImGui::SetCursorPos(ImVec2(ex, ry + 2.0f));
@@ -117,8 +117,8 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
             }
             dl->AddPolyline(pts, 17, flat ? IM_COL32(85, 90, 108, 255) : vis::kAccent, ImDrawFlags_None, 1.5f);
             if (ImGui::IsItemHovered()) {
-                if (flat) Hint("%s EQ: flat. Click = its CHANNEL tab (EQ, sends, insert FX).", TrackDisplayName(t).c_str());
-                else Hint("%s EQ: changed (the line is its shape). Click = its CHANNEL tab (EQ, sends, insert FX).", TrackDisplayName(t).c_str());
+                if (flat) Hint("%s EQ: flat. Click = its EQ tab.", TrackDisplayName(t).c_str());
+                else Hint("%s EQ: changed (the line is its shape). Click = its EQ tab.", TrackDisplayName(t).c_str());
             }
         }
         ImGui::PopID();

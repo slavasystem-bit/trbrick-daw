@@ -105,7 +105,7 @@ struct AppState {
     // cleared again when another track is selected or via the mixer's
     // PIANO ROLL button.
     bool deskRollClosed = false;
-    bool openChannelTab = false;    // C3 part 3: the EQ shape in a MIXER row was clicked: the instrument block shows its CHANNEL tab (next frame)
+    bool openChannelTab = false;    // C3 part 3: the EQ shape in a MIXER row was clicked: the instrument block shows its EQ tab (next frame)
     bool deskKeepMixer = false;     // C3 part 3: ... and the MIXER stays where it is (no piano roll / lanes for the newly selected instrument)
     bool deskLanesClosed = false;   // drum track selected: false = the LANES editor shows, true = the mixer
 
@@ -556,6 +556,7 @@ struct AppState {
         return -1;
     }
     bool Undo() {
+        sequencer.CheckSceneLock("Undo");   // replaces scene data the audio thread reads
         const int i = FindApplicable(undoStack);
         if (i < 0) return false;
         UndoEntry e = std::move(undoStack[static_cast<size_t>(i)]);
@@ -567,6 +568,7 @@ struct AppState {
         return true;
     }
     bool Redo() {
+        sequencer.CheckSceneLock("Redo");
         const int i = FindApplicable(redoStack);
         if (i < 0) return false;
         UndoEntry e = std::move(redoStack[static_cast<size_t>(i)]);
@@ -798,7 +800,7 @@ struct AppState {
             for (Step& st : pat.tracks[trackIndex].steps) st = Step{};
         }
         if (scene == sequencer.PlayPatternIndex()) engine.GetMixer().SyncFromPattern(pat);
-        SetStatus(pat.tracks[trackIndex].name + " ERASED IN SCENE " + std::to_string(scene + 1));
+        SetStatus(TrackDisplayName(pat.tracks[trackIndex]) + " ERASED IN SCENE " + std::to_string(scene + 1));
         return true;
     }
 
@@ -811,6 +813,7 @@ struct AppState {
     // Remembered in ui_settings.cfg (layout=touch); --touch / --desktop override it for one run. Its AUTO size enlarges
     // to the logical size the touch screens are drawn for (kTouchW x kTouchH), so a 1280 x 720 screen shows them at 125 %.
     bool touchLayout = false;
+    bool minimizeRequested = false;   // View > Minimize / the touch MENU's MINIMIZE: main hides the window (the Pi had only close)
     static constexpr float kTouchW = 1024.0f, kTouchH = 576.0f;
     // v26: hides the CHAIN + CHORDS rows of the LIVE screen (CHAIN toggle button) to give the instrument editor more room.
 
@@ -2662,7 +2665,7 @@ public:
         PushUndo();
         const int merged = ConvertTrackGrid(t, oldSpb, newSpb);
         t.grid = static_cast<uint8_t>(g);
-        std::string msg = std::string(t.type == TrackType::Synth && t.slotIndex == 0 ? "BASS" : t.name) + " GRID " + (g == 0 ? std::string("SCENE (") + GridLabel(newSpb) + ")" : std::string(GridLabel(g)));
+        std::string msg = TrackDisplayName(t) + " GRID " + (g == 0 ? std::string("SCENE (") + GridLabel(newSpb) + ")" : std::string(GridLabel(g)));
         if (merged > 0) msg += " (" + std::to_string(merged) + " NOTES MERGED)";
         SetStatus(msg);
         return merged;
@@ -2819,7 +2822,7 @@ public:
         PushUndo();
         RewriteDrumSlotFromGenreNoUndo(slot, genreIndex);
         SyncMixer(CurrentPattern());
-        SetStatus(std::string(DrumSlotName(static_cast<DrumSlot>(slot))) + " SWAPPED: " + all[genreIndex].name + lastGridBack);
+        SetStatus(std::string(TrackNameText(slot)) + " SWAPPED: " + all[genreIndex].name + lastGridBack);
     }
 
     void SwapDrumSlotRandom(int slot) {
@@ -5048,7 +5051,7 @@ public:
         } else {
             CurrentPattern().synthPatches[static_cast<size_t>(prSynthIndex)] = patch;
             PushEditedPatchToEngine(false, prSynthIndex);
-            SetStatus("SYNTH " + std::to_string(prSynthIndex + 1) + ": " + label);
+            SetStatus(std::string(TrackNameFull(kNumDrumTracks + prSynthIndex)) + ": " + label);
         }
     }
     // The user-saved counterpart above dispatches to -- saves whichever
@@ -5179,7 +5182,7 @@ public:
         const std::string sceneKit = TrackKitFolder(project.currentPattern, tr.slotIndex);   // v44.26: a drum with a kit of its own gets the sample in that kit
         const std::string sceneKitDisk = KitDiskPath(sceneKit), projDir = DirNameOf(projectPath);
         const bool ownKit = !tr.kitFolder.empty();
-        const std::string trackName = tr.name;
+        const std::string trackName = TrackDisplayName(tr);
         auto res = std::make_shared<SlotCopy>();
         const int slotIndex = tr.slotIndex, rate = engine.SampleRate();
         const DrumKit* kit = engine.GetKit();   // Build() is const and only reads files

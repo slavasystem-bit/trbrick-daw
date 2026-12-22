@@ -93,8 +93,7 @@ inline void DrawPadEditor(AppState& app, PadEditorUi& ui) {
         SceneLock lock(app.sequencer.PatternMutex(), "PAD PAGES");
         for (size_t p = 0; p < pages.size(); ++p)
             for (int i = 0; i < lklayout::kPads; ++i) names[p][static_cast<size_t>(i)] = LaunchkeyDaw::PadJobName(app, pages[p].pads[static_cast<size_t>(i)]);
-        static const char* kShort[kNumTracks] = {"KICK", "SNARE", "CLAP", "CHH", "OHH", "PERC", "BASS", "SYN2", "SYN3", "CHORD", "SMPL", "CHRD2"};
-        for (int t = 0; t < kNumTracks; ++t) tn[static_cast<size_t>(t)] = kShort[t];   // short and fixed: the cells are small (the pads show the real names)
+        for (int t = 0; t < kNumTracks; ++t) tn[static_cast<size_t>(t)] = TrackNameShort(t);   // short and fixed: the cells are small (the pads show the real names)
     }
     auto jobName = [&](int page, int pad) { return names[static_cast<size_t>(page)][static_cast<size_t>(pad)]; };
 

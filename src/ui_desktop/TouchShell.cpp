@@ -97,10 +97,16 @@ void DrawTopBar(AppState& app, ShellPanels& p) {
     const float btnW = 74.0f, redoW = 50.0f;
     const ImVec2 here = ImGui::GetCursorScreenPos();
     ImGui::SameLine(right - btnW - redoW - kTouchGap);
-    if (ImGui::Button("UNDO###touchUndo", ImVec2(btnW, 0))) app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO");
+    if (ImGui::Button("UNDO###touchUndo", ImVec2(btnW, 0))) {
+        SceneLock lock(app.sequencer.PatternMutex(), "TOUCH UNDO");   // as the Mac header / menu / keys
+        app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO");
+    }
     if (ImGui::IsItemHovered()) Hint("Undo the last change (Cmd+Z on the Mac).");
     ImGui::SameLine(0, kTouchGap);
-    if (ImGui::Button("REDO###touchRedo", ImVec2(redoW, 0))) app.SetStatus(app.Redo() ? app.lastUndoLabel : "NOTHING TO REDO");
+    if (ImGui::Button("REDO###touchRedo", ImVec2(redoW, 0))) {
+        SceneLock lock(app.sequencer.PatternMutex(), "TOUCH REDO");
+        app.SetStatus(app.Redo() ? app.lastUndoLabel : "NOTHING TO REDO");
+    }
     if (ImGui::IsItemHovered()) Hint("Redo what was undone (Cmd+Shift+Z on the Mac).");
     const float undoLeft = ImGui::GetItemRectMin().x - btnW - 6.0f;
     ImGui::SetCursorScreenPos(ImVec2(here.x, ImGui::GetItemRectMin().y));
@@ -271,7 +277,6 @@ void DrawSound(AppState& app, ShellPanels& p, float h) {
             name = TrackDisplayName(app.CurrentPattern().tracks[static_cast<size_t>(ti)]);
         }
         char lb[48];
-        if (name == "ClosedHH") name = "C.Hat"; else if (name == "OpenHH") name = "O.Hat";
         std::snprintf(lb, sizeof lb, "%.8s###touchChip%d", name.c_str(), ti);
         const bool on = app.seqCursorTrack == ti;
         ToggleColors tc = ToggleTab();
@@ -342,7 +347,7 @@ void DrawMix(AppState& app, ShellPanels& p, float h) {
     ImGui::PushFont(nullptr, kTouchFont);
     static const char* const kViews[3] = {"MIXER", "MIX LAB", "MASTER FX"};
     if (TouchSegments("##touchMixView", &t.mixView, kViews, 3, 110.0f)) app.OpenTool(ToolFor(t));
-    if (ImGui::IsItemHovered()) Hint("MIXER: level, pan and mute of every instrument. MIX LAB: where they fight for the same frequencies. MASTER FX: delay, reverb, sidechain and the master chain.");
+    if (ImGui::IsItemHovered()) Hint("MIXER: level and pan of every instrument (mute and solo: LIVE). MIX LAB: where they fight for the same frequencies. MASTER FX: delay, reverb, sidechain and the master chain.");
     if (t.mixView == 1) {
         ImGui::SameLine(0, 18);
         const DraftAct act = DrawDraftStrip(p.mixLabPanel.DraftView(app), kTouchGap, kTouchDangerGap);
@@ -406,6 +411,9 @@ void DrawMenu(AppState& app, ShellPanels& p, float h) {
     ImGui::Dummy(ImVec2(1, 12));
     if (ImGui::Button("DESKTOP LAYOUT###touchToDesktop", ImVec2(220, 44))) app.touchLayout = false;
     if (ImGui::IsItemHovered()) Hint("Back to the Mac layout (all panels side by side). View > Touch Layout brings this one back.");
+    ImGui::SameLine(0, kTouchGap);
+    if (ImGui::Button("MINIMIZE###touchMinimize", ImVec2(220, 44))) app.minimizeRequested = true;
+    if (ImGui::IsItemHovered()) Hint("Hide TR-Brick (it keeps playing) to use the rest of the Pi; its icon in the taskbar brings it back.");
     ImGui::PopFont();
     EndBox();
 }

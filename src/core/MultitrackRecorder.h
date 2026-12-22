@@ -57,7 +57,7 @@ constexpr int kStemGroupForTrack[kNumTracks] = {
 // the take's folder -- numbered so they sort/import into Ableton in a
 // sensible, stable order rather than alphabetically scrambling.
 constexpr const char* kStemGroupNames[kNumStemGroups] = {
-    "KICK", "SNARE+CLAP+PERC", "HATS", "SYNTH 1", "SYNTH 2", "SYNTH 3", "CHORD", "SAMPLER", "CHORD 2"
+    "KICK", "SNARE+CLAP+PERC", "HATS", "BASS", "SYNTH 2", "SYNTH 3", "CHORD", "SAMPLER", "CHORD 2"
 };
 constexpr const char* kStemGroupFileNames[kNumStemGroups] = {
     "01_kick.wav", "02_snare_clap_perc.wav", "03_hats.wav",

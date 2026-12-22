@@ -173,7 +173,7 @@ struct Knob {
     std::string text = "-";
 };
 
-inline std::string TrackName(const Track& t) { return (t.type == TrackType::Synth && t.slotIndex == 0) ? std::string("Bass") : t.name; }
+inline std::string TrackName(const Track& t) { return TrackDisplayName(t); }
 inline bool AsciiOnly(const std::string& s) { for (char c : s) if (static_cast<unsigned char>(c) >= 0x80) return false; return true; }
 inline std::string Upper(std::string s) { for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return s; }
 
@@ -232,7 +232,7 @@ inline bool IsTrackLenSlot(int k) { return k == kMoreSlot0 + kMoreTrackLen; }
 // rests (LaunchkeyDaw::ApplySceneLen -> SetPatternLength: growing repeats the steps, one undo step), so the turn only moves a wish.
 inline bool IsSceneLenSlot(int k) { return k == kMoreSlot0 + kMoreSceneLen; }
 // The SAMPLES page (approved mockup launchkey_samples_pages, sem 2026-12-11): the browser's FILES, TYPE, SOURCE (asks to the open
-// SAMPLES window, LaunchkeyBrowse.h) and the sample's MODE, ROOT, START, LENGTH, DIRECTION (like the VOICE tab's cells).
+// SAMPLES window, LaunchkeyBrowse.h) and the sample's MODE, ROOT, START, LENGTH, DIRECTION (like the SAMPLE tab's cells).
 inline bool IsBrowseSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreBrFiles && k - kMoreSlot0 <= kMoreBrSource; }
 inline bool IsSampleSlot(int k) { return IsMoreSlot(k) && k - kMoreSlot0 >= kMoreSmpMode && k - kMoreSlot0 <= kMoreSmpDir; }
 static_assert(lklayout::kBrowseSlot0 == kMoreSlot0 + kMoreBrFiles && lklayout::kSampleSlot0 == kMoreSlot0 + kMoreSmpMode && kMoreArpRotate + 1 == lkscreens::kMoreSlots,
@@ -267,19 +267,27 @@ inline KnobOwner OwnerOf(int track) {
     if (track == kSamplerTrackIndex) return KnobOwner::Sampler;
     return KnobOwner::Synth;
 }
-// The instrument block's tab that shows knob slot `k` (ContextPanel's tab names): the DAW follows the Launchkey (the person's map,
-// 2026-12-07). Mix, EQ, LEVEL / PAN = CHANNEL; FILTER / RESO = FILTER (drums: VOICE); envelope = ENV + LFO; sample = VOICE.
+// The instrument block's tab that shows knob slot `k` (SoundBlock.h: kSoundTabNames): the DAW follows the Launchkey (the person's map,
+// 2026-12-07; the tabs of the approved design sound_logic_4knobs/v2, 2026-12-22). "OUTPUT" = LEVEL / PAN, always in view: the block comes
+// up, its tab stays. "LAYERS" = UNISON and NOISE, which stand on another tab on the SAMPLE engine. "" = not in the instrument block.
 inline const char* PanelTabFor(KnobOwner o, int k) {
     if (IsSongSlot(k) || IsProjectSlot(k) || IsEuclidSlot(k) || IsTrackLenSlot(k) || IsSceneLenSlot(k)) return "";   // the header's BPM / SWING / KEY, the master, EUCLID: no instrument tab
     if (IsBrowseSlot(k)) return "";   // the SAMPLES window is open
-    if (IsSampleSlot(k)) return o == KnobOwner::Drum || o == KnobOwner::Sampler ? "VOICE" : "OSC";   // the drum's / sampler's VOICE, a synth's SAMPLE tab
-    if (IsMoreSlot(k)) return k - kMoreSlot0 == kMoreFltDecay ? "FILTER" : o == KnobOwner::Sampler ? "VOICE" : "OSC";
-    if (k == 2 || k == 3 || (k >= 8 && k < 24)) return "CHANNEL";
-    if ((k == kLfoXSlot0 + 2 && o != KnobOwner::Sampler) || (k == kLfoXSlot0 + 5 && o == KnobOwner::Sampler)) return "FILTER";   // FLT ENV = the FILTER block's ENV AMT (sem, 2026-12-09)
-    if (k >= 24) return "ENV + LFO";
-    if (o == KnobOwner::Drum) return "VOICE";
-    if (k < 2) return "FILTER";
-    return o == KnobOwner::Sampler ? "VOICE" : "ENV + LFO";
+    if (IsSampleSlot(k)) return "OSC / LFO";
+    if (IsMoreSlot(k)) {
+        const int m = k - kMoreSlot0;
+        return m == kMoreFltDecay || m == kMoreFmRange ? "VOICE" : m == kMoreNoise || m == kMoreUnison ? "LAYERS" : "OSC / LFO";
+    }
+    if (k == 2 || k == 3) return "OUTPUT";
+    if (k >= 8 && k < kEqSlot0) return "FX";
+    if (IsEqSlot(k)) return "EQ";
+    if (IsLfoSlot(k) || k == kLfoXSlot0 || k == kLfoXSlot0 + 1) return "OSC / LFO";
+    if (IsLfoXSlot(k)) return k == kLfoXSlot0 + (o == KnobOwner::Sampler ? 5 : 2) ? "VOICE" : "ENV";   // FLT ENV = ENV AMT beside CUTOFF (sem, 2026-12-09)
+    if (o == KnobOwner::Drum && k == 1) return "ENV";   // DECAY
+    if (k < 2) return "VOICE";
+    if (o == KnobOwner::Drum || o == KnobOwner::Sampler)   // START, LENGTH, ATTACK, KEY
+        return k == 6 ? "ENV" : k == 7 && o == KnobOwner::Drum ? "VOICE" : "OSC / LFO";
+    return "ENV";
 }
 
 // Synth / chord ranges are the ones of the sound panel (SynthParams.cpp): CUTOFF 100..18000 Hz, RESO 0..0.99, ATTACK 1 ms..2 s,
@@ -605,7 +613,7 @@ inline bool TurnMore(AppState& app, int track, int k, int delta) {
         if (i == kMoreBrFiles) lb.move += delta; else if (i == kMoreBrType) lb.type += dir; else lb.source += dir;
         return true;
     }
-    if (IsSampleSlot(k)) {   // like the VOICE tab's MODE / ROOT and the SAMPLE card's START / LENGTH / REV (the caller pushed the undo step)
+    if (IsSampleSlot(k)) {   // like the SAMPLE tab's MODE / ROOT and the SAMPLE card's START / LENGTH / REV (the caller pushed the undo step)
         const int tgt = SampleTgtOf(app, track);
         if (tgt == -3) {
             SampleEdit& e = app.CurrentPattern().tracks[static_cast<size_t>(std::clamp(track, 0, kNumDrumTracks - 1))].edit;
@@ -1509,7 +1517,7 @@ public:
             default: RunPad(app, p, now); return;   // SLICES, FIT TO, LAY OUT and any other job the person put there
         }
     }
-    // SLICES / FIT TO / LAY OUT (a pad on any page): like the VOICE tab's cells, on the selected instrument's sample. Its picture for a
+    // SLICES / FIT TO / LAY OUT (a pad on any page): like the SAMPLE tab's cells, on the selected instrument's sample. Its picture for a
     // moment (over the browser's list while it is open). Under the scene lock.
     void SamplePad(AppState& app, lklayout::PadKind kind, double now) {
         using K = lklayout::PadKind;
@@ -1553,7 +1561,7 @@ public:
             lk::DrawHeader(bm, "LAY OUT", value);
             lk::DrawLengthPic(bm, len);
         }
-        midimap::G().wantPanelTab = track == kSamplerTrackIndex ? "VOICE" : "OSC"; app.detailOpen = true;   // the DAW shows it (its VOICE / SAMPLE tab)
+        midimap::G().wantPanelTab = "OSC / LFO"; app.detailOpen = true;   // the DAW shows it (its SAMPLE tab)
         Out(lk::BitmapMessage(0x20, bm));
         picAt_ = now;
         browseHoldUntil_ = now + kBrowseHold;   // the browser's list waits a moment
@@ -1929,9 +1937,9 @@ public:
                 if (lk::OwnerOf(cur) != lk::KnobOwner::Drum) { SetLfo(app, now); return; }
                 SetSong(app, true, now); return;
             }
-            if (knobPage_ == 0) { SetKnobPage(app, 1, now); midimap::G().wantPanelTab = "CHANNEL"; return; }   // the sends and inserts are there
+            if (knobPage_ == 0) { SetKnobPage(app, 1, now); midimap::G().wantPanelTab = "FX"; return; }   // the sends and inserts are there
             eqOn_ = true;
-            midimap::G().wantPanelTab = "CHANNEL";   // the EQ curve is there
+            midimap::G().wantPanelTab = "EQ";   // the EQ curve is there
             app.detailOpen = true;
             const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
             const std::string name = lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)]));
@@ -2083,11 +2091,21 @@ public:
     }
     const std::string& UnknownSeen() const { return unknownSeen_; }
 
+    // The jobs of the 8 knobs, for the frame round the four they turn in the instrument block (ContextPanel).
+    void TellSlots(AppState& app) {
+        if (SeqPage()) return;   // the step sequencer's own knobs
+        for (int i = 0; i < 8; ++i) {
+            if (Four() && i >= 4) break;   // knob 8 = LEVEL, in OUTPUT
+            midimap::G().dawSlots[static_cast<size_t>(i)] = SlotFor(Four() ? i + 4 * Half(app) : i);
+        }
+    }
     // Once per frame: the pads' lights and the screen at rest, sent only when they change; the picture of the turned knob.
     void Update(AppState& app, double now) {
+        midimap::G().dawSlots.fill(-1);
         if (!connected_) return;
         SceneLock lock(app.sequencer.PatternMutex(), "LAUNCHKEY");
         FollowTrack(app);
+        TellSlots(app);
         ApplyHumanize(app, now);         // the SEQ page's HUMANIZE knob, once it rests
         ApplySceneLen(app, now);         // the SCENE LEN knob, once it rests
         if (Preview(app, now)) return;   // the screen editor is open: its screen is on the device (LaunchkeyScreens.h)
@@ -2347,7 +2365,6 @@ public:
     }
     // Under the scene lock.
     void DrawLiveFor(AppState& app, lk::Bitmap& bm) const {
-        static const char* kShort[kNumTracks] = {"KIK", "SNR", "CLP", "CHH", "OHH", "PRC", "BAS", "SY2", "SY3", "CHD", "SMP", "CD2"};
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         AppState::ArmScope arm(app, app.ArmedScene());   // like the LIVE pads: a coming scene's own mutes
@@ -2359,7 +2376,7 @@ public:
         for (int t = 0; t < kNumTracks; ++t) {
             const Track& tr = p.tracks[static_cast<size_t>(t)];
             lk::LiveCell& c = cells[static_cast<size_t>(t)];
-            c.name = kShort[t];
+            c.name = TrackNameTiny(t);
             c.steps = std::max(1, tr.useOwnLength ? tr.length : p.masterLength);
             c.notes = app.TrackHasNotes(shown, t);
             c.muted = app.SwMuted(-1, t) || (anySolo && !app.SwSolo(-1, t));
@@ -2690,7 +2707,7 @@ public:
     void SetLfo(AppState& app, double now) {
         lfoOn_ = true;
         DropPicture();
-        midimap::G().wantPanelTab = "ENV + LFO";   // the LFO is there
+        midimap::G().wantPanelTab = "OSC / LFO";   // the LFO is there
         app.detailOpen = true;
         const int track = std::clamp(app.seqCursorTrack, 0, kNumTracks - 1);
         const bool smp = lk::OwnerOf(track) == lk::KnobOwner::Sampler;
@@ -2871,9 +2888,9 @@ private:
         if (lk::LfoState(app, track) < 0) { app.SetStatus("LAUNCHKEY: DRUMS HAVE NO LFO"); return; }
         app.PushUndo();
         const int on = lk::ToggleLfo(app, track, lfoLast_[static_cast<size_t>(track)]);
-        midimap::G().wantPanelTab = "ENV + LFO"; app.detailOpen = true;   // the DAW shows the LFO
+        midimap::G().wantPanelTab = "OSC / LFO"; app.detailOpen = true;   // the DAW shows the LFO
         app.SetStatus(std::string("LAUNCHKEY LFO ") + (on ? "ON" : "OFF") + ": " + lk::Upper(lk::TrackName(app.CurrentPattern().tracks[static_cast<size_t>(track)])) +
-                      (on ? ". RATE / DEPTH: ENV + LFO TAB" : ""));
+                      (on ? ". RATE / DEPTH: OSC / LFO TAB" : ""));
         TempScreen(on ? "LFO ON" : "LFO OFF", "", now);
     }
     // The LIVE page's pads 7 / 8 / 15 / 16 (index 6, 7, 14, 15): choose fill, FILL, choose riser, RISER.

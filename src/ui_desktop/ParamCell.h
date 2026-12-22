@@ -20,6 +20,7 @@
 // in KnobWidgets.h; that file's knobs stay for FxPanel.
 #include "imgui.h"
 #include "Visual.h"
+#include "SoundBlock.h"
 #include "Interaction.h"
 #include "InfoLine.h"
 #include "MidiLearn.h"
@@ -59,10 +60,17 @@ inline void ParamCellCenteredText(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const ch
     dl->PopClipRect();
 }
 
+// How the next cell is drawn (used up by it): `mark` = its place in a four (SoundBlock.h; -1 = none), `beside` = always the knob at the
+// left and the value at its right, whatever the height (the sound block looks the same on the Mac and on the touch screen).
+struct ParamCellStyle { int mark = -1; bool beside = false; };
+inline ParamCellStyle& NextCellStyle() { static ParamCellStyle s; return s; }
+
 inline ParamCellResult ParamCell(const char* id, const char* caption, const char* valueText,
                                  float norm, bool selected, float* accumPx, float pxPerStep,
                                  ImVec2 size, bool dim = false) {
     ParamCellResult res;
+    const ParamCellStyle style = NextCellStyle();
+    NextCellStyle() = ParamCellStyle{};
     ImGui::PushID(id);
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##cell", size);
@@ -76,10 +84,20 @@ inline ParamCellResult ParamCell(const char* id, const char* caption, const char
     ImVec2 boxMin(p0.x, capMax.y + 1.0f);
     bool discrete = norm < 0.0f;
     ImVec2 boxMax(p1.x, discrete ? p1.y : p1.y - lineH - 3.0f);
-    const bool compact = !discrete && (boxMax.y - boxMin.y) < 26.0f;   // see the knob drawing below
+    const bool compact = !discrete && (style.beside || (boxMax.y - boxMin.y) < 26.0f);   // see the knob drawing below
+    if (discrete && style.beside) {   // a choice keeps the height of a button, in the middle of the room under the caption
+        const float room = p1.y - boxMin.y, bh = std::min(room, lineH + 14.0f);
+        boxMin.y += (room - bh) * 0.5f;
+        boxMax.y = boxMin.y + bh;
+    }
 
-    ParamCellCenteredText(dl, p0, capMax, caption,
-                          selected ? vis::kAccentHi : (dim ? IM_COL32(95, 99, 112, 255) : vis::kTextDim), compact);
+    ImVec2 capMin = p0;
+    if (style.mark >= 0) {
+        DrawKnobMark(dl, style.mark, ImVec2(p0.x + 5.5f, p0.y + lineH * 0.5f + 1.0f), 4.2f, dim ? (vis::kKnobMark[style.mark] & 0x00FFFFFF) | (110u << 24) : vis::kKnobMark[style.mark]);
+        capMin.x += 15.0f;
+    }
+    ParamCellCenteredText(dl, capMin, capMax, caption,
+                          selected ? vis::kAccentHi : (dim ? IM_COL32(95, 99, 112, 255) : vis::kTextDim), compact || style.mark >= 0);
 
     if (discrete) {   // a choice (ON / OFF, SINE / SAW ...): a small button-like box, as before
         ImU32 bg = active ? IM_COL32(40, 36, 28, 255) : vis::kCell;
@@ -91,7 +109,8 @@ inline ParamCellResult ParamCell(const char* id, const char* caption, const char
     // the value at its right, so the knob gets the whole height under the caption instead of a sliver between two lines.
     if (compact) {
         const float d = std::min(p1.y - boxMin.y - 1.0f, (p1.x - p0.x) * 0.42f);
-        const ImVec2 ka(p0.x + 2.0f, boxMin.y), kb(p0.x + 2.0f + d, boxMin.y + d);
+        const float ky = style.beside ? boxMin.y + std::max(0.0f, (p1.y - boxMin.y - d) * 0.5f) : boxMin.y;
+        const ImVec2 ka(p0.x + 2.0f, ky), kb(p0.x + 2.0f + d, ky + d);
         vis::DrawKnob(dl, ka, kb, std::clamp(norm, 0.0f, 1.0f), selected, hovered, active, dim);
         ParamCellCenteredText(dl, ImVec2(kb.x + 4.0f, ka.y), ImVec2(p1.x, kb.y), valueText, kParamValueCol, true);
     } else if (!discrete) {   // C5 (approved mockup): a value is a rotary knob with an amber arc, not a filled tile (a tile read as a lit button)

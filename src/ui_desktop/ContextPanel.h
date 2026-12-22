@@ -3,13 +3,10 @@
 // laid out so nothing needs a sub-tab, collapse or scroll. What it shows
 // follows the selection in the Sequencer:
 //
-//   DRUM   KIT (browser button + SAMPLE card) | OUTPUT | tabs VOICE / CHANNEL / AUTO  (same skeleton as a synth)
-//   SYNTH  PRESET picker + ENGINE button | OUTPUT | tabs OSC / FILTER / ENV + LFO / CHANNEL / AUTO
-//   OUTPUT (every instrument): LEVEL + PAN, STEPS (SCENE or its own length) + SWING
-//   CHANNEL: the EQ picture (EqWidget.h, shared with MIX LAB) + bands, SENDS | STEREO | INSERT FX
-//   CHORD  two views of the same block: CHORDS (progression picker, SIMPLE /
-//          COMPLEX, STACK / ARPEGGIO, arp style + rate, chord length, the four
-//          CUSTOM chords) and SOUND (identical to a synth's block)
+//   left   KIT + SAMPLE (drums) / SAMPLE (sampler) / PRESET + ENGINE (synths, chord), then OUTPUT: LEVEL, PAN, STEPS, SWING
+//   right  the same tabs for all twelve: VOICE | FX | OSC / LFO (SAMPLE) | ENV | EQ | AUTO, and CHORDS on the chord tracks.
+//          A tab is one picture and up to four fours of knobs (SoundBlock.h: the design and the names).
+//   The touch layout and a narrow window put the tabs under the left part; everything else is the same.
 //
 // Every value is a ParamCell: click or drag it with the mouse, or select it
 // with LEFT / RIGHT and change it with UP / DOWN (C3: the cell under the mouse
@@ -19,6 +16,7 @@
 #include "PresetBrowser.h"
 #include "app/AppState.h"
 #include "ParamCell.h"
+#include <array>
 #include <string>
 #include <vector>
 
@@ -32,8 +30,8 @@ struct DpadKeys {
 class ContextPanel {
 public:
     void Draw(AppState& app, const DpadKeys& keys);
-    void ShowChordSound() { chordTab_ = 1; }
-    // Pi touch layout (E3): the tabs of the instrument (OSC, FILTER, VOICE ...) go under PRESET + OUTPUT instead of beside them.
+    void ShowChordSound() { soundOnly_ = true; }
+    // Pi touch layout (E3): the tabs of the instrument (VOICE, FX ...) go under PRESET + OUTPUT instead of beside them.
     void SetStacked(bool on) { stacked_ = on; }   // v44.46: CHORD LAB's SOUND view draws the chord instrument's SOUND tabs
     // C2 part 3: the short SOUND column of CHORD LAB: the preset of the chord instrument (< >, the browser), ALL KNOBS... and six knobs
     // (CUTOFF, ATTACK, RELEASE of the patch; WIDTH, REVERB, LEVEL of the chord track). The same values the instrument block edits.
@@ -51,17 +49,35 @@ private:
     bool pendingUndo_ = false; // push one undo before the next real change
     DpadKeys keys_;
     ImVec2 cellSize_{60.0f, 68.0f};
-    float accum_[96] = {};
+    static constexpr int kMaxCells = 96;
+    float accum_[kMaxCells] = {};
+    // ---- the body of a tab: a picture and up to four fours of cells ----
+    static constexpr float kFourGap = 8.0f;
+    struct Body { ImVec2 at; float w = 0.0f, h = 0.0f, picW = 0.0f, fourW = 0.0f; int fours = 0; std::array<bool, 4> lit{}; };
+    Body body_;
+    bool narrow_ = false;      // the tabs stand under PRESET + OUTPUT this frame
+    std::array<int8_t, kMaxCells> cellFour_{};   // the four each cell stood in last frame (-1 = OUTPUT)
+    int fourInHand_ = -1;
+    int FourInHand() const { return fourInHand_; }   // the four of the cell under the mouse / selected
+    void BodyBegin(int fours);
+    void BodyEnd(int tab);
+    void FourRect(int f, ImVec2& a, ImVec2& b) const;
+    void Place(int f, int i, int slot = -1);
+    ImVec2 PictureBegin();
+    void PatchAt(AppState& app, int ti, int f, int i, int slot, const char* name);   // the patch knob `name`, if this engine has it
+    void TabRow(AppState& app, int ti);
 
     // ---- chord / preset UI state ----
     char presetName_[48] = "";
-    int chordTab_ = 0;         // 0 = CHORDS, 1 = SOUND
-    int drumTab_ = 0;          // DRUM tabs: 0 = VOICE, 1 = CHANNEL, 2 = AUTO
-    int samplerTab_ = 0;       // SAMPLER tabs: 0 = VOICE, 1 = FILTER, 2 = ENV + LFO, 3 = CHANNEL, 4 = AUTO (the same order as a synth)
+    int tab_ = 0;              // the SoundTab in use, one for all instruments
+    bool chords_ = false;      // the CHORDS tab of the chord tracks is open
+    bool soundOnly_ = false;   // this Draw is inside CHORD LAB: no CHORDS tab, the lab around it is that
+    int ActiveTab(const Track& t) const;
+    void SetTab(int tab);
     int eqDrag_ = -1;          // EQ curve node being dragged (0 HPF, 1 low, 2 mid, 3 high), -1 = none
-    int synthTab_ = 0;         // SOUND tabs: 0 = OSC, 1 = FILTER, 2 = ENV + LFO, 3 = CHANNEL, 4 = AUTO
     int autoParam_ = 0;        // v44.39: the knob the AUTO tab draws (an AutoParam)
-    int presetIdx_[kNumSynthTracks + kNumChordTracks] = {-1, -1, -1, -1, -1}; // last preset applied per slot (PresetSlotForTrack; -1 = custom)
+    int lastPreset_[kNumSynthTracks + kNumChordTracks] = {-1, -1, -1, -1, -1};   // the preset picked last per slot (PresetSlotForTrack); only settles which name to show when two presets are the same sound
+    int CurrentPreset(AppState& app, int ti);   // the preset the instrument sounds like in the edited scene, -1 = none
 
     // cell helpers
     template <class Apply>
@@ -83,10 +99,16 @@ private:
     std::string DrumVariantLabel(AppState& app, int ti, int v, int nVar);   // C4b: kick.wav, kick_2.wav ... of the edited scene's kit
     void HearDrum(AppState& app, const Track& t, const std::shared_ptr<const SampleBuffer>& buf);
     std::vector<SamplePtr> hearKeep_;   // C4b: the last few HEAR samples stay alive here (the audio thread may hold the one that plays)
-    void DrawSampler(AppState& app, int ti);        // v44.50: the 11th instrument -- SAMPLE block + OUTPUT | VOICE / FILTER / ENV + LFO / CHANNEL / AUTO
-    void DrawSamplerVoice(AppState& app, int ti);
-    void DrawSamplerFilter(AppState& app, int ti);  // the sampler's FILTER tab (format 15), the same cells as a synth's FILTER
-    void DrawSamplerEnvLfo(AppState& app, int ti);  // the sampler's ENV + LFO tab (format 17)
+    int DrumVariantNow(AppState& app, int ti, int* count, bool* mixed);
+    void PickDrumVariant(AppState& app, int ti, int v, int count);
+    void DrawDrumSample(AppState& app, int ti);
+    void DrawDrumEnv(AppState& app, int ti);
+    void DrawSampler(AppState& app, int ti);        // v44.50: the 11th instrument
+    void DrawSampleTab(AppState& app, int ti);      // SAMPLE / LFO of the sampler and of a SAMPLE engine
+    void DrawSamplerFilter(AppState& app, int ti);  // the sampler's VOICE tab (format 15), the same cells as a synth's
+    void DrawSamplerEnv(AppState& app, int ti);     // the sampler's ENV tab (format 17)
+    void DrawSamplerLfo(AppState& app, SamplerPatch& sp, const std::function<void()>& push, int four);
+    static SynthPatch SamplerView(const SamplerPatch& sp);
     void DrawSampleBlock(AppState& app, int ti, float width);
     // v44.52: ONE editor for the sample of a drum track and of the sampler -- the same card, the same knobs, the same words.
     // `ed` is the track's SampleEdit (the sampler's patch is copied in and out by the caller through onChange).
@@ -107,23 +129,27 @@ private:
     int waveDragMark_ = -1;
     bool waveDragMoved_ = false;
     float waveMenuFrac_ = 0.0f; int waveMenuTgt_ = 0;   // the marks menu
-    void DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std::function<void()>& onChange, bool drum, bool lastSeparator, bool hideAttack = false,
-                              int8_t* keySemi = nullptr, bool keyPending = false, bool keyDim = false);   // Sample KEY: the SAMPLER's KEY cell, first in TUNE / LEVEL
+    enum SampleKnob { kSmpStart, kSmpLength, kSmpAttack, kSmpKey, kSmpFine, kSmpGain, kSmpDirection };
+    struct SampleKey { int8_t* semi = nullptr; bool pending = false, dim = false; };   // Sample KEY: where it is kept, still being prepared, not used now
+    void SampleCell(AppState& app, SampleKnob which, SampleEdit& ed, const std::function<void()>& onChange, bool drum, const SampleKey& key);
+    bool ToolButton(const char* label, const char* oldKey, ImVec2 size);
+    void PanCell(AppState& app, int ti, const char* id);
+    void DrawPatchLfo(AppState& app, int ti, int four);
     void DrawSound(AppState& app, int ti);
     void DrawChords(AppState& app, int ti);
     void DrawAuto(AppState& app, int ti, float availW);   // v44.39: curves of the instrument's knobs over the scene
-    void DrawChannel(AppState& app, int ti, float availW);   // C3 part 3: CHANNEL tab = EQ (shared picture + bands) / SENDS | STEREO | INSERT FX
+    void DrawFx(AppState& app, int ti);      // sends, inserts, stereo: the same for all twelve
+    void DrawEqTab(AppState& app, int ti);   // the shared EQ picture + bands
     void DrawOutputBlock(AppState& app, int ti);              // C3 part 3: OUTPUT of every instrument: LEVEL, PAN / STEPS, SWING
     void DrawPresetBlock(AppState& app, int ti, float width);
     void ApplyPresetToTrack(AppState& app, int ti, int idx);   // PRESET block + browser share this
     // v44.50: the waveform of the sample shown on the sampler's card, reduced to min / max pairs once per sample (never per frame)
-    const void* wavePtr_ = nullptr;
-    int waveFrames_ = 0;
+    struct WavePeaks { const void* ptr = nullptr; int frames = 0; std::vector<float> peaks; };   // 2 floats (min, max) per column
+    WavePeaks wave_[2];   // the card at the left, the picture of the SAMPLE tab
     double hearOffAt_ = 0.0;   // v44.53: HEAR of a SAMPLE synth: when the note is released (ImGui time), and where
     int hearTgt_ = -1;
     void StopHear(AppState& app) { if (hearOffAt_ <= 0.0) return; if (hearTgt_ >= kNumSynthTracks) app.engine.ChordNoteOff(hearTgt_ - kNumSynthTracks); else if (hearTgt_ >= 0) app.engine.SynthNoteOff(hearTgt_); hearOffAt_ = 0.0; }
     float hitSens_ = 0.5f;   // v44.52.1: the sensitivity of FIND HITS (not saved: the marks are)
-    std::vector<float> wavePeaks_;   // 2 floats (min, max) per column
     PresetBrowser browser_;
 };
 

@@ -5784,7 +5784,7 @@ int main(int argc, char** argv) {
         check(br.find("UpdateBrickFromLive") != std::string::npos && br.find("ResetBrickSettings") != std::string::npos && br.find("DuplicateChainStep") != std::string::npos && br.find("DuplicateBrickAsScene") != std::string::npos, "v44.34: every action the old inspector had is still there");
         check(br.find("\"##mst\"") != std::string::npos && br.find("\"##fst\"") != std::string::npos && br.find("\"##lfill\"") != std::string::npos && br.find("\"##ltrans\"") != std::string::npos, "v44.34: the level ends, the fill level and the transition level are still reachable");
         check(bh.find("transOut_") != std::string::npos && br.find("\"##tio\"") != std::string::npos && br.find("canIn") != std::string::npos, "v44.34: the TRANS page can edit the transition out of a brick (the first brick has one too)");
-        check(gl.find("inline void DrawInstrumentGlyph") != std::string::npos && gl.find("InstrumentName") != std::string::npos && br.find("DrawInstrumentGlyph(dl, t,") != std::string::npos, "v44.36: the ten instruments have pictograms, used on the WHO PLAYS bars and on the rows under the bricks");
+        check(gl.find("inline void DrawInstrumentGlyph") != std::string::npos && gl.find("core/TrackNames.h") != std::string::npos && br.find("DrawInstrumentGlyph(dl, t,") != std::string::npos, "v44.36: the ten instruments have pictograms, used on the WHO PLAYS bars and on the rows under the bricks");
         check(br.find("cap(ax, \"BRICK\"") == std::string::npos && br.find("at(0, 22);") != std::string::npos && br.find("const float labelW = 34.0f") != std::string::npos, "v44.36: the brick actions sit in the left column of the inspector; the label column of the strip is narrow");
         check(br.find("for (int bt : {1, 2, 3}) opts.push_back(bt * spb);") != std::string::npos && br.find("nothing shorter to cut it to") != std::string::npos, "v44.36: TRIM offers beats as well as bars and says why when there is nothing to choose");
         check(br.find("float BricksPanel::InspectorHeight() { return 104.0f; }") != std::string::npos, "v44.34: the inspector is not taller than before");
@@ -5944,10 +5944,14 @@ int main(int argc, char** argv) {
             check(ma.UpdateBrickFromLive(0) && ma.project.songChain[0].params.row[0].lane.End() == -40 && ma.project.patterns[slot].params.n == 0, "params v44.39: UPDATE FROM LIVE takes the scene's curves into the brick");
             // source checks
             const std::string cp = slurp("src/ui_desktop/ContextPanel.cpp"), lw = slurp("src/ui_desktop/LaneWidget.h");
-            check(cp.find("\"AUTO\"") != std::string::npos && cp.find("void ContextPanel::DrawAuto") != std::string::npos && cp.find("{\"VOICE\", \"CHANNEL\", \"AUTO\"}") != std::string::npos && cp.find("{\"OSC\", \"FILTER\", \"ENV + LFO\", \"CHANNEL\", \"AUTO\"}") != std::string::npos, "params v44.39: the LIVE instrument block has an AUTO tab for drums and synths (the chord SOUND view shares the synth one)");
+            check(cp.find("\"AUTO\"") != std::string::npos && cp.find("void ContextPanel::DrawAuto") != std::string::npos && slurp("src/ui_desktop/SoundBlock.h").find("{\"VOICE\", \"FX\", \"OSC / LFO\", \"ENV\", \"EQ\", \"AUTO\", \"CHORDS\"}") != std::string::npos, "params v44.39 / one sound block: the same tabs for every instrument, AUTO is one of them");
+            {
+                size_t n = 0, at = 0; while ((at = cp.find("TabRow(app, ti);", at)) != std::string::npos) { ++n; ++at; }
+                check(n == 3, "one sound block: drums, the sampler and the synths / chords all draw the one row of tabs (" + std::to_string(n) + ")");
+            }
             // C3 part 3: one channel strip -- EQ + FX are one CHANNEL tab, the EQ picture is the shared widget, every instrument draws the same OUTPUT
-            check(cp.find("void ContextPanel::DrawChannel") != std::string::npos && cp.find("EqCurve(") != std::string::npos && cp.find("DrawEq(") == std::string::npos && cp.find("DrawCommonRow") == std::string::npos,
-                  "c3 part 3: the instrument block's EQ and FX live in one CHANNEL tab drawn with the shared EQ picture (EqWidget.h)");
+            check(cp.find("void ContextPanel::DrawFx") != std::string::npos && cp.find("void ContextPanel::DrawEqTab") != std::string::npos && cp.find("EqCurve(") != std::string::npos && cp.find("DrawEq(") == std::string::npos && cp.find("DrawCommonRow") == std::string::npos,
+                  "c3 part 3: the instrument block has one FX tab and one EQ tab for all instruments, drawn with the shared EQ picture (EqWidget.h)");
             {
                 size_t n = 0, at = 0; while ((at = cp.find("DrawOutputBlock(app, ti);", at)) != std::string::npos) { ++n; ++at; }
                 const std::string ml = slurp("src/ui_desktop/MixLabPanel.cpp"), mx = slurp("src/ui_desktop/MixerPanel.cpp");
@@ -9371,8 +9375,8 @@ int main(int argc, char** argv) {
             a.project.patterns[kNumLiveScenes + 3].samplerPatch.file = "hit.wav";
             a.project.songChainLength = 4; a.project.songChain[3].patternIndex = static_cast<uint8_t>(kNumLiveScenes + 3);
             const auto u = SB::SampleUsage(a);
-            const std::string sampler = t8::desktop::TrackDisplayName(a.project.patterns[0].tracks[kSamplerTrackIndex]);
-            const std::string synth = t8::desktop::TrackDisplayName(a.project.patterns[3].tracks[kNumDrumTracks + 1]);
+            const std::string sampler = t8::TrackDisplayName(a.project.patterns[0].tracks[kSamplerTrackIndex]);
+            const std::string synth = t8::TrackDisplayName(a.project.patterns[3].tracks[kNumDrumTracks + 1]);
             check(u.count("amen.wav") && u.at("amen.wav") == sampler + " - scenes 1-3, 6", "c4b: a sample's scenes are listed as ranges: " + (u.count("amen.wav") ? u.at("amen.wav") : std::string("-")));
             check(u.count("pad.wav") && u.at("pad.wav") == synth + " (SAMPLE) - scene 4", "c4b: a synth on ENGINE > SAMPLE counts as using its file: " + (u.count("pad.wav") ? u.at("pad.wav") : std::string("-")));
             check(u.count("hit.wav") && u.at("hit.wav") == sampler + " - brick 4" && !u.count("lift.wav"), "c4b: a brick's sample counts, a slot no brick uses does not");
@@ -10355,21 +10359,21 @@ int main(int argc, char** argv) {
             {   // the DAW follows the Launchkey (the person's map of 2026-12-07): a turned knob brings its tab up, LIVE mutes the LIVE tab
                 midimap::G().wantPanelTab.clear();
                 dk.Handle(cc(0x55 + 0, 64 + 1), app, 34.4801); dk.Handle(cc(0x55 + 0, 64 - 1), app, 34.4802);
-                check(midimap::G().wantPanelTab == "FILTER" && app.detailOpen, "launchkey: knob 1 on BASS brings up its FILTER tab");
+                check(midimap::G().wantPanelTab == "VOICE" && app.detailOpen, "launchkey: knob 1 on BASS brings up its VOICE tab");
                 dk.Handle(cc(0x55 + 5, 64 + 1), app, 34.4803); dk.Handle(cc(0x55 + 5, 64 - 1), app, 34.4804);
-                check(midimap::G().wantPanelTab == "ENV + LFO", "launchkey: knob 6 (DECAY) brings up ENV + LFO");
-                check(std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 4)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 2)) == "CHANNEL" &&
-                      std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kEqSlot0)) == "CHANNEL" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 6)) == "VOICE",
-                      "launchkey: drum sample knobs = VOICE, LEVEL / EQ = CHANNEL, sampler sample knobs = VOICE");
-                check(std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kLfoXSlot0 + 2)) == "FILTER" && std::string(lk::PanelTabFor(lk::KnobOwner::Chord, lk::kLfoXSlot0 + 2)) == "FILTER" &&
-                      std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 2)) == "ENV + LFO",
-                      "launchkey: FLT ENV (ENV AMT) stays on the FILTER tab; the sampler's DECAY there stays ENV + LFO");
+                check(midimap::G().wantPanelTab == "ENV", "launchkey: knob 6 (DECAY) brings up ENV");
+                check(std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 4)) == "OSC / LFO" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 2)) == "OUTPUT" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 1)) == "ENV" && std::string(lk::PanelTabFor(lk::KnobOwner::Drum, 7)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Synth, 8)) == "FX" &&
+                      std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kEqSlot0)) == "EQ" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 6)) == "ENV" && std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, 7)) == "OSC / LFO",
+                      "launchkey: START = the SAMPLE tab, LEVEL = OUTPUT, DECAY / ATTACK = ENV, KEY = drum VOICE / sampler SAMPLE, the sends = FX, EQ = EQ");
+                check(std::string(lk::PanelTabFor(lk::KnobOwner::Synth, lk::kLfoXSlot0 + 2)) == "VOICE" && std::string(lk::PanelTabFor(lk::KnobOwner::Chord, lk::kLfoXSlot0 + 2)) == "VOICE" &&
+                      std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 2)) == "ENV",
+                      "launchkey: FLT ENV (ENV AMT) is beside CUTOFF on VOICE; the sampler's DECAY there is on ENV");
                 {   // sem 2026-12-09: the sampler's FLT ENV can go on a knob too (its LFO page's knob 8)
                     const float fe0 = app.CurrentPattern().samplerPatch.filterEnv;
                     const lk::Knob fk = lk::ReadKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5);
                     lk::TurnKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5, 10);
                     check(fk.active && std::string(fk.name) == "FLT ENV" && app.CurrentPattern().samplerPatch.filterEnv > fe0 &&
-                          std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 5)) == "FILTER", "launchkey: the sampler's FLT ENV is a knob (FILTER tab)");
+                          std::string(lk::PanelTabFor(lk::KnobOwner::Sampler, lk::kLfoXSlot0 + 5)) == "VOICE", "launchkey: the sampler's FLT ENV is a knob (VOICE tab)");
                     lk::TurnKnob(app, kSamplerTrackIndex, lk::kLfoXSlot0 + 5, -10);
                 }
                 midimap::G().wantPanelTab.clear();
@@ -10477,6 +10481,7 @@ int main(int argc, char** argv) {
             check(app.rndRiserIndex != riser0 || app.LiveRiserList().empty(), "launchkey: bottom pad 7 = the next riser");
             {
                 sent.clear(); dk.Update(app, 1100.0);
+                check(midimap::G().dawSlots[0] == 0 && midimap::G().dawSlots[1] == 1, "launchkey: the instrument block knows which knobs are under the hands (the frame round their four)");
                 bool fillLit = false;
                 for (const Bytes& b : sent) if (b == lk::PadLight(lk::kPadTop0 + 7, lk::kDimWhite, false)) fillLit = true;
                 check(fillLit, "launchkey: the FILL pad is lit in the LIVE mutes");

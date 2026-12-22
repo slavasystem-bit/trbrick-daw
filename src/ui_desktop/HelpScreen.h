@@ -40,9 +40,9 @@ inline void DrawHelpScreen(AppState& app) {
             {"Click", "select / press"},
             {"Double-click a brick", "play from here"},
             {"Drag", "move; the edge of a brick or a fill changes its length"},
-            {"Shift + click a scene pad", "link / unlink it with the edited scene (same mute and solo); EDIT: a click only opens, double click = launch"},
+            {"Shift + click a scene pad", "select all scenes up to it (LINK = the same mute and solo); while a scene plays, double click = edit without launching"},
             {"Shift + drag a WHO PLAYS cell", "that instrument's level on the brick"},
-            {"Click on a lane (MIX, FILTER, instrument)", "add a point; drag it, double-click an inner point = remove"},
+            {"Click on a brick lane", "MIX, FILTER, an instrument: add a point; drag it, double-click an inner point = remove"},
             {"Right-click", "the menu of the thing under the mouse"},
             {"Ctrl / Cmd + wheel over the strip", "zoom"}};
         static const Row keys[] = {
@@ -52,15 +52,15 @@ inline void DrawHelpScreen(AppState& app) {
             {"Cmd + S", "save the project"},
             {"Cmd + C / V", "copy / paste the selected track  (+ Shift: the whole scene); over the piano roll: the selected notes"},
             {"[  and  ]", "previous / next scene"},
-            {"1 ... 0   and   Cmd + left / right", "select an instrument"},
+            {"1 ... 0   and   Cmd + left / right", "select an instrument (the first ten; Cmd + left / right goes through all twelve)"},
             {"Tab", "LIVE <-> TRACK"},
             {"M   C   F", "MIX LAB   CHORD LAB   MASTER FX (the same key or Esc closes)"},
             {"Cmd + M", "MIDI MAP: click a knob, then turn a Launchkey knob (Esc ends)"},
             {"Option + up / down", "PITCH faster / slower 0.1% (Shift 1%); Option + left / right = push while held"},
             {"?   or   F1", "this screen"}};
-        table("NUMBERS AND FADERS", numbers, 6);
-        table("EDITING", editing, 7);
-        table("KEYS", keys, 12);
+        table("NUMBERS AND FADERS", numbers, IM_COUNTOF(numbers));
+        table("EDITING", editing, IM_COUNTOF(editing));
+        table("KEYS", keys, IM_COUNTOF(keys));
         ImGui::TextDisabled("Point at anything: the line at the bottom of the window says what it does.");
     }
     ImGui::End();
