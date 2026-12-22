@@ -97,10 +97,16 @@ void DrawTopBar(AppState& app, ShellPanels& p) {
     const float btnW = 74.0f, redoW = 50.0f;
     const ImVec2 here = ImGui::GetCursorScreenPos();
     ImGui::SameLine(right - btnW - redoW - kTouchGap);
-    if (ImGui::Button("UNDO###touchUndo", ImVec2(btnW, 0))) app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO");
+    if (ImGui::Button("UNDO###touchUndo", ImVec2(btnW, 0))) {
+        SceneLock lock(app.sequencer.PatternMutex(), "TOUCH UNDO");   // as the Mac header / menu / keys
+        app.SetStatus(app.Undo() ? app.lastUndoLabel : "NOTHING TO UNDO");
+    }
     if (ImGui::IsItemHovered()) Hint("Undo the last change (Cmd+Z on the Mac).");
     ImGui::SameLine(0, kTouchGap);
-    if (ImGui::Button("REDO###touchRedo", ImVec2(redoW, 0))) app.SetStatus(app.Redo() ? app.lastUndoLabel : "NOTHING TO REDO");
+    if (ImGui::Button("REDO###touchRedo", ImVec2(redoW, 0))) {
+        SceneLock lock(app.sequencer.PatternMutex(), "TOUCH REDO");
+        app.SetStatus(app.Redo() ? app.lastUndoLabel : "NOTHING TO REDO");
+    }
     if (ImGui::IsItemHovered()) Hint("Redo what was undone (Cmd+Shift+Z on the Mac).");
     const float undoLeft = ImGui::GetItemRectMin().x - btnW - 6.0f;
     ImGui::SetCursorScreenPos(ImVec2(here.x, ImGui::GetItemRectMin().y));
