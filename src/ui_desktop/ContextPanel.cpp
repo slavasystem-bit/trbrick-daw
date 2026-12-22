@@ -406,12 +406,24 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
 // them how long the instrument's loop is (STEPS: SCENE = the scene's length, a number = its own) and its own SWING.
 // ===========================================================================
 
+// A button that a Launchkey pad can learn. It was a cell once: a knob learned for it then (`oldKey`) still presses it, once per turn.
+bool ContextPanel::ToolButton(const char* label, const char* oldKey, ImVec2 size) {
+    const bool clicked = ImGui::Button(label, size);
+    const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    const bool pressed = midilearn::Button(label, clicked);
+    midimap::G().Saw(oldKey, label, "");
+    bool newTurn = false;
+    midimap::G().TakeDetents(oldKey, &newTurn);
+    return pressed || (newTurn && !disabled && !midilearn::On());
+}
+
 // PAN stands in OUTPUT and, where the performer's own layout has it, as the 4th knob of a four: one value.
 void ContextPanel::PanCell(AppState& app, int ti, const char* id) {
     const float pan = app.EditMixer().tracks[ti].pan;
     char buf[24];
     if (std::fabs(pan) < 0.015f) std::snprintf(buf, sizeof(buf), "C");
     else std::snprintf(buf, sizeof(buf), "%c%d", pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(pan) * 100 + 0.5f));
+    midilearn::NextKey("c:tpan");   // both places are one value: a knob learned on either turns it, whatever tab is open
     FloatCell(app, id, "PAN", pan, -1.0f, 1.0f, 1.0f / 32.0f, buf,
               [&](float v) { SetChannelValue(app, ti, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); }, false, 0.0f);
 }
@@ -590,7 +602,8 @@ void ContextPanel::DrawEqTab(AppState& app, int ti) {
               [&](float v) { SetChannelValue(app, ti, &ChannelMix::insertEqTilt, v); }, false, TsDef().insertEqTilt);
     if (ImGui::IsItemHovered()) Hint("EQ TILT: one knob from darker (left) to brighter (right).");
     Place(2, 2);
-    if (DiscreteCell("eqflat", "FLAT", "ALL 0") != 0) {
+    const bool flatNow = mt.eqHpfHz <= 20.0f && mt.eqLowDb == 0.0f && mt.eqMidDb == 0.0f && mt.eqHighDb == 0.0f;
+    if (DiscreteCell("eqflat", "FLAT", "ALL 0") != 0 && !flatNow) {   // already flat: no empty undo steps
         app.PushUndo();
         setF(&ChannelMix::eqHpfHz, 20.0f);
         setF(&ChannelMix::eqLowDb, 0.0f);
@@ -1166,7 +1179,8 @@ void ContextPanel::DrawSampleTab(AppState& app, int ti) {
     const bool haveFile = app.SampleFor(sp.file) != nullptr;
     {   // the picture: the sample as it is cut; the LFO while a knob of its four is in hand
         const ImVec2 sz = PictureBegin();
-        const float btnH = sp.mode == 1 ? ImGui::GetFrameHeight() + 4.0f : 0.0f;   // SLICES: FIND HITS and LAY OUT under it
+        const float toolH = ImGui::GetFrameHeight() + (narrow_ ? 10.0f : 0.0f);   // the touch layout: under a finger
+        const float btnH = sp.mode == 1 ? toolH + 4.0f : 0.0f;   // SLICES: FIND HITS and LAY OUT under it
         if (FourInHand() == 1) {
             if (synthTgt) DrawLfoPreview(TrackPatch(app, ti), ImVec2(sz.x, sz.y - btnH)); else DrawLfoPreview(SamplerView(sp), ImVec2(sz.x, sz.y - btnH));
         } else {
@@ -1177,16 +1191,16 @@ void ContextPanel::DrawSampleTab(AppState& app, int ti) {
                          sp.mode == 1 && sp.slices == 0 ? sp.marks.data() : nullptr, sp.markCount);
         }
         if (btnH > 0.0f) {
-            const float bw = (sz.x - 6.0f) * 0.5f, by = body_.at.y + sz.y - ImGui::GetFrameHeight();
+            const float bw = (sz.x - 6.0f) * 0.5f, by = body_.at.y + sz.y - toolH;
             ImGui::SetCursorScreenPos(ImVec2(body_.at.x, by));
             ImGui::BeginDisabled(!haveFile || sp.slices != 0);
-            if (ImGui::Button("FIND HITS", ImVec2(bw, 0))) { app.SetStatus(app.FindSliceHits(hitSens_, tgt)); sp = app.GetSampleTarget(tgt); }
+            if (ToolButton("FIND HITS", "c:sfind", ImVec2(bw, toolH))) { app.SetStatus(app.FindSliceHits(hitSens_, tgt)); sp = app.GetSampleTarget(tgt); }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(sp.slices != 0 ? "FIND HITS works when SLICES is HITS (now the sample is cut into equal parts)."
                 : "Finds the hits of the sample and puts a mark on each. It replaces the marks you have now (Undo brings them back). Then fine-tune on the waveform at the left: click = add a mark, right-click = remove the nearest one.");
             ImGui::SetCursorScreenPos(ImVec2(body_.at.x + bw + 6.0f, by));
             ImGui::BeginDisabled(!haveFile || tgt >= kNumSynthTracks);
-            if (ImGui::Button("LAY OUT", ImVec2(bw, 0))) { app.SetStatus(app.LayoutSamplerSlices(tgt)); sp = app.GetSampleTarget(tgt); }
+            if (ToolButton("LAY OUT", "c:slay", ImVec2(bw, toolH))) { app.SetStatus(app.LayoutSamplerSlices(tgt)); sp = app.GetSampleTarget(tgt); }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Writes the slice notes on the steps so that the whole loop plays through in order at the project tempo (each slice lasts as many steps as it does at this tempo). The track gets the loop's length. Undo brings the old steps back.");
         }
@@ -1319,7 +1333,7 @@ void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
     Place(0, 2, lk::kLfoXSlot0 + 5);
     std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.filterEnv * 100.0f + 0.5f));
     FloatCell(app, "sfenv", "ENV AMT", sp.filterEnv, 0.0f, 1.0f, 0.05f, buf, [&](float v) { sp.filterEnv = v; push(); }, false, 0.0f);
-    if (ImGui::IsItemHovered()) Hint("How far each hit opens the filter (100% = five times the cutoff) before it closes again over F.DECAY. On a LOOP every pass opens it.");
+    if (ImGui::IsItemHovered()) Hint("How far each hit opens the filter (100% = five times the cutoff) before it closes again over FLT DEC. On a LOOP every pass opens it.");
     Place(0, 3, lk::kMoreSlot0 + lk::kMoreFltDecay);
     TimeText(buf, sizeof(buf), sp.filterDecay);
     FloatCell(app, "sfdec", "FLT DEC", sp.filterDecay, 0.01f, 2.0f, 0.02f, buf, [&](float v) { sp.filterDecay = v; push(); }, false, 0.2f);

@@ -13,6 +13,7 @@
 - **Touch layout:** OUTPUT is one row of large knobs, so the tabs get more height.
 - **Fixed on the 7-inch screen:** in CHORDS > PLAY / SOUND the STEPS cells lay over the preset row, so ALL KNOBS... and the preset of the
   chords could not be pressed. The rows now stand closer.
-- The Launchkey and MIDI LEARN open the new tabs; knobs learned before still find theirs. No change in the sound or the project format.
+- The Launchkey and MIDI LEARN open the new tabs; knobs learned before still find theirs. FIND HITS and LAY OUT are
+  buttons now, so a pad can be learned for them too. No change in the sound or the project format.
 - The UI test opens every tab of every instrument with every engine in both layouts and in CHORD LAB, and checks that each cell is on
   the tab where MIDI LEARN looks for it.

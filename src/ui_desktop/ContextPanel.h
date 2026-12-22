@@ -132,6 +132,7 @@ private:
     enum SampleKnob { kSmpStart, kSmpLength, kSmpAttack, kSmpKey, kSmpFine, kSmpGain, kSmpDirection };
     struct SampleKey { int8_t* semi = nullptr; bool pending = false, dim = false; };   // Sample KEY: where it is kept, still being prepared, not used now
     void SampleCell(AppState& app, SampleKnob which, SampleEdit& ed, const std::function<void()>& onChange, bool drum, const SampleKey& key);
+    bool ToolButton(const char* label, const char* oldKey, ImVec2 size);
     void PanCell(AppState& app, int ti, const char* id);
     void DrawPatchLfo(AppState& app, int ti, int four);
     void DrawSound(AppState& app, int ti);

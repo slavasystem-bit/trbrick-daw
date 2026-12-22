@@ -275,9 +275,10 @@ int SoundTabs(Runner& r, const char* window, int firstTrack, int lastTrack, cons
         const bool chord = type == TrackType::Chord, synth = chord || type == TrackType::Synth;
         const int slot = chord ? t8::desktop::PatchIdxForTrack(track) : track - kNumDrumTracks;
         const SynthEngineType was = synth ? app.EditedPatch(chord, slot).engineType : SynthEngineType::Subtractive;
-        for (int e = 0; e < (synth ? 4 : 1); ++e) {
-            const SynthEngineType eng = static_cast<SynthEngineType>(e);
+        for (int e = 0; e < (synth ? 4 : type == TrackType::Sampler ? 3 : 1); ++e) {
+            const SynthEngineType eng = synth ? static_cast<SynthEngineType>(e) : SynthEngineType::Subtractive;
             if (synth) { SceneLock lock(app.sequencer.PatternMutex(), "UITEST"); app.EditedPatch(chord, slot).engineType = eng; app.PushEditedPatchToEngine(chord, slot); }
+            if (type == TrackType::Sampler) { SamplerPatch sp = app.GetSampleTarget(-1); sp.mode = static_cast<uint8_t>(e); app.PutSampleTarget(-1, sp); }   // ONE-SHOT, SLICES, LOOP
             r.Frames(3);
             int here = 0;
             for (int tb = 0; tb < (chord && !lab ? kNumSoundTabs : kNumSoundTabs - 1); ++tb) {
@@ -287,7 +288,12 @@ int SoundTabs(Runner& r, const char* window, int firstTrack, int lastTrack, cons
                 show(name);
                 const midimap::State& mg = midimap::G();
                 for (const auto& [key, seen] : mg.seen) {
-                    const int at = seen.frame >= mg.frame - 1 ? SoundTabOfCell(key, type, eng) : -1;
+                    if (seen.frame < mg.frame - 1) continue;
+                    const int at = SoundTabOfCell(key, type, eng);
+                    if (at < 0 && key.rfind("c:", 0) == 0 && !KeyIs(key, {"c:tvol", "c:tpan", "c:len", "c:tsw"})) {   // only OUTPUT is on no tab
+                        ++g_fit.problems;
+                        std::fprintf(stderr, "UITEST FAIL: MIDI LEARN does not know the tab of %s (%s)\n", key.c_str(), name.c_str());
+                    }
                     if (at < 0 || at == tb) continue;
                     ++g_fit.problems;
                     std::fprintf(stderr, "UITEST FAIL: MIDI LEARN looks for %s on %s, it is on %s\n", key.c_str(), kSoundTabNames[at], name.c_str());
@@ -295,6 +301,7 @@ int SoundTabs(Runner& r, const char* window, int firstTrack, int lastTrack, cons
             }
             tabs += here;
         }
+        if (type == TrackType::Sampler) { SamplerPatch sp = app.GetSampleTarget(-1); sp.mode = 0; app.PutSampleTarget(-1, sp); }
         if (synth) { SceneLock lock(app.sequencer.PatternMutex(), "UITEST"); app.EditedPatch(chord, slot).engineType = was; app.PushEditedPatchToEngine(chord, slot); }
     }
     return tabs;
@@ -605,6 +612,14 @@ void MidiLearn(Runner& r) {
     if (s1 == nullptr || s1->text == before) fail("the learned knob did not turn the cell");
     if (app.undoStack.size() != undoBefore + 1) { char b[96]; std::snprintf(b, sizeof b, "one turn should be one undo step (got %d)", static_cast<int>(app.undoStack.size() - undoBefore)); fail(b); }
     // a learned cell on another tab of the instrument block: the tab comes up and the cell turns
+    // PAN stands in OUTPUT and in a four: learned on the drum's VOICE tab, it turns the bass too, and the tab stays
+    app.seqCursorTrack = kNumDrumTracks; r.Frames(3);
+    const float pan0 = app.EditMixer().tracks[kNumDrumTracks].pan;
+    midimap::Binding pan; pan.key = "c:tpan"; pan.label = "PAN"; pan.tab = 2; pan.panelTab = "VOICE";
+    mg.map.Bind(1, 1, pan);
+    mg.Turn(1, 1, 3); r.Frames(4);
+    if (app.EditMixer().tracks[kNumDrumTracks].pan == pan0) fail("PAN learned on a drum does not turn the bass");
+    if (mg.Find("c:vpan") != nullptr) fail("the second PAN has a MIDI LEARN key of its own");
     midimap::Binding cut; cut.key = "c:p:CUTOFF"; cut.label = "CUTOFF"; cut.tab = 2; cut.panelTab = "FILTER";
     mg.map.Bind(1, 0, cut);
     mg.Turn(1, 0, -3); r.Frames(4);
