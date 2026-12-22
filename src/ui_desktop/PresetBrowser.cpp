@@ -70,12 +70,12 @@ void PresetBrowser::Refresh(AppState& app) {
     items_.clear();
     for (size_t i = 0; i < builtins.size(); ++i) {
         Item it; it.idx = static_cast<int>(i); it.name = builtins[i].name; it.category = builtins[i].category;
-        it.tags = TagsOf(builtins[i].patch); it.favKey = it.name;
+        it.tags = TagsOf(builtins[i].patch); it.favKey = it.name; it.sound = SynthPatchText(builtins[i].patch);
         items_.push_back(std::move(it));
     }
     for (size_t i = 0; i < customs.size(); ++i) {
         Item it; it.idx = static_cast<int>(builtins.size() + i); it.name = customs[i]; it.category = "MY"; it.custom = true;
-        SynthPatch p; if (LoadCustomSynthPreset(customs[i], p)) it.tags = TagsOf(p);
+        SynthPatch p; if (LoadCustomSynthPreset(customs[i], p)) { it.tags = TagsOf(p); it.sound = SynthPatchText(p); }
         it.favKey = "my:" + it.name;
         items_.push_back(std::move(it));
     }
@@ -87,6 +87,18 @@ const PresetBrowser::Item* PresetBrowser::Find(AppState& app, int idx) {
     if (!itemsValid_ || customSeen_ != app.CustomSynthPresetNamesCached()) Refresh(app);
     for (const auto& it : items_) if (it.idx == idx) return &it;
     return nullptr;
+}
+
+int PresetBrowser::IndexOf(AppState& app, const SynthPatch& patch, int hint) {
+    if (!itemsValid_ || customSeen_ != app.CustomSynthPresetNamesCached()) Refresh(app);
+    const std::string sound = SynthPatchText(patch);
+    int found = -1;
+    for (const auto& it : items_) {
+        if (it.sound != sound) continue;
+        if (it.idx == hint) return hint;   // two presets with the same sound: the one that was picked
+        if (found < 0) found = it.idx;
+    }
+    return found;
 }
 
 std::vector<int> PresetBrowser::Visible(bool useSearch) const {
@@ -180,7 +192,7 @@ void PresetBrowser::Draw(AppState& app, int curIdx, const ApplyFn& apply) {
     ImGui::PopStyleVar();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool chord = IsChordTrack(ti_);
-    std::string title = chord ? (ChordLaneOfTrack(ti_) == 1 ? "CHORD 2 SOUND PRESETS" : "CHORD SOUND PRESETS") : ("SYNTH " + std::to_string(SynthSlotForTrack(ti_) + 1) + " PRESETS");
+    std::string title = std::string(TrackNameFull(ti_)) + (chord ? " SOUND PRESETS" : " PRESETS");
 
     // ---- top bar: title, search, tag chips ----
     ImGui::TextColored(vis::kHeadingV, "%s", title.c_str());
@@ -295,7 +307,7 @@ void PresetBrowser::Draw(AppState& app, int curIdx, const ApplyFn& apply) {
         if (hov) {
             std::string tip = it.name + "  -  " + it.category;
             if (!it.tags.empty()) { tip += "\n"; for (size_t k = 0; k < it.tags.size(); ++k) tip += (k ? "  " : "") + it.tags[k]; }
-            tip += onStar ? "\nclick: toggle favorite" : "\nclick: select   Space: hear   double-click / Enter: pick";
+            tip += onStar ? "\nclick: toggle favorite" : "\nclick: put it on the instrument   Space: hear   double-click / Enter: the same and close";
             Hint("%s", tip.c_str());
         }
         if (isSel && scrollToSel_) { ImGui::SetScrollHereY(0.5f); }
@@ -314,7 +326,7 @@ void PresetBrowser::Draw(AppState& app, int curIdx, const ApplyFn& apply) {
 
     // ---- footer ----
     ImGui::Dummy(ImVec2(1, 2));
-    ImGui::TextDisabled("%d of %d   |   click = select (silent)   arrows = browse   Enter / double-click = pick   Esc = %s   star = favorite",
+    ImGui::TextDisabled("%d of %d   |   click / arrows = put it on the instrument   Enter = done   Esc = %s   star = favorite",
                         nVis, counts[0], search_[0] ? "clear search" : "close");
     // v44.2: listen without picking (selecting is silent); AUTO plays every preset you click or browse to
     ImGui::SameLine(ImGui::GetWindowWidth() - 14.0f - 130.0f);

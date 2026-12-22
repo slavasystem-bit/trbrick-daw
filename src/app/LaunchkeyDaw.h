@@ -173,7 +173,7 @@ struct Knob {
     std::string text = "-";
 };
 
-inline std::string TrackName(const Track& t) { return (t.type == TrackType::Synth && t.slotIndex == 0) ? std::string("Bass") : t.name; }
+inline std::string TrackName(const Track& t) { return TrackDisplayName(t); }
 inline bool AsciiOnly(const std::string& s) { for (char c : s) if (static_cast<unsigned char>(c) >= 0x80) return false; return true; }
 inline std::string Upper(std::string s) { for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return s; }
 
@@ -2347,7 +2347,6 @@ public:
     }
     // Under the scene lock.
     void DrawLiveFor(AppState& app, lk::Bitmap& bm) const {
-        static const char* kShort[kNumTracks] = {"KIK", "SNR", "CLP", "CHH", "OHH", "PRC", "BAS", "SY2", "SY3", "CHD", "SMP", "CD2"};
         const Sequencer& sq = app.sequencer;
         const bool playing = sq.IsPlaying();
         AppState::ArmScope arm(app, app.ArmedScene());   // like the LIVE pads: a coming scene's own mutes
@@ -2359,7 +2358,7 @@ public:
         for (int t = 0; t < kNumTracks; ++t) {
             const Track& tr = p.tracks[static_cast<size_t>(t)];
             lk::LiveCell& c = cells[static_cast<size_t>(t)];
-            c.name = kShort[t];
+            c.name = TrackNameTiny(t);
             c.steps = std::max(1, tr.useOwnLength ? tr.length : p.masterLength);
             c.notes = app.TrackHasNotes(shown, t);
             c.muted = app.SwMuted(-1, t) || (anySolo && !app.SwSolo(-1, t));

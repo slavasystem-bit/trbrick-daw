@@ -61,7 +61,8 @@ private:
     int eqDrag_ = -1;          // EQ curve node being dragged (0 HPF, 1 low, 2 mid, 3 high), -1 = none
     int synthTab_ = 0;         // SOUND tabs: 0 = OSC, 1 = FILTER, 2 = ENV + LFO, 3 = CHANNEL, 4 = AUTO
     int autoParam_ = 0;        // v44.39: the knob the AUTO tab draws (an AutoParam)
-    int presetIdx_[kNumSynthTracks + kNumChordTracks] = {-1, -1, -1, -1, -1}; // last preset applied per slot (PresetSlotForTrack; -1 = custom)
+    int lastPreset_[kNumSynthTracks + kNumChordTracks] = {-1, -1, -1, -1, -1};   // the preset picked last per slot (PresetSlotForTrack); only settles which name to show when two presets are the same sound
+    int CurrentPreset(AppState& app, int ti);   // the preset the instrument sounds like in the edited scene, -1 = none
 
     // cell helpers
     template <class Apply>

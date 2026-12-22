@@ -370,7 +370,7 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             if (ImGui::Button("<##kitPrev", ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur - 1 + n) % n)]);
             ImGui::SameLine(0, 3);
             if (NameButton("##kitOpen", 120.0f, name, ki ? ImU32(vis::kAccent) : ImU32(vis::kTextDim))) OpenKitBrowser(app);
-            if (ImGui::IsItemHovered()) Hint("Open the kit browser (categories, search, favorites; click a kit to load it and hear it)");
+            if (ImGui::IsItemHovered()) Hint("Open the kit browser (categories, search, favorites; click = select, Enter / double-click = load)");
             ImGui::SameLine(0, 3);
             if (ImGui::Button(">##kitNext", ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur + 1) % n)]);
             ImGui::SameLine(0, 3);
@@ -575,10 +575,10 @@ void BottomPanel::DrawMutePads(AppState& app) {
         if (app.SwQueued(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t))) PendingOutline(p0, p1);
         DrawBar(dl, t, p0, p1, has, muted, silenced);
         if (hov) dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), vis::kLineHi, 3.0f);
-        if (hov) Hint("%s: %s.  Click = mute / unmute.  S under the bar = solo.", InstrumentName(t), StateWord(has, muted, silenced, solo));
+        if (hov) Hint("%s: %s.  Click = mute / unmute.  S under the bar = solo.", TrackNameShort(t), StateWord(has, muted, silenced, solo));
         if (SoloCell("##solo", ImVec2(p0.x, p1.y + 3.0f), solo, !has)) app.LiveSwitch(AppState::QueuedSwitch::Solo, static_cast<uint16_t>(t));
         if (app.SwQueued(AppState::QueuedSwitch::Solo, static_cast<uint16_t>(t))) PendingOutline(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-        if (ImGui::IsItemHovered()) Hint("%s solo: only this instrument plays. Press again to bring the others back.", InstrumentName(t));
+        if (ImGui::IsItemHovered()) Hint("%s solo: only this instrument plays. Press again to bring the others back.", TrackNameShort(t));
         ImGui::PopID();
     }
     DrawGroups(app, brick, ImVec2(o.x + StripWidth() + 10.0f, o.y), 62.0f, 26.0f, 3.0f);

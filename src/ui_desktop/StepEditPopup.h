@@ -38,7 +38,7 @@ inline void DrawStepEditPopup(const char* popupId, bool open, AppState& app, int
     Step& s = t.steps[stepIndex];
 
     char header[48];
-    std::snprintf(header, sizeof(header), "%s - STEP %d", t.name.c_str(), stepIndex + 1);
+    std::snprintf(header, sizeof(header), "%s - STEP %d", TrackDisplayName(t).c_str(), stepIndex + 1);
     ImGui::TextDisabled("%s", header);
     ImGui::Separator();
 

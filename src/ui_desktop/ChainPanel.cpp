@@ -177,6 +177,11 @@ void DeleteScene(AppState& app, int i) {
 constexpr ImU32 kTeal = vis::kTeal;
 constexpr ImU32 kAmber = vis::kAccent;
 
+// "  -  INTRO  -  fill: ..." for the info line, empty for a scene with no role.
+std::string RoleNote(const Pattern& p) {
+    if (p.role == SceneRole::None) return "";
+    return std::string("  -  ") + RoleName(p.role) + (p.fill.when != FillWhen::Off ? "  -  fill: " + FillSummary(p.fill) : std::string());
+}
 } // namespace
 
 void ChainPanel::Draw(AppState& app) {
@@ -238,8 +243,8 @@ void ChainPanel::Draw(AppState& app) {
             ImGui::EndDragDropTarget();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
-            Hint("Scene %02d%s%s\nClick: %s  -  Double-click: open without launching  -  Shift+click: select several (then LINK)  -  Drag onto another scene: swap  -  Right-click: menu",
-                              i + 1, app.SceneGroupOf(i) ? "  -  linked " : "", app.LinkLabel(i).c_str(),
+            Hint("Scene %02d%s%s%s\nClick: %s  -  Double-click: open without launching  -  Shift+click: select several (then LINK)  -  Drag onto another scene: swap  -  Right-click: menu",
+                              i + 1, RoleNote(proj.patterns[i]).c_str(), app.SceneGroupOf(i) ? "  -  linked " : "", app.LinkLabel(i).c_str(),
                               songOn ? "edit" : app.DecksActive() ? "put it on deck B (DECKS view; GO or G plays it)" : (app.clickOpens ? "open it (CLICK: OPEN); GO launches it" : (app.sequencer.LaunchQuantize() == 0 ? "launch" : "launch (see LAUNCH in the header)")));
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(3);
@@ -284,9 +289,6 @@ void ChainPanel::Draw(AppState& app) {
         if (proj.patterns[i].role != SceneRole::None) {   // v44.5 role: a coloured bar along the top edge of the pad
             const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 4, a.y + 2), ImVec2(b.x - 4, a.y + 5), RoleColor(proj.patterns[i].role), 1.5f);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
-                Hint("Scene %02d  -  %s%s%s\nClick: edit  -  Drag onto another scene: swap  -  Right-click: menu (role, fill)", i + 1, RoleName(proj.patterns[i].role),
-                                  proj.patterns[i].fill.when != FillWhen::Off ? "  -  fill: " : "", proj.patterns[i].fill.when != FillWhen::Off ? FillSummary(proj.patterns[i].fill).c_str() : "");
         }
         if (hasContent) {   // v44.40: sixteen dots = what the scene plays across its loop (brighter = more instruments)
             const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -552,7 +554,7 @@ void ChainPanel::Draw(AppState& app) {
             if (ImGui::BeginMenu("Instruments of this scene")) {
                 for (int t : kTrackOrder) {
                     const Track& tr = proj.patterns[i].tracks[t];
-                    std::string lab = tr.name + (app.TrackHasNotes(i, t) ? "" : "  (empty)");
+                    std::string lab = TrackDisplayName(tr) + (app.TrackHasNotes(i, t) ? "" : "  (empty)");
                     if (ImGui::BeginMenu(lab.c_str())) { DrawInstrumentItems(app, i, t); ImGui::EndMenu(); }
                 }
                 ImGui::EndMenu();

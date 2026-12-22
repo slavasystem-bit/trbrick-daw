@@ -2,6 +2,7 @@
 // Per-track look shared by the LIVE panels: the type colour (drums amber,
 // synths teal, chord purple -- the same bar the sequencer draws next to a
 // track name, reused for the mixer sliders) and the display name.
+#include "core/TrackNames.h"
 #include "core/Types.h"
 #include "Visual.h"
 #include "imgui.h"
@@ -52,13 +53,6 @@ inline ImU32 ColorDarken(ImU32 c, float amt) {    // toward black
     int r = c & 0xFF, g = (c >> 8) & 0xFF, b = (c >> 16) & 0xFF, a = (c >> 24) & 0xFF;
     r = static_cast<int>(r * (1.0f - amt)); g = static_cast<int>(g * (1.0f - amt)); b = static_cast<int>(b * (1.0f - amt));
     return IM_COL32(r, g, b, a);
-}
-
-// Synth slot 1 is the bass in every pattern/preset the app ships; show it as
-// such (older saved projects still carry the stored name "Synth1").
-inline std::string TrackDisplayName(const Track& t) {
-    if (t.type == TrackType::Synth && t.slotIndex == 0) return "Bass";
-    return t.name;
 }
 
 } // namespace t8::desktop

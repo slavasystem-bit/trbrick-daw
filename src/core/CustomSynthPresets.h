@@ -71,14 +71,8 @@ inline std::vector<std::string> ListCustomSynthPresetNames() {
     return out;
 }
 
-// Writes every SynthPatch field as "presets/<name>.t8syn". Returns false
-// only on a disk write failure. Overwrites if the same name is saved
-// again, same as SaveCustomDrumPattern.
-inline bool SaveCustomSynthPreset(const std::string& rawName, const SynthPatch& p) {
-    mkdir(t8::userdirs::SynthPresetsDir().c_str(), 0755); // fine if it already exists
-    std::string path = (t8::userdirs::SynthPresetsDir() + "/") + SanitizePresetFileName(rawName) + ".t8syn";
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) return false;
+// Every SynthPatch field as text, the body of a preset file. Two patches with the same text are the same sound.
+inline void WriteSynthPatchText(std::ostream& f, const SynthPatch& p) {
     f << "waveform=" << WaveformName(p.waveform) << "\n";
     f << "cutoffHz=" << p.cutoffHz << "\n";
     f << "resonance=" << p.resonance << "\n";
@@ -119,6 +113,17 @@ inline bool SaveCustomSynthPreset(const std::string& rawName, const SynthPatch& 
     f << "drift=" << p.drift << "\n";
     f << "keytrack=" << p.keytrack << "\n";
     if (p.engineType == SynthEngineType::Sample || p.sample.HasFile()) f << "sample=" << SamplerToString(ToSamplerPatch(p.sample)) << "\n";   // v44.53
+}
+inline std::string SynthPatchText(const SynthPatch& p) { std::ostringstream o; WriteSynthPatchText(o, p); return o.str(); }
+
+// Writes "presets/<name>.t8syn". Returns false only on a disk write failure.
+// Overwrites if the same name is saved again, same as SaveCustomDrumPattern.
+inline bool SaveCustomSynthPreset(const std::string& rawName, const SynthPatch& p) {
+    mkdir(t8::userdirs::SynthPresetsDir().c_str(), 0755); // fine if it already exists
+    std::string path = (t8::userdirs::SynthPresetsDir() + "/") + SanitizePresetFileName(rawName) + ".t8syn";
+    std::ofstream f(path, std::ios::trunc);
+    if (!f) return false;
+    WriteSynthPatchText(f, p);
     return true;
 }
 

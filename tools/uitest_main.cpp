@@ -2,11 +2,13 @@
 //
 // Before, the "UI tests" only searched the source code for text, so a panel could crash on the second click while every test was
 // green (that is how the CHORD LAB crash of v44.44-45 got through). This test draws real frames with the very same function the
-// program uses (DrawShellFrame, src/ui_desktop/Shell.cpp), with the same panels, the same AppState and the real sound engine
+// program uses (DrawAppFrame, src/ui_desktop/Shell.cpp), with the same panels, the same AppState and the real sound engine
 // (one buffer of audio is rendered after every frame, as the sound card would ask for it).
 //
 //   1. TOUR: every tab, every tool (MIX LAB, CHORD LAB, MASTER FX), every track selected, NOTES / SOUND / MIX on TRACK, the groove
 //      window, the help screen, an empty and a filled track, playing and stopped, at three window sizes.
+//      TOUCH TOUR: every page of the touch layout (TouchShell.cpp) at the size it is drawn for, every sound tab of every instrument:
+//      labels fit, and every control is on the screen or can be scrolled to.
 //   2. SWEEP: in 11 screen setups every control with a label is pressed once (the setup is made again before each press).
 //   3. MONKEY: random clicks, double clicks, right clicks, drags, the wheel and keys (with and without Cmd / Shift / Option) all
 //      over the screen, a few hundred frames per seed.
@@ -22,6 +24,7 @@
 #include "AppBootstrap.h"
 #include "core/Persistence.h"
 #include "core/SampleLibrary.h"
+#include "ui_desktop/PresetBrowser.h"
 #include "ui_desktop/Shell.h"
 #include "ui_desktop/Visual.h"
 #include "app/MidiMap.h"
@@ -30,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -110,7 +114,7 @@ struct Runner {
         t8::desktop::vis::g_cutLabels = 0;   // the C5 fit check looks at the frame drawn now only
         ImGui::GetCurrentContext()->TestEngineHookItems = true;
         ImGui::NewFrame();
-        DrawShellFrame(app, panels, fonts);
+        DrawAppFrame(app, panels, fonts);   // the Mac or the touch layout, like the program
         ImGui::Render();
         g_lastFrame.swap(g_seen);
         if (const ImGuiID id = ImGui::GetCurrentContext()->ActiveId; id != 0 && std::find(pressed.begin(), pressed.end(), id) == pressed.end()) pressed.push_back(id);
@@ -191,7 +195,7 @@ void CheckFit(const char* where) {
     std::vector<const SeenControl*> labelled;
     for (const SeenControl& c : g_lastFrame) {
         const std::string v = visible(c);
-        if (v.empty() || v.find_first_not_of(' ') == std::string::npos || c.bb.GetWidth() < 1.0f || c.bb.GetHeight() < 1.0f) continue;
+        if (v.empty() || v.find_first_not_of(' ') == std::string::npos || v == "cell" /* a step of the grid: no text is drawn */ || c.bb.GetWidth() < 1.0f || c.bb.GetHeight() < 1.0f) continue;
         // checkboxes, sliders, drags, inputs and tree nodes draw their label beside the frame: only plain buttons are measured
         if (c.flags & (ImGuiItemStatusFlags_Checkable | ImGuiItemStatusFlags_Openable | ImGuiItemStatusFlags_Inputable)) continue;
         labelled.push_back(&c);
@@ -264,6 +268,116 @@ void Tour(Runner& r) {
         r.Key(k);
 }
 
+// A control that lies outside its window where nothing can bring it into view: the person never sees it (the DRIVE knob of MASTER FX
+// on the 7-inch screen, 2026-12). Off by more than 15 % of its size counts.
+void CheckReachable(const char* where, const ImVec2& screen) {
+    for (const SeenControl& c : g_lastFrame) {
+        const float w = c.bb.GetWidth(), h = c.bb.GetHeight();
+        ImGuiWindow* win = ImGui::FindWindowByID(c.window);
+        if (w < 2.0f || h < 2.0f || !win || win->IsFallbackWindow) continue;
+        if (c.id == ImGui::GetWindowScrollbarID(win, ImGuiAxis_X) || c.id == ImGui::GetWindowScrollbarID(win, ImGuiAxis_Y)) continue;   // the bars lie at the edge by nature
+        ImRect clip(ImVec2(0.0f, 0.0f), screen);
+        bool canX = false, canY = false;
+        for (ImGuiWindow* q = win; q; q = q->ParentWindow) {
+            if (!(q->Flags & ImGuiWindowFlags_MenuBar)) clip.ClipWith(q->InnerClipRect);   // a menu bar lies outside the inner rectangle
+            canY = canY || (q->ScrollMax.y > 0.0f && !(q->Flags & ImGuiWindowFlags_NoScrollWithMouse));
+            canX = canX || (q->ScrollMax.x > 0.0f && (q->Flags & ImGuiWindowFlags_HorizontalScrollbar));
+            if (!(q->Flags & ImGuiWindowFlags_ChildWindow)) break;
+        }
+        const float vx = std::max(0.0f, std::min(c.bb.Max.x, clip.Max.x) - std::max(c.bb.Min.x, clip.Min.x)) / w;
+        const float vy = std::max(0.0f, std::min(c.bb.Max.y, clip.Max.y) - std::max(c.bb.Min.y, clip.Min.y)) / h;
+        if ((vx > 0.85f || canX) && (vy > 0.85f || canY)) continue;
+        const std::string msg = "control out of reach: \"" + c.label + "\" in " + win->Name;
+        if (std::find(g_fit.seen.begin(), g_fit.seen.end(), msg) != g_fit.seen.end()) continue;
+        g_fit.seen.push_back(msg); ++g_fit.problems;
+        std::fprintf(stderr, "UITEST FAIL: %s, %.0f x %.0f at %.0f, %.0f, %.0f%% x %.0f%% of it on the screen  (%s)\n", msg.c_str(),
+                     static_cast<double>(w), static_cast<double>(h), static_cast<double>(c.bb.Min.x), static_cast<double>(c.bb.Min.y), static_cast<double>(vx * 100.0f), static_cast<double>(vy * 100.0f), where);
+    }
+}
+
+// The touch layout (7-inch screen, 1024 x 576 points): every tab and page, every instrument on SOUND with every sound tab.
+void TouchTour(Runner& r) {
+    AppState& app = r.app;
+    ShellPanels::Touch& t = r.panels.touch;
+    app.sequencer.Stop();
+    app.touchLayout = true;
+    r.size = ImVec2(1024.0f, 576.0f);
+    int pages = 0;
+    auto show = [&](const std::string& name) {
+        g_phase = "touch tour " + name;
+        r.Frames(4);
+        CheckFit(g_phase.c_str());
+        CheckReachable(g_phase.c_str(), r.size);
+        ++pages;
+    };
+    auto go = [&](int tab, AppState::Tool tool) { t.tab = tab; app.OpenTool(tool); t.lastTool = static_cast<int>(tool); };
+    auto press = [&](const char* label, const char* window) {
+        for (const SeenControl& c : g_lastFrame) {
+            const ImGuiWindow* w = ImGui::FindWindowByID(c.window);
+            if (!w || !std::strstr(w->Name, window) || c.label.substr(0, c.label.find("##")) != label) continue;
+            r.Click(c.bb.GetCenter());
+            return true;
+        }
+        return false;
+    };
+    static const char* const kLive[5] = {"STEPS", "NOTES", "LANES", "PERFORM", "DECKS"};
+    for (int v = 0; v < 5; ++v)
+        for (int track : {0, kNumDrumTracks, kChordTrackIndex, kSamplerTrackIndex}) {
+            go(0, AppState::Tool::None); t.liveView = v; app.liveDecks = v == 4; app.seqCursorTrack = track;
+            show(std::string("LIVE ") + kLive[v] + " " + TrackNameText(track));
+        }
+    app.liveDecks = false; t.liveView = 0;
+    for (int page = 1; page < 3; ++page) { t.stepsPage = page; show("LIVE STEPS page " + std::to_string(page)); }
+    t.stepsPage = 0;
+    t.songSheet = true; show("SONG sheet"); t.songSheet = false;
+    go(1, AppState::Tool::None);
+    int tabsSeen = 0;
+    for (int track = 0; track < kNumTracks; ++track) {
+        app.seqCursorTrack = track;
+        show(std::string("SOUND ") + TrackNameText(track));
+        for (const char* tab : {"VOICE", "OSC", "SOUND", "CHORDS", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"})
+            if (press(tab, "TouchContext")) { ++tabsSeen; show(std::string("SOUND ") + TrackNameText(track) + " " + tab); }
+    }
+    app.seqCursorTrack = kChordTrackIndex;
+    go(2, AppState::Tool::ChordLab); r.Frames(10); show("CHORDS");
+    t.mixView = 0; go(3, AppState::Tool::None); show("MIXER");
+    t.mixView = 1; go(3, AppState::Tool::MixLab); r.Frames(30); show("MIX LAB");
+    for (const char* page : {"FIXES", "BALANCE", "WHO KEEPS", "CHANNEL"}) if (press(page, "")) show(std::string("MIX LAB ") + page);
+    t.mixView = 2; go(3, AppState::Tool::MasterFx); show("MASTER FX");
+    go(4, AppState::Tool::None);
+    for (int mode = 0; mode < 3; ++mode) { app.trackEditMode = mode; show("TRACK mode " + std::to_string(mode)); }
+    app.trackEditMode = 0;
+    go(5, AppState::Tool::None); show("MENU");
+    t = ShellPanels::Touch{};
+    app.OpenTool(AppState::Tool::None);
+    app.touchLayout = false;
+    r.size = ImVec2(1440.0f, 900.0f);
+    r.Frames(3);
+    if (tabsSeen < kNumTracks * 3) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: the touch tour found only %d sound tabs\n", tabsSeen); }
+    std::printf("touch tour: %d pages, %d sound tabs\n", pages, tabsSeen);
+}
+
+// The PRESET field shows the preset the instrument sounds like in the scene that is open: another scene, a turned knob and an undo
+// change it (it used to show the preset picked last, whatever the scene).
+void PresetNames(Runner& r) {
+    AppState& app = r.app;
+    g_phase = "preset names";
+    auto expect = [&](bool ok, const char* what) { if (!ok) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: preset name: %s\n", what); } };
+    PresetBrowser b;
+    const auto& all = AllSynthPresets();
+    const int first = app.project.currentPattern, other = (first + 1) % kNumLiveScenes;
+    SceneLock lock(app.sequencer.PatternMutex(), "UITEST");
+    SynthPatch& here = app.project.patterns[static_cast<size_t>(first)].synthPatches[0];
+    SynthPatch& there = app.project.patterns[static_cast<size_t>(other)].synthPatches[0];
+    const SynthPatch keepHere = here, keepThere = there;
+    here = all[0].patch; there = all[1].patch;
+    expect(b.IndexOf(app, here, -1) == 0 && b.IndexOf(app, there, 0) == 1, "each scene shows its own preset");
+    for (size_t i = 0; i < all.size(); ++i) if (b.IndexOf(app, all[i].patch, static_cast<int>(i)) != static_cast<int>(i)) expect(false, all[i].name);
+    here.cutoffHz *= 1.1f;
+    expect(b.IndexOf(app, here, 0) == -1, "a turned knob makes it a custom sound");
+    here = keepHere; there = keepThere;
+}
+
 // Every labelled control on the screen, pressed once each, in each screen setup (TEST-5 review: random clicks alone found the
 // missing scene locks only after ~60 seeds). Before each press the setup is made again, after it Esc twice closes what opened.
 void Sweep(Runner& r) {
@@ -317,6 +431,7 @@ void Sweep(Runner& r) {
 
 void Monkey(Runner& r, unsigned seed, int frames) {
     std::mt19937 rng(seed);
+    r.app.touchLayout = false;   // a seed before may have pressed View > Touch Layout: each one starts on the Mac layout
     auto R = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
     auto P = [&]() { return ImVec2(static_cast<float>(R(static_cast<int>(r.size.x))), static_cast<float>(R(static_cast<int>(r.size.y)))); };
     static const ImGuiKey keys[] = {
@@ -497,7 +612,9 @@ int main(int argc, char** argv) {
     r.Frames(3);
     SpaceKey(r);
     MidiLearn(r);
+    PresetNames(r);
     Tour(r);
+    TouchTour(r);
     Sweep(r);
     const int tourFrames = r.frames;
     for (int s = 1; s <= seeds; ++s) Monkey(r, static_cast<unsigned>(s), frames);

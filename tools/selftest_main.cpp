@@ -5784,7 +5784,7 @@ int main(int argc, char** argv) {
         check(br.find("UpdateBrickFromLive") != std::string::npos && br.find("ResetBrickSettings") != std::string::npos && br.find("DuplicateChainStep") != std::string::npos && br.find("DuplicateBrickAsScene") != std::string::npos, "v44.34: every action the old inspector had is still there");
         check(br.find("\"##mst\"") != std::string::npos && br.find("\"##fst\"") != std::string::npos && br.find("\"##lfill\"") != std::string::npos && br.find("\"##ltrans\"") != std::string::npos, "v44.34: the level ends, the fill level and the transition level are still reachable");
         check(bh.find("transOut_") != std::string::npos && br.find("\"##tio\"") != std::string::npos && br.find("canIn") != std::string::npos, "v44.34: the TRANS page can edit the transition out of a brick (the first brick has one too)");
-        check(gl.find("inline void DrawInstrumentGlyph") != std::string::npos && gl.find("InstrumentName") != std::string::npos && br.find("DrawInstrumentGlyph(dl, t,") != std::string::npos, "v44.36: the ten instruments have pictograms, used on the WHO PLAYS bars and on the rows under the bricks");
+        check(gl.find("inline void DrawInstrumentGlyph") != std::string::npos && gl.find("core/TrackNames.h") != std::string::npos && br.find("DrawInstrumentGlyph(dl, t,") != std::string::npos, "v44.36: the ten instruments have pictograms, used on the WHO PLAYS bars and on the rows under the bricks");
         check(br.find("cap(ax, \"BRICK\"") == std::string::npos && br.find("at(0, 22);") != std::string::npos && br.find("const float labelW = 34.0f") != std::string::npos, "v44.36: the brick actions sit in the left column of the inspector; the label column of the strip is narrow");
         check(br.find("for (int bt : {1, 2, 3}) opts.push_back(bt * spb);") != std::string::npos && br.find("nothing shorter to cut it to") != std::string::npos, "v44.36: TRIM offers beats as well as bars and says why when there is nothing to choose");
         check(br.find("float BricksPanel::InspectorHeight() { return 104.0f; }") != std::string::npos, "v44.34: the inspector is not taller than before");
@@ -9371,8 +9371,8 @@ int main(int argc, char** argv) {
             a.project.patterns[kNumLiveScenes + 3].samplerPatch.file = "hit.wav";
             a.project.songChainLength = 4; a.project.songChain[3].patternIndex = static_cast<uint8_t>(kNumLiveScenes + 3);
             const auto u = SB::SampleUsage(a);
-            const std::string sampler = t8::desktop::TrackDisplayName(a.project.patterns[0].tracks[kSamplerTrackIndex]);
-            const std::string synth = t8::desktop::TrackDisplayName(a.project.patterns[3].tracks[kNumDrumTracks + 1]);
+            const std::string sampler = t8::TrackDisplayName(a.project.patterns[0].tracks[kSamplerTrackIndex]);
+            const std::string synth = t8::TrackDisplayName(a.project.patterns[3].tracks[kNumDrumTracks + 1]);
             check(u.count("amen.wav") && u.at("amen.wav") == sampler + " - scenes 1-3, 6", "c4b: a sample's scenes are listed as ranges: " + (u.count("amen.wav") ? u.at("amen.wav") : std::string("-")));
             check(u.count("pad.wav") && u.at("pad.wav") == synth + " (SAMPLE) - scene 4", "c4b: a synth on ENGINE > SAMPLE counts as using its file: " + (u.count("pad.wav") ? u.at("pad.wav") : std::string("-")));
             check(u.count("hit.wav") && u.at("hit.wav") == sampler + " - brick 4" && !u.count("lift.wav"), "c4b: a brick's sample counts, a slot no brick uses does not");

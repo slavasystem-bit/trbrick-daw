@@ -21,6 +21,7 @@ public:
         std::vector<std::string> tags;
         bool custom = false;
         std::string favKey;
+        std::string sound;           // every value of the patch as text (SynthPatchText)
     };
     using ApplyFn = std::function<void(int idx)>;
 
@@ -35,6 +36,10 @@ public:
 
     // Name + category of a preset for the small button in the PRESET block.
     const Item* Find(AppState& app, int idx);
+    // Which preset `patch` sounds exactly like, -1 = none (a knob was turned). Read from the sound itself, so the name is right in every
+    // scene, after an undo, and after a preset picked on the Launchkey. `hint` wins when two presets are the same sound.
+    int IndexOf(AppState& app, const SynthPatch& patch, int hint);
+    void Forget() { itemsValid_ = false; }   // a preset was saved (perhaps over an old one): read them again
     static unsigned CategoryColor(const std::string& category);
     static std::vector<std::string> TagsOf(const SynthPatch& p);
 

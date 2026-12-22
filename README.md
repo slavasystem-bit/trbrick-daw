@@ -129,7 +129,7 @@ v44.4: the melodic RANDOM parts have a third mode RHYTHM (a figure with a chosen
 | Cmd+C / Cmd+V | copy / paste the selected track |
 | Cmd+Shift+C / Cmd+Shift+V | copy / paste the whole scene |
 | `[` / `]` | previous / next scene |
-| Cmd+Left / Cmd+Right | previous / next scene (alternative) |
+| Cmd+Left / Cmd+Right | previous / next instrument, in the order of the screen |
 | 1 ... 9, 0 | select track 1 ... 10 |
 | arrows (+Shift) | move between parameter cells / change the value (bigger steps with Shift) |
 

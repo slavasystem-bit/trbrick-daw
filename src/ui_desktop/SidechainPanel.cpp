@@ -421,7 +421,7 @@ void SidechainPanel::DrawPresets(AppState& app, std::array<PumpSettings, kNumPum
     struct Preset { const char* name; const char* hint; int source; float attack, hold, release; int div, curve; float d[kNumTracks]; };
     //                                                                                Kick Sn  Cl  CH  OH  Pc  Bass S2  S3  Chd Smp Chd2
     static const Preset kPresets[] = {
-        {"CLASSIC PUMP", "Kick turns Bass, Chord and Synth2 down, back in an eighth note.", 0, 3, 10, 0, 2, 1, {0, 0, 0, 0, 0, 0, .65f, .35f, 0, .40f, 0, .40f}},
+        {"CLASSIC PUMP", "Kick turns Bass, Chord and Synth 2 down, back in an eighth note.", 0, 3, 10, 0, 2, 1, {0, 0, 0, 0, 0, 0, .65f, .35f, 0, .40f, 0, .40f}},
         {"SOFT GLUE", "A gentle dip on every kick: the mix breathes without obvious pumping.", 0, 8, 0, 150, -1, 1, {0, 0, 0, 0, 0, 0, .30f, .20f, .20f, .20f, 0, .20f}},
         {"HARD EDM", "Deep, long, and snapping back: the big-room pump.", 0, 2, 30, 0, 3, 2, {0, 0, 0, 0, 0, 0, .90f, .80f, .80f, .80f, .70f, .80f}},
         {"SNARE MAKES ROOM", "The snare turns the chord and pads down a little so it cuts through.", 1, 2, 0, 120, -1, 1, {0, 0, 0, 0, 0, 0, 0, .25f, 0, .30f, .25f, .30f}},
