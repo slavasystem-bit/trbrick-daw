@@ -1,6 +1,6 @@
 #pragma once
 // C3 part 3: THE channel EQ picture. One drawing and one set of gestures for every place that shows a track's four-band EQ
-// (the CHANNEL tab of the instrument block, MIX LAB > CHANNEL): the response curve on a log 20 Hz - 20 kHz axis, four coloured
+// (the EQ tab of the instrument block, MIX LAB > CHANNEL): the response curve on a log 20 Hz - 20 kHz axis, four coloured
 // dots (red = low cut, teal = low shelf, orange = mid bell, blue = high shelf), drag a dot = frequency (left / right) and gain
 // (up / down), mouse wheel on the mid dot = its width (Q), double-click a dot = that band off / flat.
 // The widget only DRAWS and REPORTS what the mouse asks for (EqGesture); the caller applies it to its own copy of the values

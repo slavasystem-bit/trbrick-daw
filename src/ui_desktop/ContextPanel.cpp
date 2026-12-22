@@ -8,6 +8,7 @@
 #include "SoundViz.h"
 #include "LiveWidgets.h"
 #include "SampleRow.h"
+#include "SoundBlock.h"
 #include "TrackStyle.h"
 #include "MixerSync.h"
 #include "SynthSync.h"
@@ -24,6 +25,7 @@
 #include "core/SynthPresets.h"
 #include "core/Wavetables.h"
 #include "app/SynthParams.h"
+#include "app/LaunchkeyDaw.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -50,13 +52,14 @@ const KickSynthSettings& KickDef() { static const KickSynthSettings d{}; return 
 std::string ShortName(const char* name) {
     std::string n = name;
     static const struct { const char* from; const char* to; } kMap[] = {
-        {"FILT DECAY", "F.DECAY"}, {"RESONANCE", "RESO"}, {"WAVEFORM", "WAVE"}, {"WAVETABLE", "TABLE"},
-        {"POSITION", "POS"}, {"ALGORITHM", "ALGO"}, {"LFO TARGET", "TARGET"}, {"LFO RATE", "RATE"},
-        {"LFO DEPTH", "DEPTH"}, {"LFO SHAPE", "SHAPE"}, {"OP1 RATIO", "1 RATIO"}, {"OP1 LEVEL", "1 LEVEL"},
-        {"OP2 RATIO", "2 RATIO"}, {"OP2 LEVEL", "2 LEVEL"}, {"OP3 RATIO", "3 RATIO"}, {"OP3 LEVEL", "3 LEVEL"},
-        {"OP4 RATIO", "4 RATIO"}, {"OP4 LEVEL", "4 LEVEL"},
-        {"OSC2 WAVE", "WAVE 2"}, {"OSC2 SEMI", "SEMI 2"}, {"OSC2 DETUNE", "FINE 2"}, {"OSC2 LEVEL", "LEVEL 2"},
-        {"KEYTRACK", "KEYTRK"}, {"FILTER", "FILTER"}, {"UNI DETUNE", "DETUNE"}, {"UNI SPREAD", "SPREAD"}, {"SUB LEVEL", "SUB"}, {"SUB OCT", "SUB OCT"}, {"PHASE SYNC", "PH.SYNC"},
+        {"FILT DECAY", "FLT DEC"}, {"RESONANCE", "RESO"}, {"WAVEFORM", "WAVE"}, {"WAVETABLE", "TABLE"},
+        {"POSITION", "POS"}, {"ALGORITHM", "ALGO"}, {"LFO TARGET", "LFO TO"}, {"LFO RATE", "RATE"},
+        {"LFO DEPTH", "DEPTH"}, {"LFO SHAPE", "SHAPE"}, {"OP1 RATIO", "RATIO 1"}, {"OP1 LEVEL", "LEVEL 1"},
+        {"OP2 RATIO", "RATIO 2"}, {"OP2 LEVEL", "LEVEL 2"}, {"OP3 RATIO", "RATIO 3"}, {"OP3 LEVEL", "LEVEL 3"},
+        {"OP4 RATIO", "RATIO 4"}, {"OP4 LEVEL", "LEVEL 4"},
+        {"OSC2 WAVE", "OSC 2"}, {"OSC2 SEMI", "SEMI 2"}, {"OSC2 DETUNE", "FINE 2"}, {"OSC2 LEVEL", "LEVEL 2"},
+        {"KEYTRACK", "KEYTRK"}, {"FILTER", "FILTER"}, {"UNI DETUNE", "DETUNE"}, {"UNI SPREAD", "UNI SPR"}, {"SUB LEVEL", "SUB"}, {"SUB OCT", "SUB OCT"}, {"PHASE SYNC", "PH.SYNC"},
+        {"DRIVE", "OSC DRV"}, {"VOLUME", "PATCH V"},   // not the DRIVE of FX, not LEVEL: the sound's own
     };
     for (const auto& m : kMap) if (n == m.from) return m.to;
     return n;
@@ -223,6 +226,15 @@ void ContextPanel::PatchCell(AppState& app, int ti, int paramIndex) {
     for (int k = 0; k < std::abs(steps); ++k) AdjustTrackPatchParam(app, ti, paramIndex, dir, /*pushUndo=*/false);
 }
 
+int ContextPanel::ActiveTab(const Track& t) const { return t.type == TrackType::Chord && chords_ && !soundOnly_ ? static_cast<int>(kTabChords) : tab_; }
+
+// One tab for all instruments: another instrument opens on the tab in use (CHORDS is only on the chord tracks and does not carry over).
+void ContextPanel::SetTab(int tab) {
+    chords_ = tab == kTabChords;
+    if (!chords_) tab_ = std::clamp(tab, 0, static_cast<int>(kTabAuto));
+    selCell_ = 0;
+}
+
 void ContextPanel::BlockBegin(const char* title) {
     ImGui::BeginGroup();
     ImGui::TextColored(vis::kHeadingV, "%s", title);
@@ -236,6 +248,105 @@ void ContextPanel::BlockEnd(bool separator) {
                                             vis::kLine, 1.0f);
     }
     ImGui::SameLine(0, 18.0f);
+}
+
+// ===========================================================================
+// the body of a tab: [ picture ] [ four ][ four ]
+//                                [ four ][ four ]
+// The same on every tab, every instrument and both layouts (SoundBlock.h says why).
+// ===========================================================================
+
+void ContextPanel::BodyBegin(int fours) {
+    const float w = ImGui::GetContentRegionAvail().x - 2.0f, availH = ImGui::GetContentRegionAvail().y - 8.0f;
+    body_ = Body{};
+    body_.at = ImGui::GetCursorScreenPos();
+    body_.w = w;
+    body_.h = std::clamp(availH, 126.0f, narrow_ ? 190.0f : 150.0f);
+    body_.picW = std::clamp(w * 0.18f, 120.0f, 230.0f);
+    body_.fourW = (w - body_.picW - 2.0f * kFourGap) * 0.5f;
+    body_.fours = std::clamp(fours, 0, 4);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int f = 0; f < body_.fours; ++f) {
+        ImVec2 a, b; FourRect(f, a, b);
+        dl->AddRectFilled(a, b, vis::kInset, 5.0f);
+        dl->AddRect(a, b, vis::kLine, 5.0f);
+    }
+}
+
+void ContextPanel::FourRect(int f, ImVec2& a, ImVec2& b) const {
+    const float rowH = (body_.h - kFourGap) * 0.5f;
+    a = ImVec2(body_.at.x + body_.picW + kFourGap + (f % 2) * (body_.fourW + kFourGap), body_.at.y + (f / 2) * (rowH + kFourGap));
+    b = ImVec2(a.x + body_.fourW, a.y + rowH);
+}
+
+// The next cell stands at place `i` of four `f`. `slot` = the Launchkey knob job of this cell (LaunchkeyDaw.h), -1 = none.
+void ContextPanel::Place(int f, int i, int slot) {
+    ImVec2 a, b; FourRect(f, a, b);
+    const float cw = (body_.fourW - 8.0f) / 4.0f;
+    ImGui::SetCursorScreenPos(ImVec2(a.x + 5.0f + i * cw, a.y + 3.0f));
+    cellSize_ = ImVec2(cw - 4.0f, b.y - a.y - 6.0f);
+    NextCellStyle().mark = i;
+    NextCellStyle().beside = true;
+    cellFour_[static_cast<size_t>(std::min(cellCounter_, kMaxCells - 1))] = static_cast<int8_t>(f);
+    if (slot >= 0) for (int s : midimap::G().dawSlots) if (s == slot) body_.lit[static_cast<size_t>(f)] = true;
+}
+
+ImVec2 ContextPanel::PictureBegin() {   // the cursor goes to the picture; returns its size
+    ImGui::SetCursorScreenPos(body_.at);
+    return ImVec2(body_.picW, body_.h);
+}
+
+void ContextPanel::BodyEnd(int tab) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int f = 0; f < body_.fours; ++f) if (body_.lit[static_cast<size_t>(f)]) {   // the Launchkey's knobs are on this four now
+        ImVec2 a, b; FourRect(f, a, b);
+        dl->AddRect(a, b, vis::kKnobMark[tab], 5.0f, 0, 2.0f);
+    }
+    ImGui::SetCursorScreenPos(body_.at);
+    ImGui::Dummy(ImVec2(body_.w, body_.h));
+}
+
+void ContextPanel::PatchAt(AppState& app, int ti, int f, int i, int slot, const char* name) {
+    const SynthPatch& patch = TrackPatch(app, ti);
+    for (int k = 0; k < NumPatchParams(patch.engineType); ++k)
+        if (std::strcmp(PatchParamName(patch.engineType, k), name) == 0) { Place(f, i, slot); PatchCell(app, ti, k); return; }
+}
+
+void ContextPanel::TabRow(AppState& app, int ti) {
+    const Track& t = app.CurrentPattern().tracks[ti];
+    const bool synth = t.type == TrackType::Synth || t.type == TrackType::Chord;
+    const SynthEngineType eng = synth ? TrackPatch(app, ti).engineType : SynthEngineType::Subtractive;
+    const int n = t.type == TrackType::Chord && !soundOnly_ ? kNumSoundTabs : kNumSoundTabs - 1, cur = ActiveTab(t);
+    const float gap = narrow_ ? 6.0f : 5.0f, w = (ImGui::GetContentRegionAvail().x - 2.0f - gap * (n - 1)) / n;
+    const float h = ImGui::GetFrameHeight() + (narrow_ ? 14.0f : 2.0f);
+    static const char* const kAbout[kNumSoundTabs] = {
+        "VOICE: the tone itself.", "FX: how much REVERB, DELAY, DRIVE and CHORUS, and where it stands between left and right.",
+        "What the sound is made of, and what moves by itself (LFO).", "ENV: how the sound starts, holds and dies away.",
+        "EQ: the four bands of this instrument. Drag the dots.", "AUTO: draw how a knob moves while the scene goes round.",
+        "CHORDS: how the chords are played (ARP, STRUM, RHYTHM) and the tools for the progression."};
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int tb = 0; tb < n; ++tb) {
+        if (tb > 0) ImGui::SameLine(0, gap);
+        const char* label = SoundTabLabel(tb, t.type, eng);
+        const bool on = cur == tb;
+        ToggleColors tc = ToggleTab();
+        tc.on = tc.off;   // the chosen tab is told by its frame, its colour and its bright name; amber stays for what is switched on
+        tc.textOn = tc.textOff = ImVec4(0, 0, 0, 0);   // the name is drawn below, beside the mark
+        if (ToggleButton((std::string(label) + "##snd" + std::to_string(tb)).c_str(), on, ImVec2(w, h), tc)) { SetTab(tb); }
+        if (ImGui::IsItemHovered()) Hint("%s", kAbout[tb]);
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        const ImU32 col = vis::kKnobMark[tb];
+        dl->AddRect(a, b, on ? col : vis::kLine, 4.0f, 0, on ? 2.0f : 1.0f);
+        const float my = (a.y + b.y) * 0.5f, tw = ImGui::CalcTextSize(label).x;
+        DrawKnobMark(dl, tb, ImVec2(a.x + 14.0f, my), 5.0f, col);
+        dl->AddText(ImVec2(a.x + 25.0f, my - ImGui::GetTextLineHeight() * 0.5f), on ? vis::kText : vis::kTextDim, label);
+        const float pw = narrow_ ? 40.0f : 34.0f;
+        if (25.0f + tw + pw + 16.0f < w)
+            DrawTabPicture(dl, tb, t.type == TrackType::Drum, t.type == TrackType::Drum || t.type == TrackType::Sampler || eng == SynthEngineType::Sample,
+                           synth && eng == SynthEngineType::FM, ImVec2(b.x - pw - 8.0f, a.y + h * 0.22f), ImVec2(b.x - 8.0f, b.y - h * 0.22f), on ? col : ColorAlpha(col, 140));
+    }
+    ImGui::Dummy(ImVec2(1, 1));
+    midilearn::SetPanelTab(kSoundTabNames[cur]);   // MIDI LEARN: where a learned cell is brought up again
 }
 
 // ===========================================================================
@@ -276,15 +387,6 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
                        app.engine.GetMixer().tracks[static_cast<size_t>(ti)].peak.load(std::memory_order_relaxed));
     }
 
-    if (t.type == TrackType::Chord) {
-        ImGui::SameLine(0, 20);
-        for (int tab = 0; tab < 2; ++tab) {
-            if (tab > 0) ImGui::SameLine(0, 4);
-            bool on = (chordTab_ == tab);
-            if (ToggleButton(tab == 0 ? "CHORDS" : "SOUND", on, ImVec2(76, 0), ToggleTab())) { chordTab_ = tab; selCell_ = 0; }
-        }
-    }
-
     ImGui::SameLine(0, 14);
     if (ImGui::Button("COPY PARAMS")) {
         ImGui::SetClipboardText(DescribeInstrument(app.project, pat, ti).c_str());
@@ -304,23 +406,52 @@ void ContextPanel::DrawHeader(AppState& app, int ti) {
 // them how long the instrument's loop is (STEPS: SCENE = the scene's length, a number = its own) and its own SWING.
 // ===========================================================================
 
+// A button that a Launchkey pad can learn. It was a cell once: a knob learned for it then (`oldKey`) still presses it, once per turn.
+bool ContextPanel::ToolButton(const char* label, const char* oldKey, ImVec2 size) {
+    const bool clicked = ImGui::Button(label, size);
+    const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    const bool pressed = midilearn::Button(label, clicked);
+    midimap::G().Saw(oldKey, label, "");
+    bool newTurn = false;
+    midimap::G().TakeDetents(oldKey, &newTurn);
+    return pressed || (newTurn && !disabled && !midilearn::On());
+}
+
+// PAN stands in OUTPUT and, where the performer's own layout has it, as the 4th knob of a four: one value.
+void ContextPanel::PanCell(AppState& app, int ti, const char* id) {
+    const float pan = app.EditMixer().tracks[ti].pan;
+    char buf[24];
+    if (std::fabs(pan) < 0.015f) std::snprintf(buf, sizeof(buf), "C");
+    else std::snprintf(buf, sizeof(buf), "%c%d", pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(pan) * 100 + 0.5f));
+    midilearn::NextKey("c:tpan");   // both places are one value: a knob learned on either turns it, whatever tab is open
+    FloatCell(app, id, "PAN", pan, -1.0f, 1.0f, 1.0f / 32.0f, buf,
+              [&](float v) { SetChannelValue(app, ti, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); }, false, 0.0f);
+}
+
 void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
     Pattern& pat = app.CurrentPattern();
     Track& t = app.StepTrack(pat, ti);      // chord bank: the chord scene's own length
     auto& mt = app.EditMixer().tracks[ti];
     char buf[24];
-    cellSize_.x = 62.0f;
     BlockBegin("OUTPUT");
+    // beside the tabs: two rows of two; above them (touch, a narrow window): one row over the width that is left, so the tabs get the height
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float cw = narrow_ ? (ImGui::GetContentRegionAvail().x - 2.0f) * 0.25f : 68.0f;
+    const ImVec2 cellWas = cellSize_;
+    cellSize_ = narrow_ ? ImVec2(cw - 6.0f, 74.0f) : ImVec2(62.0f, cellSize_.y);
+    auto place = [&](int i) {
+        if (narrow_) { ImGui::SetCursorScreenPos(ImVec2(at.x + i * cw, at.y)); NextCellStyle().beside = true; }
+        else if (i == 2) ImGui::Dummy(ImVec2(1, 1));
+        else if (i > 0) ImGui::SameLine(0, 6);
+    };
+    place(0);
     std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(mt.volume * 100 + 0.5f));
     FloatCell(app, "tvol", "LEVEL", mt.volume, 0.0f, 1.0f, 1.0f / 64.0f, buf,
               [&](float v) { SetChannelValue(app, ti, &ChannelMix::volume, v); }, false, TsDef().volume);
     if (ImGui::IsItemHovered()) Hint("LEVEL of this instrument: the same fader as its row in the MIXER and LEVEL in MIX LAB.");
-    ImGui::SameLine(0, 6);
-    if (std::fabs(mt.pan) < 0.015f) std::snprintf(buf, sizeof(buf), "C");
-    else std::snprintf(buf, sizeof(buf), "%c%d", mt.pan < 0 ? 'L' : 'R', static_cast<int>(std::fabs(mt.pan) * 100 + 0.5f));
-    FloatCell(app, "tpan", "PAN", mt.pan, -1.0f, 1.0f, 1.0f / 32.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::pan, std::fabs(v) < 0.02f ? 0.0f : v); }, false, 0.0f);
-    ImGui::Dummy(ImVec2(1, 1));
+    place(1);
+    PanCell(app, ti, "tpan");
+    place(2);
     // STEPS: the lowest position is SCENE (follow the scene's length, what POLY OFF was); the first step up from SCENE gives the
     // instrument its own length equal to the scene's (nothing changes in the sound), then it counts from there.
     const int trackLen = TrackLoopSteps(t, pat);   // format 23: in steps of the track's own grid
@@ -336,7 +467,7 @@ void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
         Hint("STEPS: how long this instrument's loop is. SCENE = as long as the scene (%d %s steps). A number = its own length, so it can run against the others (polymeter). Option+click = SCENE.\nNow: %d steps of %s = %.4g bars.",
              GridStepsIn(pat.masterLength, ClampGrid(pat.stepsPerBeat), tspb), GridLabel(tspb), trackLen, GridLabel(tspb), trackLen / (4.0 * tspb));
     }
-    ImGui::SameLine(0, 6);
+    place(3);
     // v39: this track's own swing; the lowest position means "follow the scene swing" (shown as SCENE)
     const bool tripletGrid = TrackGrid(t, pat) == 3 || TrackGrid(t, pat) == 6;   // format 23: a triplet grid takes no swing
     if (tripletGrid) std::snprintf(buf, sizeof(buf), "-");
@@ -345,9 +476,10 @@ void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
     FloatCell(app, "tsw", "SWING", t.swing < 0.0f ? -0.01f : t.swing, -0.01f, 0.75f, 0.01f, buf,
               [&](float v) { if (!tripletGrid) t.swing = v < 0.0f ? -1.0f : std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 0.75f); }, tripletGrid, -0.01f, true);
     if (tripletGrid && ImGui::IsItemHovered()) Hint("SWING is not used on the %s grid of this instrument: triplets have their own shuffle. It comes back on a 1/16 or 1/32 grid.", GridLabel(TrackGrid(t, pat)));
-    BlockEnd(!stacked_);
-    if (stacked_) {   // the touch layout: the tabs go under PRESET + OUTPUT and get the whole width (no knob row runs off the screen)
-        ImGui::NewLine();
+    cellSize_ = cellWas;
+    if (!narrow_) BlockEnd(true);
+    else {   // the touch layout: the tabs go under PRESET + OUTPUT and get the whole width (no knob row runs off the screen)
+        ImGui::EndGroup();   // the next item starts a new line under the taller of PRESET and OUTPUT
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 2.0f), ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + 2.0f), vis::kLine, 1.0f);
         ImGui::Dummy(ImVec2(1, 6));
@@ -355,14 +487,50 @@ void ContextPanel::DrawOutputBlock(AppState& app, int ti) {
 }
 
 // ===========================================================================
-// C3 part 3: the CHANNEL tab -- everything the "desk" does to this instrument, in one place and one order:
-//   [ EQ picture ] | LOW CUT | LOW SHELF | MID BELL | HIGH SHELF | FLAT
-//                  | SENDS   | STEREO    | INSERT FX
+// What the "desk" does to this instrument (C3 part 3), the same for all twelve: FX (sends, inserts, stereo) and EQ.
 // The EQ picture is the shared one (EqWidget.h), the same drawing and gestures as MIX LAB > CHANNEL.
 // ===========================================================================
 
-void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
+void ContextPanel::DrawFx(AppState& app, int ti) {
+    auto& mt = app.EditMixer().tracks[ti];
+    char buf[32];
+    auto pct = [&](const char* id, const char* cap, float cur, float hi, float ChannelMix::*tf, float def) {
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(cur * 100 + 0.5f));
+        FloatCell(app, id, cap, cur, 0.0f, hi, hi / 64.0f, buf, [&, tf](float v) { SetChannelValue(app, ti, tf, v); }, false, def);
+    };
+
+    BodyBegin(2);
+    const ImVec2 sz = PictureBegin(), at = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(sz);
+    if (ImGui::IsItemHovered()) Hint("How much of each effect this instrument has: REVERB, DELAY, DRIVE, CHORUS. A dim one is off.");
+    vis::DrawWell(ImGui::GetWindowDrawList(), at, ImVec2(at.x + sz.x, at.y + sz.y));
+    DrawFxPicture(ImGui::GetWindowDrawList(), ImVec2(at.x + 8.0f, at.y + 8.0f), ImVec2(at.x + sz.x - 8.0f, at.y + sz.y - 8.0f), mt.reverbSend, mt.delaySend, mt.insertDrive, mt.insertChorus);
+
+    Place(0, 0, 8);
+    pct("rev", "REVERB", mt.reverbSend, 1.0f, &ChannelMix::reverbSend, TsDef().reverbSend);
+    Place(0, 1, 9);
+    pct("del", "DELAY", mt.delaySend, 1.0f, &ChannelMix::delaySend, TsDef().delaySend);
+    Place(0, 2, 12);
+    pct("drv", "DRIVE", mt.insertDrive, 1.0f, &ChannelMix::insertDrive, TsDef().insertDrive);
+    Place(0, 3, 13);
+    pct("cho", "CHORUS", mt.insertChorus, 1.0f, &ChannelMix::insertChorus, TsDef().insertChorus);
+
+    Place(1, 0, 10);
+    pct("wid", "WIDTH", mt.width, 2.0f, &ChannelMix::width, TsDef().width);
+    Place(1, 1, 11);
+    pct("spr", "SPREAD", mt.spread, 1.0f, &ChannelMix::spread, TsDef().spread);
+    Place(1, 2, 14);
+    std::snprintf(buf, sizeof(buf), "%.2f Hz", mt.autopanRate);
+    FloatCell(app, "apr", "PAN RATE", mt.autopanRate, 0.05f, 8.0f, 0.1f, buf,
+              [&](float v) { SetChannelValue(app, ti, &ChannelMix::autopanRate, v); }, false, TsDef().autopanRate);
+    Place(1, 3, 15);
+    pct("apd", "PAN DEP", mt.autopanDepth, 1.0f, &ChannelMix::autopanDepth, TsDef().autopanDepth);
+    BodyEnd(kTabFx);
+}
+
+void ContextPanel::DrawEqTab(AppState& app, int ti) {
     using namespace t8;
+    ti = std::clamp(ti, 0, kNumTracks - 1);   // Draw has clamped it; said here too, or GCC 14 warns of an index past the end
     auto& mt = app.EditMixer().tracks[ti];
     const TrackEqParams ep = TrackEqOf(mt);
     char buf[32];
@@ -370,36 +538,9 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
     auto fmtHz = [](char* b, size_t n, float f) {
         if (f >= 1000.0f) std::snprintf(b, n, "%.1fK", f / 1000.0f); else std::snprintf(b, n, "%.0f Hz", f);
     };
-
-    const float keepH = cellSize_.y;
-    cellSize_.y = 46.0f;                                   // two rows fit the block's height (no scrollbar at 1440 x 900)
-    const float rowH = ImGui::GetTextLineHeightWithSpacing() + cellSize_.y + ImGui::GetStyle().ItemSpacing.y;
-    const float curveW = std::clamp(availW * 0.19f, 160.0f, 210.0f);   // C5: a bit narrower, the cells beside it got wider
-    const float curveH = rowH * 2.0f - ImGui::GetTextLineHeightWithSpacing() - 6.0f;
-
+    BodyBegin(3);
     // ---- the EQ picture (drag a dot; wheel = mid Q; double-click a dot = that band off / flat) ----
-    BlockBegin("EQ");
-    const ImVec2 eqAt = ImGui::GetCursorScreenPos();
-    ImGui::SetNextItemAllowOverlap();   // FLAT is drawn in its corner (below)
-    const EqGesture g = EqCurve("##eqcurve", ImVec2(curveW, curveH), ep, app.engine.SampleRate(), &eqDrag_, TrackDisplayName(app.CurrentPattern().tracks[ti]).c_str());
-    {   // C5 (approved mockup c5_channel): FLAT sits in the corner of the picture it resets. It
-        // is drawn over it; the curve allows the overlap so FLAT gets the mouse there.
-        const ImVec2 back = ImGui::GetCursorScreenPos();
-        const float fw = ImGui::CalcTextSize("FLAT").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        ImGui::SetCursorScreenPos(ImVec2(eqAt.x + curveW - fw - 4.0f, eqAt.y + 4.0f));
-        if (MiniButton("FLAT##eqflat", fw)) {
-            app.PushUndo();
-            setF(&ChannelMix::eqHpfHz, 20.0f);
-            setF(&ChannelMix::eqLowDb, 0.0f);
-            setF(&ChannelMix::eqMidDb, 0.0f);
-            setF(&ChannelMix::eqHighDb, 0.0f);
-        }
-        if (ImGui::IsItemHovered()) Hint("FLAT: every band of this instrument's EQ off (the frequencies stay where they are). %s",
-                                         ti >= kNumDrumTracks ? "Tip: a bass usually wants a 24 dB low cut at 30-40 Hz and a small dip around 200-300 Hz."
-                                                              : "Tip: cut the lows of hats / claps / perc (100-300 Hz) so only the kick and the bass own the bottom.");
-        ImGui::SetCursorScreenPos(ImVec2(back.x, back.y - ImGui::GetStyle().ItemSpacing.y));
-        ImGui::Dummy(ImVec2(0.0f, 0.0f));   // ImGui wants an item after a cursor move; this lands exactly where the cursor was
-    }
+    const EqGesture g = EqCurve("##eqcurve", PictureBegin(), ep, app.engine.SampleRate(), &eqDrag_, TrackDisplayName(app.CurrentPattern().tracks[ti]).c_str());
     if (g.begin) app.PushUndo();
     if (g.drag) {
         switch (g.node) {
@@ -417,88 +558,62 @@ void ContextPanel::DrawChannel(AppState& app, int ti, float availW) {
         else setF(&ChannelMix::eqHighDb, 0.0f);
     }
     if (g.qMul != 1.0f) { app.PushUndo(); setF(&ChannelMix::eqMidQ, mt.eqMidQ * g.qMul); }
-    BlockEnd(true);
 
-    // ---- cells: row 1 = the EQ bands, row 2 = sends, stereo, insert FX ----
-    const float rightW = ImGui::GetContentRegionAvail().x - 2.0f;
-    cellSize_.x = std::clamp((rightW - 5 * 6.0f - 4 * 18.0f) / 9.0f, 40.0f, 86.0f);   // C5: wide cells (knob beside its value)
-    ImGui::BeginGroup();
     auto freqCell = [&](const char* id, const char* cap, float cur, float lo, float hi, float ChannelMix::*tf, bool offAtMin, float defHz) {
         const float def = std::log2(defHz);
         if (offAtMin && cur <= 20.5f) std::snprintf(buf, sizeof(buf), "OFF"); else fmtHz(buf, sizeof(buf), cur);
         FloatCell(app, id, cap, std::log2(cur), std::log2(lo), std::log2(hi), 1.0f / 12.0f, buf,
                   [&, tf, offAtMin](float v) { float f = std::exp2(v); if (offAtMin && f < 22.0f) f = 20.0f; SetChannelValue(app, ti, tf, f); }, false, def);
     };
-    auto gainCell = [&](const char* id, float cur, float ChannelMix::*tf) {
+    auto gainCell = [&](const char* id, const char* cap, float cur, float ChannelMix::*tf) {
         std::snprintf(buf, sizeof(buf), "%+.1f dB", cur);
-        FloatCell(app, id, "GAIN", cur, -kEqMaxDb, kEqMaxDb, 0.5f, buf,
+        FloatCell(app, id, cap, cur, -kEqMaxDb, kEqMaxDb, 0.5f, buf,
                   [&, tf](float v) { SetChannelValue(app, ti, tf, std::round(v * 2.0f) / 2.0f); }, false, 0.0f);
     };
-    auto pct = [&](const char* id, const char* cap, float cur, float hi, float ChannelMix::*tf, float def) {
-        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(cur * 100 + 0.5f));
-        FloatCell(app, id, cap, cur, 0.0f, hi, hi / 64.0f, buf, [&, tf](float v) { SetChannelValue(app, ti, tf, v); }, false, def);
-    };
 
-    BlockBegin("LOW CUT");
-    freqCell("hpf", "FREQ", mt.eqHpfHz, 20.0f, 500.0f, &ChannelMix::eqHpfHz, true, TsDef().eqHpfHz);
-    ImGui::SameLine(0, 6);
+    const int e0 = lk::kEqSlot0;   // the order of the Launchkey's EQ knobs
+    Place(0, 0, e0);
+    freqCell("hpf", "LOW CUT", mt.eqHpfHz, 20.0f, 500.0f, &ChannelMix::eqHpfHz, true, TsDef().eqHpfHz);
+    Place(0, 1, e0 + 1);
+    gainCell("lg", "LOW", mt.eqLowDb, &ChannelMix::eqLowDb);
+    Place(0, 2, e0 + 2);
+    freqCell("lf", "LOW FRQ", mt.eqLowHz, 30.0f, 500.0f, &ChannelMix::eqLowHz, false, TsDef().eqLowHz);
+    Place(0, 3, e0 + 3);
+    gainCell("mg", "MID", mt.eqMidDb, &ChannelMix::eqMidDb);
+
+    Place(1, 0, e0 + 4);
+    freqCell("mf", "MID FRQ", mt.eqMidHz, 80.0f, 10000.0f, &ChannelMix::eqMidHz, false, TsDef().eqMidHz);
+    Place(1, 1, e0 + 5);
+    std::snprintf(buf, sizeof(buf), "%.1f", mt.eqMidQ);
+    FloatCell(app, "mq", "MID Q", std::log2(mt.eqMidQ), std::log2(0.3f), std::log2(6.0f), 1.0f / 12.0f, buf,
+              [&](float v) { SetChannelValue(app, ti, &ChannelMix::eqMidQ, std::exp2(v)); }, false, std::log2(TsDef().eqMidQ));
+    Place(1, 2, e0 + 6);
+    gainCell("hg", "HIGH", mt.eqHighDb, &ChannelMix::eqHighDb);
+    Place(1, 3, e0 + 7);
+    freqCell("hf", "HI FRQ", mt.eqHighHz, 1500.0f, 16000.0f, &ChannelMix::eqHighHz, false, TsDef().eqHighHz);
+
+    Place(2, 0);
     int sl = DiscreteCell("hps", "SLOPE", mt.eqHpfSlope >= 0.5f ? "24 dB" : "12 dB", !ep.HpfOn());
     if (sl != 0) { app.PushUndo(); setF(&ChannelMix::eqHpfSlope, mt.eqHpfSlope >= 0.5f ? 0.0f : 1.0f); }
-    BlockEnd(true);
-
-    BlockBegin("LOW SHELF");
-    gainCell("lg", mt.eqLowDb, &ChannelMix::eqLowDb);
-    ImGui::SameLine(0, 6);
-    freqCell("lf", "FREQ", mt.eqLowHz, 30.0f, 500.0f, &ChannelMix::eqLowHz, false, TsDef().eqLowHz);
-    BlockEnd(true);
-
-    BlockBegin("MID BELL");
-    gainCell("mg", mt.eqMidDb, &ChannelMix::eqMidDb);
-    ImGui::SameLine(0, 6);
-    freqCell("mf", "FREQ", mt.eqMidHz, 80.0f, 10000.0f, &ChannelMix::eqMidHz, false, TsDef().eqMidHz);
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%.1f", mt.eqMidQ);
-    FloatCell(app, "mq", "Q", std::log2(mt.eqMidQ), std::log2(0.3f), std::log2(6.0f), 1.0f / 12.0f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::eqMidQ, std::exp2(v)); }, false, std::log2(TsDef().eqMidQ));
-    BlockEnd(true);
-
-    BlockBegin("HIGH SHELF");
-    gainCell("hg", mt.eqHighDb, &ChannelMix::eqHighDb);
-    ImGui::SameLine(0, 6);
-    freqCell("hf", "FREQ", mt.eqHighHz, 1500.0f, 16000.0f, &ChannelMix::eqHighHz, false, TsDef().eqHighHz);
-    BlockEnd(false);
-    ImGui::NewLine();
-
-    BlockBegin("SENDS");
-    pct("rev", "REVERB", mt.reverbSend, 1.0f, &ChannelMix::reverbSend, TsDef().reverbSend);
-    ImGui::SameLine(0, 6);
-    pct("del", "DELAY", mt.delaySend, 1.0f, &ChannelMix::delaySend, TsDef().delaySend);
-    BlockEnd();
-
-    BlockBegin("STEREO");
-    pct("wid", "WIDTH", mt.width, 2.0f, &ChannelMix::width, TsDef().width);
-    ImGui::SameLine(0, 6);
-    pct("spr", "SPREAD", mt.spread, 1.0f, &ChannelMix::spread, TsDef().spread);
-    BlockEnd();
-
-    BlockBegin("INSERT FX");
-    pct("drv", "DRIVE", mt.insertDrive, 1.0f, &ChannelMix::insertDrive, TsDef().insertDrive);
-    ImGui::SameLine(0, 6);
+    if (ImGui::IsItemHovered()) Hint("SLOPE of LOW CUT: 24 dB cuts the lows more steeply than 12 dB.");
+    Place(2, 1);
     std::snprintf(buf, sizeof(buf), "%+d%%", static_cast<int>(std::lround(mt.insertEqTilt * 100)));
     FloatCell(app, "eq", "EQ TILT", mt.insertEqTilt, -1.0f, 1.0f, 2.0f / 64.0f, buf,
               [&](float v) { SetChannelValue(app, ti, &ChannelMix::insertEqTilt, v); }, false, TsDef().insertEqTilt);
-    ImGui::SameLine(0, 6);
-    pct("cho", "CHORUS", mt.insertChorus, 1.0f, &ChannelMix::insertChorus, TsDef().insertChorus);
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%.2f Hz", mt.autopanRate);
-    FloatCell(app, "apr", "PAN RATE", mt.autopanRate, 0.05f, 8.0f, 0.1f, buf,
-              [&](float v) { SetChannelValue(app, ti, &ChannelMix::autopanRate, v); }, false, TsDef().autopanRate);
-    ImGui::SameLine(0, 6);
-    pct("apd", "PAN DEPTH", mt.autopanDepth, 1.0f, &ChannelMix::autopanDepth, TsDef().autopanDepth);
-    BlockEnd(false);
-    ImGui::NewLine();
-    ImGui::EndGroup();
-    cellSize_.y = keepH;
+    if (ImGui::IsItemHovered()) Hint("EQ TILT: one knob from darker (left) to brighter (right).");
+    Place(2, 2);
+    const bool flatNow = mt.eqHpfHz <= 20.0f && mt.eqLowDb == 0.0f && mt.eqMidDb == 0.0f && mt.eqHighDb == 0.0f;
+    if (DiscreteCell("eqflat", "FLAT", "ALL 0") != 0 && !flatNow) {   // already flat: no empty undo steps
+        app.PushUndo();
+        setF(&ChannelMix::eqHpfHz, 20.0f);
+        setF(&ChannelMix::eqLowDb, 0.0f);
+        setF(&ChannelMix::eqMidDb, 0.0f);
+        setF(&ChannelMix::eqHighDb, 0.0f);
+    }
+    if (ImGui::IsItemHovered()) Hint("FLAT: every band of this instrument's EQ off (the frequencies stay where they are). %s",
+                                     ti >= kNumDrumTracks ? "Tip: a bass usually wants a 24 dB low cut at 30-40 Hz and a small dip around 200-300 Hz."
+                                                          : "Tip: cut the lows of hats / claps / perc (100-300 Hz) so only the kick and the bass own the bottom.");
+    BodyEnd(kTabEq);
 }
 
 // ===========================================================================
@@ -540,22 +655,8 @@ void ContextPanel::DrawKitBlock(AppState& app, int ti, float width) {
 
     // SAMPLE row: the default sample of this track (steps set to AUTO follow it)
     const DrumSlot slot = static_cast<DrumSlot>(t.slotIndex);
-    const int nVar = std::max(1, app.SceneKitVariantCount(scene, static_cast<int>(slot)));
-    int cur = -1; bool mixed = false;
-    for (const Step& st : t.steps) {
-        if (!st.active) continue;
-        const int ev = StepVariant(t, st);
-        if (cur < 0) cur = ev; else if (cur != ev) mixed = true;
-    }
-    if (cur < 0) cur = t.defaultVariant;
-    cur = std::clamp(cur, 0, nVar - 1);
-    auto pickVariant = [&](int nv) {
-        app.PushUndo();
-        for (Step& st : t.steps) st.variant = kAutoVariant;   // every step follows the track default again
-        t.defaultVariant = static_cast<uint8_t>(nv);
-        cur = nv; mixed = false;
-        app.SetStatus(TrackDisplayName(t) + " SAMPLE " + std::to_string(nv + 1) + " / " + std::to_string(nVar) + ": " + DrumVariantLabel(app, ti, nv, nVar));
-    };
+    int nVar = 1; bool mixed = false;
+    int cur = DrumVariantNow(app, ti, &nVar, &mixed);
     const std::shared_ptr<const SampleBuffer> buf = app.SceneKitVariantBuffer(scene, static_cast<int>(slot), cur);
     ImGui::Dummy(ImVec2(1, 2));
     SampleRowSpec ss;
@@ -572,7 +673,7 @@ void ContextPanel::DrawKitBlock(AppState& app, int ti, float width) {
     ss.hearHint = "Play this drum once, as it sounds here (TUNE, DECAY, START / LENGTH)";
     ss.noHearHint = slot == DrumSlot::Kick ? "This kit has no kick sample: the kick is the built-in KICK SYNTH." : "This kit has no sample for this drum.";
     const SampleRowHit sh = SampleRow(ss);
-    if (sh.step != 0 && nVar > 1) pickVariant(((cur + sh.step) % nVar + nVar) % nVar);
+    if (sh.step != 0 && nVar > 1) { cur = ((cur + sh.step) % nVar + nVar) % nVar; PickDrumVariant(app, ti, cur, nVar); }
     if (sh.hear && buf) HearDrum(app, t, buf);
     if (sh.open) app.OpenLibrary(AppState::LibTarget::Drum);   // C4b: the SAMPLES browser, on the samples of this drum in its kit
     {   // v44.52: the waveform of that sample, with the START / LENGTH of the SAMPLE knobs (the same card the sampler has)
@@ -584,6 +685,27 @@ void ContextPanel::DrawKitBlock(AppState& app, int ti, float width) {
         if (g.edit) { t.edit.start = g.start; t.edit.length = g.length; }
     }
     BlockEnd();
+}
+
+// The sample of a drum track that its steps play (`*mixed` = some steps choose their own), and how many the kit has.
+int ContextPanel::DrumVariantNow(AppState& app, int ti, int* count, bool* mixed) {
+    const Track& t = app.CurrentPattern().tracks[ti];
+    *count = std::max(1, app.SceneKitVariantCount(app.project.currentPattern, t.slotIndex));
+    int cur = -1; *mixed = false;
+    for (const Step& st : t.steps) {
+        if (!st.active) continue;
+        const int ev = StepVariant(t, st);
+        if (cur < 0) cur = ev; else if (cur != ev) *mixed = true;
+    }
+    return std::clamp(cur < 0 ? static_cast<int>(t.defaultVariant) : cur, 0, *count - 1);
+}
+
+void ContextPanel::PickDrumVariant(AppState& app, int ti, int v, int count) {
+    Track& t = app.CurrentPattern().tracks[ti];
+    app.PushUndo();
+    for (Step& st : t.steps) st.variant = kAutoVariant;   // every step follows the track default again
+    t.defaultVariant = static_cast<uint8_t>(v);
+    app.SetStatus(TrackDisplayName(t) + " SAMPLE " + std::to_string(v + 1) + " / " + std::to_string(count) + ": " + DrumVariantLabel(app, ti, v, count));
 }
 
 // C4b: the file name of variant `v` of a drum in the kit of the edited scene (kick.wav, kick_2.wav ...). The names are filled
@@ -625,84 +747,142 @@ void ContextPanel::DrawDrum(AppState& app, int ti) {
     DrawKitBlock(app, ti, 262.0f);
     DrawOutputBlock(app, ti);
 
-    // ---- right: tabs (same place, same size as the synth's) ----
-    static const char* kTabs[3] = {"VOICE", "CHANNEL", "AUTO"};   // C3 part 3: EQ + FX are one CHANNEL tab
-    const float availW = ImGui::GetContentRegionAvail().x;
     ImGui::BeginGroup();
-    for (int tb = 0; tb < 3; ++tb) {
-        if (tb > 0) ImGui::SameLine(0, 4);
-        if (ToggleButton(kTabs[tb], drumTab_ == tb, ImVec2(78.0f, 0), ToggleTab())) { drumTab_ = tb; selCell_ = 0; }
+    TabRow(app, ti);
+    switch (ActiveTab(app.CurrentPattern().tracks[ti])) {
+        case kTabFx: DrawFx(app, ti); break;
+        case kTabEq: DrawEqTab(app, ti); break;
+        case kTabAuto: DrawAuto(app, ti, ImGui::GetContentRegionAvail().x); break;
+        case kTabOsc: DrawDrumSample(app, ti); break;
+        case kTabEnv: DrawDrumEnv(app, ti); break;
+        default: DrawDrumVoice(app, ti); break;
     }
-    ImGui::Dummy(ImVec2(1, 2));
-    midilearn::SetPanelTab(kTabs[drumTab_]);   // MIDI LEARN: where a learned cell is brought up again
-    if (drumTab_ == 0) DrawDrumVoice(app, ti);
-    else if (drumTab_ == 1) DrawChannel(app, ti, availW);
-    else DrawAuto(app, ti, availW);
     ImGui::EndGroup();
-    ImGui::Dummy(ImVec2(1, 4));
+    ImGui::Dummy(ImVec2(1, 2));
 }
 
-void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
-    Pattern& pat = app.CurrentPattern();
-    Track& t = pat.tracks[ti];
-    char buf[24];
-    if (t.slotIndex == static_cast<int>(DrumSlot::Kick)) {   // v44.52: VOICE + SAMPLE + TUNE / LEVEL + KICK SYNTH in one row: the cells give a little width
-        const float avail = ImGui::GetContentRegionAvail().x;
-        cellSize_.x = std::clamp((avail - 4.0f * 27.0f - 6.0f * 13.0f) / 18.0f, 42.0f, 62.0f);   // 18 cells in 4 blocks (with KEY, format 21; KICK SYNTH has 9): all fit at 1440
-    }
+// The kick of the edited scene plays the built-in kick alone: there is no sample to shift or cut.
+static bool KickAlone(AppState& app, const Track& t) { return t.slotIndex == static_cast<int>(DrumSlot::Kick) && app.EditedKick().mode == 1; }
 
-    BlockBegin("VOICE");
+void ContextPanel::DrawDrumVoice(AppState& app, int ti) {
+    Track& t = app.CurrentPattern().tracks[ti];
+    const bool kick = t.slotIndex == static_cast<int>(DrumSlot::Kick);
+    char buf[24];
+    BodyBegin(2);
+    const ImVec2 sz = PictureBegin(), at = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(sz);
+    if (ImGui::IsItemHovered()) Hint("Where the drum stands against its own pitch: TUNE, KEY and FINE together, two octaves down to two octaves up.");
+    vis::DrawWell(ImGui::GetWindowDrawList(), at, ImVec2(at.x + sz.x, at.y + sz.y));
+    DrawPitchPicture(ImGui::GetWindowDrawList(), ImVec2(at.x + 6.0f, at.y + 6.0f), ImVec2(at.x + sz.x - 6.0f, at.y + sz.y - 6.0f),
+                     t.drumTune + (KickAlone(app, t) ? 0.0f : t.edit.keySemi + t.edit.fineCents * 0.01f));
+
+    Place(0, 0, 0);
     std::snprintf(buf, sizeof(buf), "%+.1f st", t.drumTune);
     FloatCell(app, "tune", "TUNE", t.drumTune, -24.0f, 24.0f, 0.5f, buf, [&](float v) { t.drumTune = v; }, false, 0.0f);
-    ImGui::SameLine(0, 6);
+    if (ImGui::IsItemHovered()) Hint("TUNE: the drum higher or lower, and with it shorter or longer, like a record. KEY keeps the length.");
+    const SampleKey key{&t.edit.keySemi, app.DrumShiftPendingFor(app.project.currentPattern, ti), KickAlone(app, t)};
+    Place(0, 1, 7);
+    SampleCell(app, kSmpKey, t.edit, [] {}, true, key);
+    Place(0, 2);
+    SampleCell(app, kSmpGain, t.edit, [] {}, true, key);
+    Place(0, 3, 3);
+    PanCell(app, ti, "vpan");
+    Place(1, 0);
+    SampleCell(app, kSmpFine, t.edit, [] {}, true, key);
+    if (kick) {
+        KickSynthSettings& ks = app.EditedKick();
+        Place(1, 1);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ks.level * 100 + 0.5f));
+        FloatCell(app, "klevel", "K.LEVEL", ks.level, 0.0f, 1.0f, 1.0f / 32.0f, buf, [&](float v) { ks.level = v; app.PushEditedKick(); }, ks.mode == 0, KickDef().level);
+        if (ImGui::IsItemHovered()) Hint("K.LEVEL: how loud the built-in kick is (SAMPLE tab: SOURCE = SYNTH or LAYER).");
+    }
+    BodyEnd(kTabVoice);
+}
+
+void ContextPanel::DrawDrumEnv(AppState& app, int ti) {
+    Track& t = app.CurrentPattern().tracks[ti];
+    char buf[24];
+    BodyBegin(1);
+    {   // up over ATTACK, then away over DECAY: a SynthPatch that carries only these two draws it
+        SynthPatch view;
+        view.attack = t.edit.attackMs / 1000.0f; view.decay = t.drumDecay * 0.4f; view.sustain = 0.0f; view.release = 0.0f;
+        DrawEnvelope(view, PictureBegin(), vis::kKnobMark[3]);
+        if (ImGui::IsItemHovered()) Hint("How the hit starts (ATTACK) and how long it rings (DECAY).");
+    }
+    Place(0, 0, 6);
+    SampleCell(app, kSmpAttack, t.edit, [] {}, true, SampleKey{});
+    Place(0, 1, 1);
     std::snprintf(buf, sizeof(buf), "%.2fx", t.drumDecay);
     FloatCell(app, "decay", "DECAY", t.drumDecay, 0.25f, 2.0f, 0.05f, buf, [&](float v) { t.drumDecay = v; }, false, 1.0f);
-    BlockEnd(true);
+    if (ImGui::IsItemHovered()) Hint("DECAY: how long the hit rings. 1.00x = as in the kit.");
+    BodyEnd(kTabEnv);
+}
 
-    DrawSampleEditBlocks(app, t.edit, [] {}, true, t.slotIndex == static_cast<int>(DrumSlot::Kick), false,   // v44.52: the same SAMPLE knobs as the sampler
-                         &t.edit.keySemi, app.DrumShiftPendingFor(app.project.currentPattern, ti),            // format 21: KEY, as on the sampler
-                         t.slotIndex == static_cast<int>(DrumSlot::Kick) && app.EditedKick().mode == 1);      // the built-in kick alone: no sample to shift
-    if (t.slotIndex == static_cast<int>(DrumSlot::Kick)) {
+void ContextPanel::DrawDrumSample(AppState& app, int ti) {
+    Track& t = app.CurrentPattern().tracks[ti];
+    const bool kick = t.slotIndex == static_cast<int>(DrumSlot::Kick);
+    char buf[24];
+    BodyBegin(kick ? 3 : 1);
+    int nVar = 1; bool mixed = false;
+    const int cur = DrumVariantNow(app, ti, &nVar, &mixed);
+    const std::shared_ptr<const SampleBuffer> smp = app.SceneKitVariantBuffer(app.project.currentPattern, t.slotIndex, cur);
+    const ImVec2 sz = PictureBegin();
+    DrawWaveCard(app, "##drumPic", smp ? smp->data.data() : nullptr, smp ? smp->frames() : 0, smp ? smp->channels : 1, smp ? smp->sampleRate : kSampleRate, t.edit,
+                 sz.x, sz.y, vis::kKnobMark[2], 0, kick ? "SYNTH KICK" : "NO SAMPLE", nullptr);
+
+    Place(0, 0);
+    if (!smp) std::snprintf(buf, sizeof(buf), "-"); else if (mixed) std::snprintf(buf, sizeof(buf), "MIXED"); else std::snprintf(buf, sizeof(buf), "%d / %d", cur + 1, nVar);
+    const int dv = DiscreteCell("dvar", "SAMPLE", buf, nVar < 2);
+    if (dv != 0 && nVar > 1) PickDrumVariant(app, ti, ((cur + (dv > 0 ? 1 : -1)) % nVar + nVar) % nVar, nVar);
+    if (ImGui::IsItemHovered()) Hint("SAMPLE: the next sample of this drum in its kit, the same as < > beside its name.");
+    const SampleKey none{};
+    Place(0, 1, 4);
+    SampleCell(app, kSmpStart, t.edit, [] {}, true, none);
+    Place(0, 2, 5);
+    SampleCell(app, kSmpLength, t.edit, [] {}, true, none);
+    Place(0, 3, lk::kMoreSlot0 + lk::kMoreSmpDir);
+    SampleCell(app, kSmpDirection, t.edit, [] {}, true, none);
+    if (kick) {
         // built-in kick synth (v44.5.4: of the edited scene): sine + pitch sweep + click, tuned to the project key
         KickSynthSettings& ks = app.EditedKick();
         auto push = [&] { app.PushEditedKick(); };
         auto setF = [&](float& field, float v) { field = v; push(); };
-        static const char* kModes[3] = {"SAMPLE", "SYNTH", "LAYER"};
-        BlockBegin("KICK SYNTH");
-        int ms = DiscreteCell("kmode", "SOURCE", kModes[std::clamp(ks.mode, 0, 2)]);
-        if (ms != 0) { app.PushUndo(); ks.mode = ((ks.mode + (ms > 0 ? 1 : -1)) % 3 + 3) % 3; push(); app.SetStatus(std::string("KICK SOURCE ") + kModes[ks.mode]); }
         const bool off = ks.mode == 0;
-        ImGui::SameLine(0, 6);
-        int kl = DiscreteCell("klock", "K.LOCK", ks.keyLock ? "ON" : "OFF", off);   // C5: short name, 11 pt
-        if (ImGui::IsItemHovered()) Hint("KEY LOCK: ON = the kick's PITCH follows the project key (its root note), OFF = PITCH is set by hand.");
-        if (kl != 0 && !off) { app.PushUndo(); ks.keyLock = !ks.keyLock; push(); }
-        ImGui::SameLine(0, 6);
+        Place(1, 0);
         if (ks.keyLock) std::snprintf(buf, sizeof(buf), "%s %.0f Hz", kKeyNames[std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1)], KickKeyFrequency(app.project.randomizerKeyRoot));
         else std::snprintf(buf, sizeof(buf), "%.0f Hz", ks.pitchHz);
         FloatCell(app, "kpitch", "PITCH", ks.pitchHz, 30.0f, 100.0f, 1.0f, buf, [&](float v) { setF(ks.pitchHz, v); }, off || ks.keyLock, KickDef().pitchHz);
-        ImGui::SameLine(0, 6);
+        if (ImGui::IsItemHovered()) Hint(off ? "PITCH of the built-in kick. SOURCE is SAMPLE now, so it is silent." : "PITCH of the built-in kick. K.LOCK takes it from the project key.");
+        Place(1, 1);
         std::snprintf(buf, sizeof(buf), "%.1fx", ks.sweep);
         FloatCell(app, "ksweep", "SWEEP", ks.sweep, 1.0f, 10.0f, 0.1f, buf, [&](float v) { setF(ks.sweep, v); }, off, KickDef().sweep);
-        ImGui::SameLine(0, 6);
+        Place(1, 2);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ks.click * 100 + 0.5f));
+        FloatCell(app, "kclick", "CLICK", ks.click, 0.0f, 1.0f, 1.0f / 32.0f, buf, [&](float v) { setF(ks.click, v); }, off, KickDef().click);
+        Place(1, 3);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ks.drive * 100 + 0.5f));
+        FloatCell(app, "kdrive", "K.DRIVE", ks.drive, 0.0f, 1.0f, 1.0f / 32.0f, buf, [&](float v) { setF(ks.drive, v); }, off, KickDef().drive);
+
+        static const char* kModes[3] = {"SAMPLE", "SYNTH", "LAYER"};
+        Place(2, 0);
+        int ms = DiscreteCell("kmode", "SOURCE", kModes[std::clamp(ks.mode, 0, 2)]);
+        if (ms != 0) { app.PushUndo(); ks.mode = ((ks.mode + (ms > 0 ? 1 : -1)) % 3 + 3) % 3; push(); app.SetStatus(std::string("KICK SOURCE ") + kModes[ks.mode]); }
+        if (ImGui::IsItemHovered()) Hint("SOURCE: SAMPLE = the kit's kick, SYNTH = the built-in kick, LAYER = both together.");
+        Place(2, 1);
+        int kl = DiscreteCell("klock", "K.LOCK", ks.keyLock ? "ON" : "OFF", off);   // C5: short name, 11 pt
+        if (ImGui::IsItemHovered()) Hint("KEY LOCK: ON = the kick's PITCH follows the project key (its root note), OFF = PITCH is set by hand.");
+        if (kl != 0 && !off) { app.PushUndo(); ks.keyLock = !ks.keyLock; push(); }
+        Place(2, 2);
         std::snprintf(buf, sizeof(buf), "%.0f ms", ks.sweepMs);
         FloatCell(app, "ksweept", "SW TIME", ks.sweepMs, 5.0f, 150.0f, 1.0f, buf, [&](float v) { setF(ks.sweepMs, v); }, off, KickDef().sweepMs);   // C5: short name, 11 pt
         if (ImGui::IsItemHovered()) Hint("SWEEP TIME: how long the kick's pitch takes to fall from the start to its note.");
-        ImGui::SameLine(0, 6);
+        Place(2, 3);
         std::snprintf(buf, sizeof(buf), "%.0f ms", ks.decayMs);
-        FloatCell(app, "kdecay", "LENGTH", ks.decayMs, 80.0f, 1200.0f, 10.0f, buf, [&](float v) { setF(ks.decayMs, v); }, off, KickDef().decayMs);
-        ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ks.click * 100 + 0.5f));
-        FloatCell(app, "kclick", "CLICK", ks.click, 0.0f, 1.0f, 1.0f / 32.0f, buf, [&](float v) { setF(ks.click, v); }, off, KickDef().click);
-        ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ks.drive * 100 + 0.5f));
-        FloatCell(app, "kdrive", "DRIVE", ks.drive, 0.0f, 1.0f, 1.0f / 32.0f, buf, [&](float v) { setF(ks.drive, v); }, off, KickDef().drive);
-        ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ks.level * 100 + 0.5f));
-        FloatCell(app, "klevel", "LEVEL", ks.level, 0.0f, 1.0f, 1.0f / 32.0f, buf, [&](float v) { setF(ks.level, v); }, off, KickDef().level);
-        BlockEnd(false);
+        FloatCell(app, "kdecay", "K.LEN", ks.decayMs, 80.0f, 1200.0f, 10.0f, buf, [&](float v) { setF(ks.decayMs, v); }, off, KickDef().decayMs);
+        if (ImGui::IsItemHovered()) Hint("K.LEN: how long the built-in kick rings.");
     }
+    BodyEnd(kTabOsc);
 }
-
 
 // ===========================================================================
 // SAMPLER (v44.50)
@@ -728,7 +908,7 @@ void ContextPanel::DrawSampleBlock(AppState& app, int ti, float width) {
     ss.canStep = n >= 2; ss.canHear = smp != nullptr;
     std::string nameHint;
     if (app.SampleMissing(sp.file)) nameHint = sp.file + " is not in the samples folder next to the project any more. Put it back there, or pick another sample.";
-    else nameHint = synthTgt ? "The sample this sound plays: a note plays it at its pitch (ROOT = unchanged). ENV + LFO, FILTER, EQ, FX and AUTO shape it like any synth sound. Click = the SAMPLES browser (this project, your library, Finder)."
+    else nameHint = synthTgt ? "The sample this sound plays: a note plays it at its pitch (ROOT = unchanged). VOICE, FX, LFO, ENV, EQ and AUTO shape it like any synth sound. Click = the SAMPLES browser (this project, your library, Finder)."
                              : "The sample this scene plays. Click = the SAMPLES browser (this project, your library, Finder). Drop a .wav or .aif on the window to add one.";
     ss.nameHint = nameHint.c_str();
     ss.stepHint = "< > = the neighbour sample of this project (samples/ beside it), at once and silently";
@@ -773,7 +953,7 @@ void ContextPanel::DrawSampleBlock(AppState& app, int ti, float width) {
         const char* msg = sp.file.empty() ? "CLICK TO CHOOSE A SAMPLE" : "FILE NOT FOUND - CLICK TO CHOOSE";
         WaveGesture g; g.lines = smp != nullptr; g.marks = marksMode;
         DrawWaveCard(app, "##smpWave", smp ? smp->data.data() : nullptr, smp ? smp->frames() : 0, smp ? smp->channels : 1, smp ? smp->sampleRate : kSampleRate, ed,
-                     width, synthTgt ? 40.0f : std::max(40.0f, cellSize_.y - 8.0f), TrackColor(ti), sp.mode == 1 ? sp.slices : 0, msg, &clicked,
+                     width, synthTgt ? std::clamp(ImGui::GetContentRegionAvail().y - 12.0f, 26.0f, 40.0f) : std::max(40.0f, cellSize_.y - 8.0f), TrackColor(ti), sp.mode == 1 ? sp.slices : 0, msg, &clicked,
                      marksMode ? sp.marks.data() : nullptr, marksMode ? sp.markCount : 0, &g);
         if (clicked) app.OpenLibrary(AppState::LibTarget::Sampler, -1, tgt);   // C4b: the same browser as the name (an empty card)
         if (g.begin) app.PushUndo();   // one Undo per drag
@@ -818,9 +998,11 @@ void ContextPanel::DrawWaveCard(AppState& app, const char* id, const float* data
     }
     const int ch = std::max(1, channels);
     const int cols = std::max(8, static_cast<int>(width) - 12);
-    if (wavePtr_ != data || waveFrames_ != frames || static_cast<int>(wavePeaks_.size()) != cols * 2) {   // once per sample (or per card width), not per frame
-        wavePtr_ = data; waveFrames_ = frames;
-        wavePeaks_.assign(static_cast<size_t>(cols) * 2, 0.0f);
+    WavePeaks& wp = wave_[gest ? 0 : 1];   // the card at the left and the picture of the SAMPLE tab have their own widths
+    std::vector<float>& wavePeaks = wp.peaks;
+    if (wp.ptr != data || wp.frames != frames || static_cast<int>(wavePeaks.size()) != cols * 2) {   // once per sample (or per card width), not per frame
+        wp.ptr = data; wp.frames = frames;
+        wavePeaks.assign(static_cast<size_t>(cols) * 2, 0.0f);
         for (int c = 0; c < cols; ++c) {
             const int f0 = static_cast<int>(static_cast<int64_t>(frames) * c / cols), f1 = std::max(f0 + 1, static_cast<int>(static_cast<int64_t>(frames) * (c + 1) / cols));
             float lo = 0.0f, hi = 0.0f;
@@ -830,7 +1012,7 @@ void ContextPanel::DrawWaveCard(AppState& app, const char* id, const float* data
                 v /= static_cast<float>(ch);
                 lo = std::min(lo, v); hi = std::max(hi, v);
             }
-            wavePeaks_[static_cast<size_t>(c) * 2] = lo; wavePeaks_[static_cast<size_t>(c) * 2 + 1] = hi;
+            wavePeaks[static_cast<size_t>(c) * 2] = lo; wavePeaks[static_cast<size_t>(c) * 2 + 1] = hi;
         }
     }
     const float x0 = p0.x + 6.0f, mid = (p0.y + p1.y) * 0.5f, amp = bh * 0.5f - 6.0f;
@@ -841,7 +1023,7 @@ void ContextPanel::DrawWaveCard(AppState& app, const char* id, const float* data
     for (int c = 0; c < cols; ++c) {
         const float x = x0 + static_cast<float>(c);
         const bool in = x >= sx && x <= ex;
-        dl->AddLine(ImVec2(x, mid - wavePeaks_[static_cast<size_t>(c) * 2 + 1] * amp), ImVec2(x, mid - wavePeaks_[static_cast<size_t>(c) * 2] * amp - 1.0f), in ? tc : ColorAlpha(tc, 70));
+        dl->AddLine(ImVec2(x, mid - wavePeaks[static_cast<size_t>(c) * 2 + 1] * amp), ImVec2(x, mid - wavePeaks[static_cast<size_t>(c) * 2] * amp - 1.0f), in ? tc : ColorAlpha(tc, 70));
     }
     if (slices > 1) {   // equal slices of the played part, numbered
         for (int i = 1; i < slices; ++i) {
@@ -916,52 +1098,53 @@ void ContextPanel::DrawWaveCard(AppState& app, const char* id, const float* data
     }
 }
 
-// v44.52: the knobs that edit a sample, identical on every instrument that plays one (drum tracks and the sampler).
-void ContextPanel::DrawSampleEditBlocks(AppState& app, SampleEdit& ed, const std::function<void()>& onChange, bool drum, bool lastSeparator, bool hideAttack,
-                                        int8_t* keySemi, bool keyPending, bool keyDim) {
+// v44.52: the knobs that edit a sample, identical on every instrument that plays one (drum tracks, the sampler, the SAMPLE engines).
+void ContextPanel::SampleCell(AppState& app, SampleKnob which, SampleEdit& ed, const std::function<void()>& onChange, bool drum, const SampleKey& key) {
     char buf[24];
-    (void)drum;
-    BlockBegin("SAMPLE");
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ed.start * 100 + 0.5f));
-    FloatCell(app, "sstart", "START", ed.start, 0.0f, 0.95f, 0.01f, buf, [&](float v) { ed.start = v; onChange(); }, false, SampleEdit{}.start);
-    if (ImGui::IsItemHovered()) Hint("Where in the sample the sound starts. Cut a silence or a pre-hit off the front.");
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ed.length * 100 + 0.5f));
-    FloatCell(app, "sdecay", "LENGTH", ed.length, 0.02f, 1.0f, 0.02f, buf, [&](float v) { ed.length = v; onChange(); }, false, SampleEdit{}.length);
-    if (ImGui::IsItemHovered()) Hint("How much of the sample, counted from START, plays before it fades out. 100% = to the end.");
-    if (!hideAttack) {
-        ImGui::SameLine(0, 6);
+    switch (which) {
+    case kSmpStart: {
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ed.start * 100 + 0.5f));
+        FloatCell(app, "sstart", "START", ed.start, 0.0f, 0.95f, 0.01f, buf, [&](float v) { ed.start = v; onChange(); }, false, SampleEdit{}.start);
+        if (ImGui::IsItemHovered()) Hint("Where in the sample the sound starts. Cut a silence or a pre-hit off the front.");
+    } break;
+    case kSmpLength: {
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(ed.length * 100 + 0.5f));
+        FloatCell(app, "sdecay", "LENGTH", ed.length, 0.02f, 1.0f, 0.02f, buf, [&](float v) { ed.length = v; onChange(); }, false, SampleEdit{}.length);
+        if (ImGui::IsItemHovered()) Hint("How much of the sample, counted from START, plays before it fades out. 100% = to the end.");
+    } break;
+    case kSmpAttack: {
         std::snprintf(buf, sizeof(buf), "%.0f ms", ed.attackMs);
         FloatCell(app, "sattack", "ATTACK", ed.attackMs, 0.0f, 200.0f, 1.0f, buf, [&](float v) { ed.attackMs = v; onChange(); }, false, SampleEdit{}.attackMs);
         if (ImGui::IsItemHovered()) Hint("A fade-in. 0 = the sample's own start (a tiny click guard on drums). Longer = a softer, swelling start.");
-    }
-    BlockEnd(true);
-
-    BlockBegin("TUNE / LEVEL");
-    if (keySemi) {   // Sample KEY: semitones that keep the speed (the SAMPLER, the SAMPLE engines and, format 21, the drum tracks)
-        if (*keySemi == 0) std::snprintf(buf, sizeof(buf), "0 st"); else std::snprintf(buf, sizeof(buf), "%+d st", static_cast<int>(*keySemi));
-        FloatCell(app, "skey", "KEY", static_cast<float>(*keySemi), -12.0f, 12.0f, 1.0f, buf, [&](float v) { *keySemi = static_cast<int8_t>(std::lround(v)); onChange(); }, keyDim, 0.0f, true);
+    } break;
+    case kSmpKey: {   // semitones that keep the speed
+        if (!key.semi) return;
+        if (*key.semi == 0) std::snprintf(buf, sizeof(buf), "0 st"); else std::snprintf(buf, sizeof(buf), "%+d st", static_cast<int>(*key.semi));
+        FloatCell(app, "skey", "KEY", static_cast<float>(*key.semi), -12.0f, 12.0f, 1.0f, buf, [&](float v) { *key.semi = static_cast<int8_t>(std::lround(v)); onChange(); }, key.dim, 0.0f, true);
         if (ImGui::IsItemHovered()) {
-            const char* what = drum ? "KEY: raises or lowers the drum sample in semitones while its length stays the same (TUNE in VOICE changes both, like a record). Option+click = 0."
+            const char* what = drum ? "KEY: raises or lowers the drum sample in semitones while its length stays the same (TUNE changes both, like a record). Option+click = 0."
                                     : "KEY: raises or lowers the sample in semitones while it keeps its speed and length (the loop stays on the beat). Option+click = 0.";
-            if (keyDim) Hint("%s\nNow: SOURCE is SYNTH, the built-in kick plays alone and has no sample to shift (LAYER shifts the sample part).", what);
-            else if (keyPending) Hint("%s\nNow: preparing the shifted sample; the one you heard plays until it is ready.", what);
+            if (key.dim) Hint("%s\nNow: SOURCE is SYNTH, the built-in kick plays alone and has no sample to shift (LAYER shifts the sample part).", what);
+            else if (key.pending) Hint("%s\nNow: preparing the shifted sample; the one you heard plays until it is ready.", what);
             else Hint("%s", what);
         }
-        ImGui::SameLine(0, 6);
+    } break;
+    case kSmpFine: {
+        std::snprintf(buf, sizeof(buf), "%+d ct", static_cast<int>(ed.fineCents));
+        FloatCell(app, "stune", "FINE", static_cast<float>(ed.fineCents), -100.0f, 100.0f, 1.0f, buf, [&](float v) { ed.fineCents = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
+        if (ImGui::IsItemHovered()) Hint("Fine tune in cents (100 = a semitone), on top of TUNE / ROOT.");
+    } break;
+    case kSmpGain: {
+        std::snprintf(buf, sizeof(buf), "%+d dB", static_cast<int>(ed.gainDb));
+        FloatCell(app, "sgain", "GAIN", static_cast<float>(ed.gainDb), -24.0f, 12.0f, 1.0f, buf, [&](float v) { ed.gainDb = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
+        if (ImGui::IsItemHovered()) Hint("Makes this sample quieter or louder before the track's VOLUME (a quiet recording, a hot one).");
+    } break;
+    case kSmpDirection: {
+        int rv = DiscreteCell("srev", "DIRECT.", ed.reverse ? "REV" : "FWD");   // C5: short values, 11 pt
+        if (rv != 0) { app.PushUndo(); ed.reverse = !ed.reverse; onChange(); }
+        if (ImGui::IsItemHovered()) Hint("DIRECTION: FWD = the sample plays forward, REV = backwards.");
+    } break;
     }
-    std::snprintf(buf, sizeof(buf), "%+d ct", static_cast<int>(ed.fineCents));
-    FloatCell(app, "stune", "FINE", static_cast<float>(ed.fineCents), -100.0f, 100.0f, 1.0f, buf, [&](float v) { ed.fineCents = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
-    if (ImGui::IsItemHovered()) Hint("Fine tune in cents (100 = a semitone), on top of TUNE / ROOT.");
-    ImGui::SameLine(0, 6);
-    std::snprintf(buf, sizeof(buf), "%+d dB", static_cast<int>(ed.gainDb));
-    FloatCell(app, "sgain", "GAIN", static_cast<float>(ed.gainDb), -24.0f, 12.0f, 1.0f, buf, [&](float v) { ed.gainDb = static_cast<int8_t>(std::lround(v)); onChange(); }, false, 0.0f);
-    if (ImGui::IsItemHovered()) Hint("Makes this sample quieter or louder before the track's VOLUME (a quiet recording, a hot one).");
-    ImGui::SameLine(0, 6);
-    int rv = DiscreteCell("srev", "DIRECT.", ed.reverse ? "REV" : "FWD");   // C5: short values, 11 pt
-    if (rv != 0) { app.PushUndo(); ed.reverse = !ed.reverse; onChange(); }
-    if (ImGui::IsItemHovered()) Hint("DIRECTION: FWD = the sample plays forward, REV = backwards.");
-    BlockEnd(lastSeparator);
 }
 
 void ContextPanel::DrawSampler(AppState& app, int ti) {
@@ -969,26 +1152,22 @@ void ContextPanel::DrawSampler(AppState& app, int ti) {
     DrawSampleBlock(app, ti, 262.0f);
     DrawOutputBlock(app, ti);
 
-    static const char* kTabs[5] = {"VOICE", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};   // the same tabs, in the same order, as a synth (OSC -> VOICE)
-    const float availW = ImGui::GetContentRegionAvail().x;
     ImGui::BeginGroup();
-    samplerTab_ = std::clamp(samplerTab_, 0, 4);
-    for (int tb = 0; tb < 5; ++tb) {
-        if (tb > 0) ImGui::SameLine(0, 4);
-        if (ToggleButton(kTabs[tb], samplerTab_ == tb, ImVec2(tb == 2 ? 96.0f : 78.0f, 0), ToggleTab())) { samplerTab_ = tb; selCell_ = 0; }
+    TabRow(app, ti);
+    switch (ActiveTab(app.CurrentPattern().tracks[ti])) {
+        case kTabFx: DrawFx(app, ti); break;
+        case kTabEq: DrawEqTab(app, ti); break;
+        case kTabAuto: DrawAuto(app, ti, ImGui::GetContentRegionAvail().x); break;
+        case kTabOsc: DrawSampleTab(app, ti); break;
+        case kTabEnv: DrawSamplerEnv(app, ti); break;
+        default: DrawSamplerFilter(app, ti); break;
     }
-    ImGui::Dummy(ImVec2(1, 2));
-    midilearn::SetPanelTab(kTabs[samplerTab_]);
-    if (samplerTab_ == 0) DrawSamplerVoice(app, ti);
-    else if (samplerTab_ == 1) DrawSamplerFilter(app, ti);
-    else if (samplerTab_ == 2) DrawSamplerEnvLfo(app, ti);
-    else if (samplerTab_ == 3) DrawChannel(app, ti, availW);
-    else DrawAuto(app, ti, availW);
     ImGui::EndGroup();
-    ImGui::Dummy(ImVec2(1, 4));
+    ImGui::Dummy(ImVec2(1, 2));
 }
 
-void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
+// SAMPLE / LFO: what is played and how it is cut, the same for the SAMPLER and for the SAMPLE engine of a synth / the chord.
+void ContextPanel::DrawSampleTab(AppState& app, int ti) {
     const int tgt = AppState::SampleTargetOfTrack(ti);   // v44.53: the same editor for the sampler track and for the SAMPLE engine of a synth / the chord
     if (tgt < -1) return;
     const bool synthTgt = tgt >= 0;
@@ -996,8 +1175,60 @@ void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
     char buf[24];
     auto push = [&] { app.PutSampleTarget(tgt, sp); };
 
-    BlockBegin("PLAY");
+    BodyBegin(4);
+    const bool haveFile = app.SampleFor(sp.file) != nullptr;
+    {   // the picture: the sample as it is cut; the LFO while a knob of its four is in hand
+        const ImVec2 sz = PictureBegin();
+        const float toolH = ImGui::GetFrameHeight() + (narrow_ ? 10.0f : 0.0f);   // the touch layout: under a finger
+        const float btnH = sp.mode == 1 ? toolH + 4.0f : 0.0f;   // SLICES: FIND HITS and LAY OUT under it
+        if (FourInHand() == 1) {
+            if (synthTgt) DrawLfoPreview(TrackPatch(app, ti), ImVec2(sz.x, sz.y - btnH)); else DrawLfoPreview(SamplerView(sp), ImVec2(sz.x, sz.y - btnH));
+        } else {
+            const SamplePtr smp = app.SampleFor(sp.file);
+            SampleEdit view; view.start = sp.start; view.length = sp.decay; view.reverse = sp.reverse;
+            DrawWaveCard(app, "##smpPic", smp ? smp->data.data() : nullptr, smp ? smp->frames() : 0, smp ? smp->channels : 1, smp ? smp->sampleRate : kSampleRate, view,
+                         sz.x, sz.y - btnH, vis::kKnobMark[2], sp.mode == 1 ? sp.slices : 0, "NO SAMPLE", nullptr,
+                         sp.mode == 1 && sp.slices == 0 ? sp.marks.data() : nullptr, sp.markCount);
+        }
+        if (btnH > 0.0f) {
+            const float bw = (sz.x - 6.0f) * 0.5f, by = body_.at.y + sz.y - toolH;
+            ImGui::SetCursorScreenPos(ImVec2(body_.at.x, by));
+            ImGui::BeginDisabled(!haveFile || sp.slices != 0);
+            if (ToolButton("FIND HITS", "c:sfind", ImVec2(bw, toolH))) { app.SetStatus(app.FindSliceHits(hitSens_, tgt)); sp = app.GetSampleTarget(tgt); }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(sp.slices != 0 ? "FIND HITS works when SLICES is HITS (now the sample is cut into equal parts)."
+                : "Finds the hits of the sample and puts a mark on each. It replaces the marks you have now (Undo brings them back). Then fine-tune on the waveform at the left: click = add a mark, right-click = remove the nearest one.");
+            ImGui::SetCursorScreenPos(ImVec2(body_.at.x + bw + 6.0f, by));
+            ImGui::BeginDisabled(!haveFile || tgt >= kNumSynthTracks);
+            if (ToolButton("LAY OUT", "c:slay", ImVec2(bw, toolH))) { app.SetStatus(app.LayoutSamplerSlices(tgt)); sp = app.GetSampleTarget(tgt); }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Writes the slice notes on the steps so that the whole loop plays through in order at the project tempo (each slice lasts as many steps as it does at this tempo). The track gets the loop's length. Undo brings the old steps back.");
+        }
+    }
+    SampleEdit ed;
+    ed.start = sp.start; ed.length = sp.decay; ed.attackMs = sp.attackMs; ed.fineCents = sp.tuneCents; ed.gainDb = sp.gainDb; ed.reverse = sp.reverse;
+    auto edited = [&] {
+        sp.start = ed.start; sp.decay = ed.length; sp.attackMs = ed.attackMs; sp.tuneCents = ed.fineCents; sp.gainDb = ed.gainDb; sp.reverse = ed.reverse;
+        push();
+    };
+    const SampleKey key{&sp.keySemi, app.ShiftPending(sp.file, sp.keySemi), false};   // KEY: the SAMPLER track and (format 21) the SAMPLE engines
+    Place(0, 0, synthTgt ? lk::kMoreSlot0 + lk::kMoreSmpStart : 4);
+    SampleCell(app, kSmpStart, ed, edited, false, key);
+    Place(0, 1, synthTgt ? lk::kMoreSlot0 + lk::kMoreSmpLength : 5);
+    SampleCell(app, kSmpLength, ed, edited, false, key);
+    Place(0, 2, lk::kMoreSlot0 + lk::kMoreSmpRoot);
     static const char* kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    const int rootMidi = sp.root;
+    std::snprintf(buf, sizeof(buf), "%s%d", kNoteNames[((rootMidi % 12) + 12) % 12], rootMidi / 12 - 1);
+    FloatCell(app, "sroot", "ROOT", static_cast<float>(sp.root), 24.0f, 96.0f, 1.0f, buf, [&](float v) { sp.root = static_cast<int8_t>(std::lround(v)); push(); }, sp.mode == 2, 60.0f);
+    if (ImGui::IsItemHovered()) Hint(sp.mode == 1 ? "The note of the first slice; the next notes up play the next slices."
+                                                  : "The note that plays the sample at its own pitch. A step on another note plays it higher or lower, like a keyboard.");
+    Place(0, 3, synthTgt ? -1 : 7);
+    SampleCell(app, kSmpKey, ed, edited, false, key);
+
+    if (synthTgt) DrawPatchLfo(app, ti, 1); else DrawSamplerLfo(app, sp, push, 1);
+
+    Place(2, 0, lk::kMoreSlot0 + lk::kMoreSmpMode);
     static const char* kModes[3] = {"ONE-SHOT", "SLICES", "LOOP"};
     int md = DiscreteCell("smode", "MODE", kModes[std::clamp<int>(sp.mode, 0, 2)]);
     if (md != 0) {
@@ -1009,39 +1240,21 @@ void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
                       : sp.mode == 1 ? "SAMPLER: SLICES - NOTE = SLICE NUMBER (ROOT = THE FIRST)" : "SAMPLER: LOOP - PLAYS WITH THE SCENE AT THE PROJECT TEMPO, STEPS ARE NOT USED");
     }
     if (ImGui::IsItemHovered()) Hint("ONE-SHOT: each step plays the sample, pitched by its note.\nSLICES: the sample is cut into equal parts, the step's note picks the part (ROOT = the first).\nLOOP: the sample plays by itself with the scene, fitted to whole bars of the project tempo. Steps are not used.");
-    ImGui::SameLine(0, 6);
-    const int rootMidi = sp.root;
-    std::snprintf(buf, sizeof(buf), "%s%d", kNoteNames[((rootMidi % 12) + 12) % 12], rootMidi / 12 - 1);
-    FloatCell(app, "sroot", "ROOT", static_cast<float>(sp.root), 24.0f, 96.0f, 1.0f, buf, [&](float v) { sp.root = static_cast<int8_t>(std::lround(v)); push(); }, sp.mode == 2, 60.0f);
-    if (ImGui::IsItemHovered()) Hint(sp.mode == 1 ? "The note of the first slice; the next notes up play the next slices."
-                                                  : "The note that plays the sample at its own pitch. A step on another note plays it higher or lower, like a keyboard.");
     if (sp.mode == 1) {
-        ImGui::SameLine(0, 6);
         static const int kSl[5] = {4, 8, 16, 32, 0};   // 0 = HITS: the parts run between marks found in the sample
         int cur = 1; for (int i = 0; i < 5; ++i) if (kSl[i] == sp.slices) cur = i;
         if (kSl[cur] == 0) std::snprintf(buf, sizeof(buf), "HITS %d", static_cast<int>(sp.markCount)); else std::snprintf(buf, sizeof(buf), "%d", kSl[cur]);
+        Place(2, 1);
         int sd = DiscreteCell("sslices", "SLICES", buf);
         if (sd != 0) { app.PushUndo(); sp.slices = static_cast<uint8_t>(kSl[((cur + (sd > 0 ? 1 : -1)) % 5 + 5) % 5]); push(); if (sp.slices == 0 && sp.markCount == 0) { app.SetStatus(app.FindSliceHits(hitSens_, tgt)); sp = app.GetSampleTarget(tgt); } }
-        if (ImGui::IsItemHovered()) Hint("Cuts the part that plays (START / LENGTH) into this many equal slices, or HITS: slices that start where the sample has a hit (found by FIND, corrected by hand on the waveform). Slice 1 is played by ROOT, slice 2 by ROOT + 1 ...");
-        if (sp.slices == 0) {
-            ImGui::SameLine(0, 6);
-            int fd = DiscreteCell("sfind", "FIND", "> HITS", !app.SampleFor(sp.file));
-            if (fd != 0) { app.SetStatus(app.FindSliceHits(hitSens_, tgt)); sp = app.GetSampleTarget(tgt); }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Finds the hits of the sample and puts a mark on each. It replaces the marks you have now (Undo brings them back). Then fine-tune on the waveform: click = add a mark, right-click = remove the nearest one.");
-            ImGui::SameLine(0, 6);
-            std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(hitSens_ * 100 + 0.5f));
-            FloatCell(app, "ssens", "SENS", hitSens_, 0.0f, 1.0f, 0.05f, buf, [&](float v) { hitSens_ = v; }, false, 0.5f);
-            if (ImGui::IsItemHovered()) Hint("How soft a hit may be and still get a mark. Higher finds more (also ghost notes), lower only the loud hits. Press FIND to search again.");
-        }
-    }
-    if (sp.mode == 1) {
-        ImGui::SameLine(0, 6);
-        int lay = DiscreteCell("slay", "LAY OUT", "> STEPS", !app.SampleFor(sp.file) || tgt >= kNumSynthTracks);
-        if (lay != 0) { app.SetStatus(app.LayoutSamplerSlices(tgt)); sp = app.GetSampleTarget(tgt); }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("Writes the slice notes on the steps so that the whole loop plays through in order at the project tempo (each slice lasts as many steps as it does at this tempo). The track gets the loop's length. Undo brings the old steps back.");
+        if (ImGui::IsItemHovered()) Hint("Cuts the part that plays (START / LENGTH) into this many equal slices, or HITS: slices that start where the sample has a hit (found by FIND HITS, corrected by hand on the waveform). Slice 1 is played by ROOT, slice 2 by ROOT + 1 ...");
+        Place(2, 2);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(hitSens_ * 100 + 0.5f));
+        FloatCell(app, "ssens", "SENS", hitSens_, 0.0f, 1.0f, 0.05f, buf, [&](float v) { hitSens_ = v; }, sp.slices != 0, 0.5f);
+        if (ImGui::IsItemHovered()) Hint("How soft a hit may be and still get a mark (SLICES on HITS). Higher finds more (also ghost notes), lower only the loud hits. Press FIND HITS to search again.");
     }
     if (sp.mode != 0) {
-        ImGui::SameLine(0, 6);
+        Place(2, 3);
         static const int kBars[6] = {-1, 0, 1, 2, 4, 8};   // -1 = off (native speed), 0 = auto
         int cur = 0; for (int i = 0; i < 6; ++i) if (kBars[i] == sp.fitBars) cur = i;
         if (sp.fitBars > 8) cur = 5;
@@ -1060,26 +1273,22 @@ void ContextPanel::DrawSamplerVoice(AppState& app, int ti) {
             Hint("How many bars the played part lasts at the project tempo. The sample is sped up or slowed down (its pitch follows: no time-stretch) to fit.\nAUTO reads a tempo from the file name (\"170 bpm\"), otherwise picks the nearest of 1 / 2 / 4 / 8 / 16 bars. OFF = the sample's own speed.\nSLICES: each slice lasts (bars x 4 x steps per beat / slices) steps - put the notes that far apart.%s", now.c_str());
         }
     }
-    BlockEnd(true);
-
-    SampleEdit ed;
-    ed.start = sp.start; ed.length = sp.decay; ed.attackMs = sp.attackMs; ed.fineCents = sp.tuneCents; ed.gainDb = sp.gainDb; ed.reverse = sp.reverse;
-    DrawSampleEditBlocks(app, ed, [&] {
-        sp.start = ed.start; sp.decay = ed.length; sp.attackMs = ed.attackMs; sp.tuneCents = ed.fineCents; sp.gainDb = ed.gainDb; sp.reverse = ed.reverse;
-        push();
-    }, false, !synthTgt, true,   // ATTACK is on the ENV + LFO tab (the sampler's own, or a synth's envelope)
-       &sp.keySemi, app.ShiftPending(sp.file, sp.keySemi));   // KEY: the SAMPLER track and (format 21) the SAMPLE engines
-    if (synthTgt) return;
-
-    BlockBegin("VOICES");
+    Place(3, 0);
+    SampleCell(app, kSmpFine, ed, edited, false, key);
+    Place(3, 1);
+    SampleCell(app, kSmpGain, ed, edited, false, key);
+    Place(3, 2, lk::kMoreSlot0 + lk::kMoreSmpDir);
+    SampleCell(app, kSmpDirection, ed, edited, false, key);
+    if (synthTgt) { BodyEnd(kTabOsc); return; }   // a synth has its own voices
+    Place(3, 3);
     int pv = DiscreteCell("spoly", "VOICES", sp.poly ? "POLY" : "MONO", sp.mode != 0);
     if (pv != 0 && sp.mode == 0) { app.PushUndo(); sp.poly = !sp.poly; push(); app.SetStatus(sp.poly ? "SAMPLER: HITS RING OVER EACH OTHER (4 VOICES)" : "SAMPLER: A NEW HIT CUTS THE PREVIOUS ONE"); }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("MONO: a new hit cuts the previous one (a short, clean cut). POLY: up to four hits ring together. Only for ONE-SHOT.");
-    BlockEnd(false);
+    BodyEnd(kTabOsc);
 }
 
 
-// ---- the sampler's FILTER tab (format 15): the cells of a synth's FILTER, plus HIGH 12 ----
+// ---- the sampler's VOICE tab (format 15): the filter cells of a synth, plus HIGH 12 ----
 namespace {
 float CutoffNorm(float hz) { return std::clamp(std::log(std::max(20.0f, hz) / 20.0f) / std::log(1000.0f), 0.0f, 1.0f); }   // 20 Hz .. 20 kHz, even per octave
 float CutoffFromNorm(float n) { return n >= 0.999f ? kSamplerFilterOpenHz : std::clamp(20.0f * std::pow(1000.0f, n), 20.0f, kSamplerFilterOpenHz); }
@@ -1107,18 +1316,30 @@ void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
     auto push = [&] { app.PutSampleTarget(-1, sp); };
     const bool hp = sp.filterType == 3;
     char buf[24];
-    cellSize_.x = 62.0f;
-    BlockBegin("FILTER");
+    BodyBegin(2);
+    const viz::NoteClock note = sp.mode != 2 && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
+                                                                    : viz::NoteClock{};   // a LOOP has no notes to follow
+    DrawSamplerFilterCurve(sp, PictureBegin(), vis::kKnobMark[0], note);
+    if (ImGui::IsItemHovered()) Hint("The sound after the filter: low frequencies on the left, high on the right. With ENV AMT the coloured curve and the dot show where it is now; grey = where the knobs stand.");
+    Place(0, 0, 0);
     CutoffText(buf, sizeof(buf), sp.cutoffHz, hp);
     FloatCell(app, "sfcut", "CUTOFF", CutoffNorm(sp.cutoffHz), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.cutoffHz = CutoffFromNorm(v); push(); }, false, hp ? 0.0f : 1.0f);
     if (ImGui::IsItemHovered()) Hint(hp ? "Where the high-pass starts: everything below it is cut. All the way down = OFF (the sample passes untouched)."
                                        : "Where the filter starts to cut the highs. All the way up = OPEN (the sample passes untouched).");
-    ImGui::SameLine(0, 6);
+    Place(0, 1, 1);
     std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.resonance * 100.0f + 0.5f));
     FloatCell(app, "sfres", "RESO", sp.resonance, 0.0f, 0.99f, 0.02f, buf, [&](float v) { sp.resonance = v; push(); }, false, 0.0f);
     if (ImGui::IsItemHovered()) Hint("A peak at the cutoff: the higher, the more it sings (at the top it whistles by itself).");
-    ImGui::SameLine(0, 6);
-    int td = DiscreteCell("sftype", "TYPE", SamplerFilterTypeName(sp.filterType));
+    Place(0, 2, lk::kLfoXSlot0 + 5);
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.filterEnv * 100.0f + 0.5f));
+    FloatCell(app, "sfenv", "ENV AMT", sp.filterEnv, 0.0f, 1.0f, 0.05f, buf, [&](float v) { sp.filterEnv = v; push(); }, false, 0.0f);
+    if (ImGui::IsItemHovered()) Hint("How far each hit opens the filter (100% = five times the cutoff) before it closes again over FLT DEC. On a LOOP every pass opens it.");
+    Place(0, 3, lk::kMoreSlot0 + lk::kMoreFltDecay);
+    TimeText(buf, sizeof(buf), sp.filterDecay);
+    FloatCell(app, "sfdec", "FLT DEC", sp.filterDecay, 0.01f, 2.0f, 0.02f, buf, [&](float v) { sp.filterDecay = v; push(); }, false, 0.2f);
+    if (ImGui::IsItemHovered()) Hint("How fast the filter closes again after a hit (with ENV AMT above 0).");
+    Place(1, 0);
+    int td = DiscreteCell("sftype", "FILTER", SamplerFilterTypeName(sp.filterType));
     if (td != 0) {
         app.PushUndo();
         const bool wasHp = hp;
@@ -1131,89 +1352,74 @@ void ContextPanel::DrawSamplerFilter(AppState& app, int ti) {
         app.SetStatus(std::string("SAMPLER FILTER: ") + SamplerFilterTypeName(sp.filterType));
     }
     if (ImGui::IsItemHovered()) Hint("LOW 12: a soft low-pass. LOW 24: steeper, darker. ACID: the 303-style filter. HIGH 12: a high-pass, takes the lows out (a loop, a vocal).");
-    ImGui::SameLine(0, 6);
+    Place(1, 1);
     std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.keytrack * 100.0f + 0.5f));
     FloatCell(app, "sfkey", "KEYTRK", sp.keytrack, 0.0f, 1.0f, 0.05f, buf, [&](float v) { sp.keytrack = v; push(); }, false, 0.0f);
     if (ImGui::IsItemHovered()) Hint("Notes above ROOT open the filter further (100% = it follows the note exactly), notes below close it.");
-    BlockEnd(true);
-
-    BlockBegin("ON EVERY HIT");
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.filterEnv * 100.0f + 0.5f));
-    FloatCell(app, "sfenv", "ENV AMT", sp.filterEnv, 0.0f, 1.0f, 0.05f, buf, [&](float v) { sp.filterEnv = v; push(); }, false, 0.0f);
-    if (ImGui::IsItemHovered()) Hint("How far each hit opens the filter (100% = five times the cutoff) before it closes again over F.DECAY. On a LOOP every pass opens it.");
-    ImGui::SameLine(0, 6);
-    TimeText(buf, sizeof(buf), sp.filterDecay);
-    FloatCell(app, "sfdec", "F.DECAY", sp.filterDecay, 0.01f, 2.0f, 0.02f, buf, [&](float v) { sp.filterDecay = v; push(); }, false, 0.2f);
-    if (ImGui::IsItemHovered()) Hint("How fast the filter closes again after a hit (with ENV AMT above 0).");
-    ImGui::SameLine(0, 8);
-    const viz::NoteClock note = sp.mode != 2 && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
-                                                                    : viz::NoteClock{};   // a LOOP has no notes to follow
-    DrawSamplerFilterCurve(sp, ImVec2(150.0f, cellSize_.y > 10.0f ? cellSize_.y : 44.0f), TrackColor(kSamplerTrackIndex), note);
-    if (ImGui::IsItemHovered()) Hint("The sound after the filter: low frequencies on the left, high on the right. With ENV AMT the coloured curve and the dot show where it is now; grey = where the knobs stand.");
-    BlockEnd(false);
-    WindowHint("FILTER: CUTOFF / RESO shape the tone. ENV AMT + F.DECAY open the filter on every hit. KEYTRK: higher notes brighter. AUTO draws CUTOFF / RESO.");   // C5: info line
+    BodyEnd(kTabVoice);
+    WindowHint("FILTER: CUTOFF / RESO shape the tone. ENV AMT + FLT DEC open the filter on every hit. KEYTRK: higher notes brighter. AUTO draws CUTOFF / RESO.");   // C5: info line
 }
 
-void ContextPanel::DrawSamplerEnvLfo(AppState& app, int ti) {
+// The pictures of the ENV and the LFO are the synths' own: a SynthPatch that carries only the sampler's values.
+SynthPatch ContextPanel::SamplerView(const SamplerPatch& sp) {
+    SynthPatch view;
+    view.attack = sp.attackMs / 1000.0f; view.decay = sp.envDecay; view.sustain = sp.sustain; view.release = sp.ReleaseIsEnd() ? 2.0f : sp.release;
+    view.lfoTarget = sp.lfoTarget == 1 ? LfoTarget::Cutoff : sp.lfoTarget == 2 ? LfoTarget::Pitch : sp.lfoTarget == 3 ? LfoTarget::Volume : LfoTarget::Off;
+    view.lfoRateHz = sp.lfoRate; view.lfoDepth = sp.lfoDepth; view.lfoShape = static_cast<Waveform>(std::clamp<int>(sp.lfoShape, 0, 3));
+    return view;
+}
+
+void ContextPanel::DrawSamplerEnv(AppState& app, int ti) {
     SamplerPatch sp = app.GetSampleTarget(-1);
     auto push = [&] { app.PutSampleTarget(-1, sp); };
     const bool loop = sp.mode == 2;
     char buf[24];
-    cellSize_.x = 62.0f;
-    const float previewH = cellSize_.y > 10.0f ? cellSize_.y : 44.0f;
-    {   // the pictures are the synths' own: a SynthPatch that carries only these values
-        SynthPatch view;
-        view.attack = sp.attackMs / 1000.0f; view.decay = sp.envDecay; view.sustain = sp.sustain; view.release = sp.ReleaseIsEnd() ? 2.0f : sp.release;
-        view.lfoTarget = sp.lfoTarget == 1 ? LfoTarget::Cutoff : sp.lfoTarget == 2 ? LfoTarget::Pitch : sp.lfoTarget == 3 ? LfoTarget::Volume : LfoTarget::Off;
-        view.lfoRateHz = sp.lfoRate; view.lfoDepth = sp.lfoDepth; view.lfoShape = static_cast<Waveform>(std::clamp<int>(sp.lfoShape, 0, 3));
-        BlockBegin("ENVELOPE");
-        const viz::NoteClock note = !loop && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
-                                                                 : viz::NoteClock{};
-        DrawEnvelope(view, ImVec2(96.0f, previewH), loop ? vis::kLineHi : vis::kAccent, note.on, note.since, note.gate);
-        if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: only ATTACK fades it in, the rest of the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
-                                              : "The level of each hit: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE.");
-        ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%.0f ms", static_cast<double>(sp.attackMs));
-        FloatCell(app, "seatk", "ATTACK", TimeNorm(sp.attackMs, 2000.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.attackMs = std::round(TimeFromNorm(v, 0.0f, 2000.0f)); push(); }, false, TimeNorm(SamplerPatch{}.attackMs, 2000.0f));
-        if (ImGui::IsItemHovered()) Hint("A fade-in at the start of each hit (a LOOP: when it starts). 0 = the sample's own start; longer = a softer, swelling start (up to 2 s).");
-        ImGui::SameLine(0, 6);
-        TimeText(buf, sizeof(buf), sp.envDecay);
-        FloatCell(app, "sedec", "DECAY", TimeNorm(sp.envDecay, 4.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.envDecay = TimeFromNorm(v, 0.005f, 4.0f); push(); }, loop || sp.sustain >= 1.0f, TimeNorm(0.3f, 4.0f));
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the hit falls from the top to SUSTAIN. Nothing to fall with SUSTAIN at 100%.");
-        ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.sustain * 100.0f + 0.5f));
-        FloatCell(app, "sesus", "SUSTAIN", sp.sustain, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.sustain = v; push(); }, loop, 1.0f);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The level the hit holds while the step lasts (draw a longer step = a longer note). 100% = the sample at full level.");
-        ImGui::SameLine(0, 6);
-        if (sp.ReleaseIsEnd()) std::snprintf(buf, sizeof(buf), "END"); else TimeText(buf, sizeof(buf), sp.release);
-        FloatCell(app, "serel", "RELEASE", TimeNorm(sp.release, kSamplerReleaseEnd), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.release = v >= 0.999f ? kSamplerReleaseEnd : TimeFromNorm(v, 0.005f, kSamplerReleaseEnd * 0.98f); push(); }, loop, 1.0f);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the hit fades out when its step ends. All the way up = END: the step's length is not used, the sample plays to its end (as before).");
-        BlockEnd(true);
-
-        BlockBegin("LFO");
-        DrawLfoPreview(view, ImVec2(80.0f, previewH));
-        if (ImGui::IsItemHovered()) Hint("The LFO: a slow wave that moves the CUTOFF, the PITCH or the VOLUME of the sampler (a LOOP: CUTOFF and VOLUME, its pitch stays on the beat).");
-        ImGui::SameLine(0, 6);
-        int lt = DiscreteCell("sltgt", "TARGET", SamplerLfoTargetName(sp.lfoTarget));
-        if (lt != 0) { app.PushUndo(); sp.lfoTarget = static_cast<uint8_t>(((sp.lfoTarget + (lt > 0 ? 1 : -1)) % kNumSamplerLfoTargets + kNumSamplerLfoTargets) % kNumSamplerLfoTargets); push(); app.SetStatus(std::string("SAMPLER LFO: ") + SamplerLfoTargetName(sp.lfoTarget)); }
-        if (ImGui::IsItemHovered()) Hint("What the LFO moves: OFF, CUTOFF (the filter, +-3 octaves at full depth), PITCH (+-1 octave), VOLUME.");
-        const bool lfoOff = sp.lfoTarget == 0;
-        ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), sp.lfoRate < 1.0f ? "%.2f Hz" : "%.1f Hz", static_cast<double>(sp.lfoRate));
-        const float rateNorm = std::log(sp.lfoRate / 0.05f) / std::log(400.0f);
-        FloatCell(app, "slrate", "RATE", rateNorm, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.lfoRate = std::clamp(0.05f * std::pow(400.0f, v), 0.05f, 20.0f); push(); }, lfoOff, std::log(2.0f / 0.05f) / std::log(400.0f));
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the LFO moves: 0.05 Hz (one wave in 20 s) to 20 Hz.");
-        ImGui::SameLine(0, 6);
-        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.lfoDepth * 100.0f + 0.5f));
-        FloatCell(app, "sldep", "DEPTH", sp.lfoDepth, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.lfoDepth = v; push(); }, lfoOff, 0.3f);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How far the LFO moves its target.");
-        ImGui::SameLine(0, 6);
-        int ls = DiscreteCell("slshape", "SHAPE", SamplerLfoShapeName(sp.lfoShape), lfoOff);
-        if (ls != 0) { app.PushUndo(); sp.lfoShape = static_cast<uint8_t>(((sp.lfoShape + (ls > 0 ? 1 : -1)) % kNumSamplerLfoShapes + kNumSamplerLfoShapes) % kNumSamplerLfoShapes); push(); }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The shape of the wave: SINE, TRI(angle), SAW, SQUARE.");
-        BlockEnd(false);
-    }
+    BodyBegin(1);
+    const viz::NoteClock note = !loop && app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
+                                                             : viz::NoteClock{};
+    DrawEnvelope(SamplerView(sp), PictureBegin(), loop ? vis::kLineHi : vis::kKnobMark[3], note.on, note.since, note.gate);
+    if (ImGui::IsItemHovered()) Hint(loop ? "A LOOP keeps playing with the scene: only ATTACK fades it in, the rest of the ENV does not shape it (the LFO moves its CUTOFF and VOLUME)."
+                                          : "The level of each hit: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE.");
+    Place(0, 0, 6);
+    std::snprintf(buf, sizeof(buf), "%.0f ms", static_cast<double>(sp.attackMs));
+    FloatCell(app, "seatk", "ATTACK", TimeNorm(sp.attackMs, 2000.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.attackMs = std::round(TimeFromNorm(v, 0.0f, 2000.0f)); push(); }, false, TimeNorm(SamplerPatch{}.attackMs, 2000.0f));
+    if (ImGui::IsItemHovered()) Hint("A fade-in at the start of each hit (a LOOP: when it starts). 0 = the sample's own start; longer = a softer, swelling start (up to 2 s).");
+    Place(0, 1, lk::kLfoXSlot0 + 2);
+    TimeText(buf, sizeof(buf), sp.envDecay);
+    FloatCell(app, "sedec", "DECAY", TimeNorm(sp.envDecay, 4.0f), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.envDecay = TimeFromNorm(v, 0.005f, 4.0f); push(); }, loop || sp.sustain >= 1.0f, TimeNorm(0.3f, 4.0f));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the hit falls from the top to SUSTAIN. Nothing to fall with SUSTAIN at 100%.");
+    Place(0, 2, lk::kLfoXSlot0 + 3);
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.sustain * 100.0f + 0.5f));
+    FloatCell(app, "sesus", "SUSTAIN", sp.sustain, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.sustain = v; push(); }, loop, 1.0f);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The level the hit holds while the step lasts (draw a longer step = a longer note). 100% = the sample at full level.");
+    Place(0, 3, lk::kLfoXSlot0 + 4);
+    if (sp.ReleaseIsEnd()) std::snprintf(buf, sizeof(buf), "END"); else TimeText(buf, sizeof(buf), sp.release);
+    FloatCell(app, "serel", "RELEASE", TimeNorm(sp.release, kSamplerReleaseEnd), 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.release = v >= 0.999f ? kSamplerReleaseEnd : TimeFromNorm(v, 0.005f, kSamplerReleaseEnd * 0.98f); push(); }, loop, 1.0f);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the hit fades out when its step ends. All the way up = END: the step's length is not used, the sample plays to its end (as before).");
+    BodyEnd(kTabEnv);
     WindowHint(loop ? "LOOP: the sample plays by itself: ATTACK fades it in, DECAY / SUSTAIN / RELEASE are not used. The LFO moves its CUTOFF and VOLUME." : "The step's length is how long a hit holds (SUSTAIN), then RELEASE. RELEASE at END = the whole sample, whatever the step's length.");
+}
+
+void ContextPanel::DrawSamplerLfo(AppState& app, SamplerPatch& sp, const std::function<void()>& push, int four) {
+    char buf[24];
+    Place(four, 0, lk::kLfoXSlot0 + 1);
+    int lt = DiscreteCell("sltgt", "LFO TO", SamplerLfoTargetName(sp.lfoTarget));
+    if (lt != 0) { app.PushUndo(); sp.lfoTarget = static_cast<uint8_t>(((sp.lfoTarget + (lt > 0 ? 1 : -1)) % kNumSamplerLfoTargets + kNumSamplerLfoTargets) % kNumSamplerLfoTargets); push(); app.SetStatus(std::string("SAMPLER LFO: ") + SamplerLfoTargetName(sp.lfoTarget)); }
+    if (ImGui::IsItemHovered()) Hint("What the LFO moves: OFF, CUTOFF (the filter, +-3 octaves at full depth), PITCH (+-1 octave), VOLUME.");
+    const bool lfoOff = sp.lfoTarget == 0;
+    Place(four, 1, lk::kLfoXSlot0);
+    int ls = DiscreteCell("slshape", "SHAPE", SamplerLfoShapeName(sp.lfoShape), lfoOff);
+    if (ls != 0) { app.PushUndo(); sp.lfoShape = static_cast<uint8_t>(((sp.lfoShape + (ls > 0 ? 1 : -1)) % kNumSamplerLfoShapes + kNumSamplerLfoShapes) % kNumSamplerLfoShapes); push(); }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("The shape of the wave: SINE, TRI(angle), SAW, SQUARE.");
+    Place(four, 2, lk::kLfoSlot0);
+    std::snprintf(buf, sizeof(buf), sp.lfoRate < 1.0f ? "%.2f Hz" : "%.1f Hz", static_cast<double>(sp.lfoRate));
+    const float rateNorm = std::log(sp.lfoRate / 0.05f) / std::log(400.0f);
+    FloatCell(app, "slrate", "RATE", rateNorm, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.lfoRate = std::clamp(0.05f * std::pow(400.0f, v), 0.05f, 20.0f); push(); }, lfoOff, std::log(2.0f / 0.05f) / std::log(400.0f));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How fast the LFO moves: 0.05 Hz (one wave in 20 s) to 20 Hz.");
+    Place(four, 3, lk::kLfoSlot0 + 1);
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(sp.lfoDepth * 100.0f + 0.5f));
+    FloatCell(app, "sldep", "DEPTH", sp.lfoDepth, 0.0f, 1.0f, 0.01f, buf, [&](float v) { sp.lfoDepth = v; push(); }, lfoOff, 0.3f);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("How far the LFO moves its target.");
 }
 
 // ===========================================================================
@@ -1310,118 +1516,134 @@ void ContextPanel::DrawPresetBlock(AppState& app, int ti, float width) {
     if (sampleEng) dl->AddText(ImVec2(p0.x + 70 + ImGui::CalcTextSize("SAMPLE").x + 10.0f, p0.y + (bh - ImGui::GetTextLineHeight()) * 0.5f), vis::kTextDim, sub);
     else dl->AddText(ImVec2(p0.x + 70, p0.y + 7 + ImGui::GetTextLineHeight() + 1), vis::kTextDim, sub);
     if (hov) Hint("Engine: click = next, right-click = previous\n(Subtractive / FM / Wavetable / Sample: plays a file of your own at the pitch of the note)");
-    if (patch.engineType == SynthEngineType::Sample) { ImGui::Dummy(ImVec2(1, 3)); DrawSampleBlock(app, ti, width); }   // v44.53: the sample of this sound (file, HEAR, MINE, waveform)
+    if (sampleEng && narrow_) { BlockEnd(); DrawSampleBlock(app, ti, width); return; }   // the tabs are under this row: the sample goes beside the preset, not under it
+    if (sampleEng) { ImGui::Dummy(ImVec2(1, 3)); DrawSampleBlock(app, ti, width); }   // v44.53: the sample of this sound (file, HEAR, MINE, waveform)
     BlockEnd();
 }
 
+void ContextPanel::DrawPatchLfo(AppState& app, int ti, int four) {
+    PatchAt(app, ti, four, 0, lk::kLfoXSlot0 + 1, "LFO TARGET");
+    PatchAt(app, ti, four, 1, lk::kLfoXSlot0, "LFO SHAPE");
+    PatchAt(app, ti, four, 2, lk::kLfoSlot0, "LFO RATE");
+    PatchAt(app, ti, four, 3, lk::kLfoSlot0 + 1, "LFO DEPTH");
+}
+
 void ContextPanel::DrawSound(AppState& app, int ti) {
-    const SynthPatch& patch = TrackPatch(app, ti);
-    int total = NumPatchParams(patch.engineType);
-
-    // Split the patch rows into the four tab groups by name (row 0 = ENGINE
-    // type, handled by the engine button in the PRESET block).
-    std::vector<int> src, osc2, thick, filt, env, lfo, voice;
-    for (int idx = 1; idx < total; ++idx) {
-        std::string n = PatchParamName(patch.engineType, idx);
-        if (n == "ATTACK" || n == "DECAY" || n == "SUSTAIN" || n == "RELEASE") env.push_back(idx);
-        else if (StartsWith(n, "LFO")) lfo.push_back(idx);
-        else if (n == "GLIDE" || n == "VOLUME") voice.push_back(idx);
-        else if (StartsWith(n, "OSC2")) osc2.push_back(idx);
-        else if (n == "CUTOFF" || n == "RESONANCE" || n == "ENV AMT" || n == "FILT DECAY" || n == "FILTER" || n == "KEYTRACK") filt.push_back(idx);
-        else if (patch.engineType == SynthEngineType::Sample && (n == "PHASE SYNC" || n == "DRIFT")) continue;   // v44.53: nothing to align or wander in a recording
-        else if (n == "UNISON" || StartsWith(n, "UNI ") || StartsWith(n, "SUB ") || n == "NOISE" || n == "DRIVE" || n == "PHASE SYNC" || n == "DRIFT") thick.push_back(idx);
-        else src.push_back(idx);
-    }
-
     // ---- left: PRESET (+ engine button) and the two values you always want in reach ----
-    const float presetW = 262.0f;
     cellSize_.x = 62.0f;
-    DrawPresetBlock(app, ti, presetW);
-    DrawOutputBlock(app, ti);   // C3 part 3: LEVEL + PAN of the channel (the patch's GLIDE and VOLUME are on the OSC tab, VOICE)
+    DrawPresetBlock(app, ti, 262.0f);
+    DrawOutputBlock(app, ti);   // C3 part 3: LEVEL + PAN of the channel
 
-    // ---- right: tabs ----
-    static const char* kTabs[5] = {"OSC", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};   // C3 part 3: EQ + FX are one CHANNEL tab
-    const bool sampleEngine = patch.engineType == SynthEngineType::Sample;   // v44.53: the OSC tab becomes the SAMPLE tab
-    float availW = ImGui::GetContentRegionAvail().x;
     ImGui::BeginGroup();
-    for (int tb = 0; tb < 5; ++tb) {
-        if (tb > 0) ImGui::SameLine(0, 4);
-        bool on = (synthTab_ == tb);
-        if (ToggleButton(tb == 0 && sampleEngine ? "SAMPLE" : kTabs[tb], on, ImVec2(tb == 2 ? 96.0f : 78.0f, 0), ToggleTab())) { synthTab_ = tb; selCell_ = 0; }
-    }
-    ImGui::Dummy(ImVec2(1, 2));
-    midilearn::SetPanelTab(kTabs[std::clamp(synthTab_, 0, 4)]);   // the SAMPLE tab is the OSC tab of a SAMPLE engine
-
-    // cell width adapts to what the tab holds, so even an FM patch fits one row
-    auto fit = [&](int nCells, int nGroups, float extra) {
-        float cw = (availW - extra - nGroups * 19.0f - 6.0f * std::max(0, nCells - nGroups)) / std::max(1, nCells);
-        cellSize_.x = std::clamp(cw, 40.0f, 70.0f);
-    };
+    TabRow(app, ti);
+    const SynthPatch& patch = TrackPatch(app, ti);
+    const bool sampleEngine = patch.engineType == SynthEngineType::Sample, fm = patch.engineType == SynthEngineType::FM, wt = patch.engineType == SynthEngineType::Wavetable;
     // sound views: where this track's newest note is while its scene plays on LIVE (no dot otherwise)
     const viz::NoteClock note = app.EditIsPlaying() ? viz::LastNote(app.CurrentPattern().tracks[ti], app.CurrentPattern(), viz::MakeBeatClock(app.sequencer, app.project))
                                                     : viz::NoteClock{};
-    auto group = [&](const char* title, const std::vector<int>& list, bool sep, float previewW = 0.0f) {
-        if (list.empty()) return;
-        BlockBegin(title);
-        const float previewH = cellSize_.y > 10.0f ? cellSize_.y : 44.0f;
-        if (std::string(title) == "ENVELOPE") {
-            DrawEnvelope(patch, ImVec2(previewW, previewH), vis::kAccent, note.on, note.since, note.gate);
+    const int more = lk::kMoreSlot0;
+    switch (ActiveTab(app.CurrentPattern().tracks[ti])) {
+        case kTabFx: DrawFx(app, ti); break;
+        case kTabEq: DrawEqTab(app, ti); break;
+        case kTabAuto: DrawAuto(app, ti, ImGui::GetContentRegionAvail().x); break;
+        case kTabChords: DrawChords(app, ti); break;
+        case kTabOsc: {
+            if (sampleEngine) { DrawSampleTab(app, ti); break; }
+            BodyBegin(4);
+            {
+                const ImVec2 sz = PictureBegin(), at = ImGui::GetCursorScreenPos();
+                const float half = sz.x * 0.5f - 2.0f;
+                ImGui::Dummy(ImVec2(half, sz.y));
+                if (ImGui::IsItemHovered()) Hint("The wave of the engine: %s.", SynthEngineTypeName(patch.engineType));
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                vis::DrawWell(dl, at, ImVec2(at.x + half, at.y + sz.y));
+                DrawWaveIcon(dl, ImVec2(at.x + 8.0f, at.y + sz.y * 0.18f), ImVec2(at.x + half - 8.0f, at.y + sz.y * 0.82f), patch, vis::kKnobMark[2]);
+                ImGui::SetCursorScreenPos(ImVec2(at.x + half + 4.0f, at.y));
+                DrawLfoPreview(patch, ImVec2(half, sz.y));
+                if (ImGui::IsItemHovered()) Hint("The LFO: a slow wave that moves what LFO TO says. The dot is where it is now.");
+            }
+            if (wt) {
+                PatchAt(app, ti, 0, 0, more + lk::kMoreOscWave, "WAVETABLE");
+                PatchAt(app, ti, 0, 1, more + lk::kMoreWtPos, "POSITION");
+            } else {
+                PatchAt(app, ti, 0, 0, more + lk::kMoreOsc2Wave, "OSC2 WAVE");
+                PatchAt(app, ti, 0, 1, more + lk::kMoreOsc2Level, "OSC2 LEVEL");
+            }
+            PatchAt(app, ti, 0, 2, more + lk::kMoreUnison, "UNISON");
+            PatchAt(app, ti, 0, 3, more + lk::kMoreNoise, "NOISE");
+            DrawPatchLfo(app, ti, 1);
+            PatchAt(app, ti, 2, 0, more + lk::kMoreEngine, "ENGINE");
+            PatchAt(app, ti, 2, 1, more + lk::kMoreOscWave, "WAVEFORM");
+            PatchAt(app, ti, 2, 2, -1, "OSC2 SEMI");
+            PatchAt(app, ti, 2, 3, -1, "OSC2 DETUNE");
+            PatchAt(app, ti, 3, 0, -1, "UNI SPREAD");
+            PatchAt(app, ti, 3, 1, -1, "SUB OCT");
+            PatchAt(app, ti, 3, 2, -1, "PHASE SYNC");
+            PatchAt(app, ti, 3, 3, -1, "DRIFT");
+            BodyEnd(kTabOsc);
+            char uni[160];   // C5: the explanation is in the info line while the mouse is over the panel
+            std::snprintf(uni, sizeof uni, "UNISON: detuned copies of the voice (up to %d, chords %d per note). SUB / NOISE / OSC DRV work on every engine.",
+                          kMaxUnisonVoices, ChordVoice::kMaxChordUnison);
+            WindowHint(uni);
+            break;
+        }
+        case kTabEnv:
+            BodyBegin(sampleEngine ? 3 : 2);
+            DrawEnvelope(patch, PictureBegin(), vis::kKnobMark[3], note.on, note.since, note.gate);
             if (ImGui::IsItemHovered()) Hint("The level of each note: up over ATTACK, down to SUSTAIN over DECAY, held while the step lasts, then RELEASE. The dot = the note that plays now.");
-        } else if (std::string(title) == "LFO") DrawLfoPreview(patch, ImVec2(previewW, previewH));
-        else if (std::string(title) == "FILTER" && previewW > 0.0f) {
-            viz::DrawFilterView("##vizfilt", ImVec2(previewW, previewH), patch.cutoffHz, patch.resonance, patch.filter24 || patch.acid, false, false,
-                                TrackColor(ti), patch.envAmount, patch.filterDecay, note);
-            if (ImGui::IsItemHovered()) Hint("The sound after the filter: lows on the left, highs on the right. Grey = where the knobs stand; the coloured curve and the dot = where the filter is now (ENV AMT opens it on every note, F.DECAY closes it).");
-        }
-        for (size_t i = 0; i < list.size(); ++i) {
-            if (i > 0 || previewW > 0.0f) ImGui::SameLine(0, 6);
-            PatchCell(app, ti, list[i]);
-        }
-        BlockEnd(sep);
-    };
-
-    if (synthTab_ == 0 && sampleEngine) {
-        cellSize_.x = 62.0f;
-        DrawSamplerVoice(app, ti);
-        ImGui::Dummy(ImVec2(1, 2));
-        fit(static_cast<int>(thick.size() + voice.size()), voice.empty() ? 1 : 2, 0.0f);
-        const float keepH = cellSize_.y; cellSize_.y = std::min(cellSize_.y, 34.0f);   // one panel height holds both rows
-        group("UNISON / LAYERS", thick, !voice.empty());
-        group("VOICE", voice, false);
-        cellSize_.y = keepH;
-    } else if (synthTab_ == 0) {
-        int groups = (src.empty() ? 0 : 1) + (osc2.empty() ? 0 : 1) + (thick.empty() ? 0 : 1) + (voice.empty() ? 0 : 1);
-        fit(static_cast<int>(src.size() + osc2.size() + thick.size() + voice.size()), groups, 0.0f);
-        group("SOURCE", src, true);
-        group("OSC 2", osc2, true);
-        group("UNISON / LAYERS", thick, !voice.empty());
-        group("VOICE", voice, false);   // C3 part 3: GLIDE + the patch's own VOLUME (was the OUTPUT block)
-        char uni[160];   // C5: the explanation is in the info line while the mouse is over the panel
-        std::snprintf(uni, sizeof uni, "UNISON: detuned copies of the voice (up to %d, chords %d per note). SUB / NOISE / DRIVE work on every engine.",
-                      kMaxUnisonVoices, ChordVoice::kMaxChordUnison);
-        WindowHint(uni);
-    } else if (synthTab_ == 1) {
-        if (filt.empty()) {
-            ImGui::Dummy(ImVec2(1, 8));
-            ImGui::TextDisabled("The FM engine has no filter - shape the tone with the operator levels on the OSC tab.");
-        } else {
-            fit(static_cast<int>(filt.size()), 1, 156.0f);
-            cellSize_.x = std::max(cellSize_.x, 62.0f);
-            group("FILTER", filt, false, 150.0f);
-            WindowHint("CUTOFF / RESO shape the tone, ENV AMT + F.DECAY make it open and close on every note, FILTER 24 dB is steeper, ACID is the 303-style filter where accented steps open it further, KEYTRK makes high notes brighter.");
-        }
-    } else if (synthTab_ == 2) {
-        fit(static_cast<int>(env.size() + lfo.size()), 2, 96.0f + 80.0f);
-        group("ENVELOPE", env, true, 96.0f);
-        group("LFO", lfo, false, 80.0f);
-        ImGui::NewLine();
-    } else if (synthTab_ == 3) {
-        DrawChannel(app, ti, availW);
-    } else {
-        DrawAuto(app, ti, availW);
+            PatchAt(app, ti, 0, 0, 4, "ATTACK");
+            PatchAt(app, ti, 0, 1, 5, "DECAY");
+            PatchAt(app, ti, 0, 2, 6, "SUSTAIN");
+            PatchAt(app, ti, 0, 3, 7, "RELEASE");
+            PatchAt(app, ti, 1, 0, lk::kLfoXSlot0 + 4, "UNI DETUNE");
+            PatchAt(app, ti, 1, 1, lk::kLfoXSlot0 + 5, "SUB LEVEL");
+            PatchAt(app, ti, 1, 2, lk::kLfoXSlot0 + 3, "GLIDE");
+            Place(1, 3, 3);
+            PanCell(app, ti, "vpan");
+            if (sampleEngine) {   // its OSC tab is full of the sample: the layers stand beside DETUNE and SUB
+                PatchAt(app, ti, 2, 0, more + lk::kMoreUnison, "UNISON");
+                PatchAt(app, ti, 2, 1, more + lk::kMoreNoise, "NOISE");
+                PatchAt(app, ti, 2, 2, -1, "UNI SPREAD");
+                PatchAt(app, ti, 2, 3, -1, "SUB OCT");
+            }
+            BodyEnd(kTabEnv);
+            break;
+        default:
+            BodyBegin(fm ? 4 : 2);
+            if (fm) {   // no filter on this engine: the operators make the tone
+                const ImVec2 sz = PictureBegin(), at = ImGui::GetCursorScreenPos();
+                ImGui::Dummy(sz);
+                if (ImGui::IsItemHovered()) Hint("The four operators and how ALGO wires them: a filled one is heard, an outlined one shapes the one it leads to.");
+                vis::DrawWell(ImGui::GetWindowDrawList(), at, ImVec2(at.x + sz.x, at.y + sz.y));
+                DrawFmPicture(ImGui::GetWindowDrawList(), at, ImVec2(at.x + sz.x, at.y + sz.y), patch.fmAlgorithm, vis::kKnobMark[0]);
+                static const char* const kLevel[4] = {"OP1 LEVEL", "OP2 LEVEL", "OP3 LEVEL", "OP4 LEVEL"};
+                static const char* const kRatio[4] = {"OP1 RATIO", "OP2 RATIO", "OP3 RATIO", "OP4 RATIO"};
+                PatchAt(app, ti, 0, 0, more + lk::kMoreFmRange, "MOD RANGE");
+                PatchAt(app, ti, 0, 1, -1, "MOD ENV");
+                PatchAt(app, ti, 0, 2, -1, "ALGORITHM");
+                PatchAt(app, ti, 0, 3, -1, "DRIVE");
+                for (int i = 0; i < 4; ++i) PatchAt(app, ti, 1, i, -1, kLevel[i]);
+                for (int i = 0; i < 4; ++i) PatchAt(app, ti, 2, i, -1, kRatio[i]);
+                PatchAt(app, ti, 3, 0, -1, "VOLUME");
+            } else {
+                viz::DrawFilterView("##vizfilt", PictureBegin(), patch.cutoffHz, patch.resonance, patch.filter24 || patch.acid, false, false,
+                                    vis::kKnobMark[0], patch.envAmount, patch.filterDecay, note);
+                if (ImGui::IsItemHovered()) Hint("The sound after the filter: lows on the left, highs on the right. Grey = where the knobs stand; the coloured curve and the dot = where the filter is now (ENV AMT opens it on every note, FLT DEC closes it).");
+                PatchAt(app, ti, 0, 0, 0, "CUTOFF");
+                PatchAt(app, ti, 0, 1, 1, "RESONANCE");
+                PatchAt(app, ti, 0, 2, lk::kLfoXSlot0 + 2, "ENV AMT");
+                PatchAt(app, ti, 0, 3, more + lk::kMoreFltDecay, "FILT DECAY");
+                PatchAt(app, ti, 1, 0, -1, "FILTER");
+                PatchAt(app, ti, 1, 1, -1, "KEYTRACK");
+                PatchAt(app, ti, 1, 2, -1, "DRIVE");
+                PatchAt(app, ti, 1, 3, -1, "VOLUME");
+                WindowHint("CUTOFF / RESO shape the tone, ENV AMT + FLT DEC make it open and close on every note, FILTER 24 dB is steeper, ACID is the 303-style filter where accented steps open it further, KEYTRK makes high notes brighter.");
+            }
+            BodyEnd(kTabVoice);
+            break;
     }
     ImGui::EndGroup();
-    ImGui::Dummy(ImVec2(1, 4));
+    ImGui::Dummy(ImVec2(1, 2));
 }
 
 // ===========================================================================
@@ -1492,49 +1714,95 @@ void ContextPanel::DrawAuto(AppState& app, int ti, float availW) {
 // CHORDS
 // ===========================================================================
 
+// How the chords are played (the scene's ChordPlay, the same values as PLAY in CHORD LAB and the Launchkey's ARP knobs) and what CHORD LAB
+// does not do: follow the key, a random progression, clear.
 void ContextPanel::DrawChords(AppState& app, int ti) {
-    (void)ti;
-    cellSize_.x = 68.0f;
-
-    // ---- CHORDS: v44.46 the progression picker (PROGRESSION, CUSTOM, APPLY) is gone: START FROM in CHORD LAB does the same, with the
-    // chords in front of you. What stays here is what CHORD LAB does not do: follow the key, a random progression, clear.
-    BlockBegin("CHORDS");
-    const float blockW = 330.0f;
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.40f, 0.34f, 1.0f));
-    if (ImGui::Button("OPEN CHORD LAB", ImVec2(blockW, 0))) app.OpenTool(AppState::Tool::ChordLab);
-    ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) Hint("Build a progression: the palette of the key, START FROM a typical progression, a loop of blocks. Esc closes it.");
-    ImGui::TextDisabled("in %s %s  (change in the header)", kKeyNames[std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1)],
-                        kScaleNames[std::clamp(app.project.randomizerScale, 0, kNumScales - 1)]);
-    {
-        // Written chords never change by themselves when the key / scale changes.
+    ChordPlay& cp = ChordPlayOf(app.CurrentPattern(), ChordLaneOfTrack(ti));
+    const bool stack = cp.mode == static_cast<uint8_t>(ChordPlayMode::Stack), arp = cp.mode == static_cast<uint8_t>(ChordPlayMode::Arp);
+    const bool strum = cp.mode == static_cast<uint8_t>(ChordPlayMode::Strum), figure = arp || cp.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm);
+    char buf[24];
+    BodyBegin(2);
+    {   // the picture: the notes as MODE and ORDER play them, and the key under it
+        const ImVec2 sz = PictureBegin(), at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(sz);
+        if (ImGui::IsItemHovered()) Hint("How the notes of a chord come: MODE and ORDER. A rest of STEPS is dim.");
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        vis::DrawWell(dl, at, ImVec2(at.x + sz.x, at.y + sz.y));
         const Pattern& cpat = app.CurrentPattern();
-        if (app.SceneChordsOutOfKey(cpat)) {
-            ImGui::PushStyleColor(ImGuiCol_Text, vis::kOnV);
-            ImGui::TextUnformatted("chords here were written in");
-            ImGui::SameLine(0, 4);
-            ImGui::Text("%s %s", kKeyNames[std::clamp<int>(app.ChordsSrcKey(cpat), 0, kNumKeys - 1)], kScaleNames[std::clamp<int>(app.ChordsSrcScale(cpat), 0, kNumScales - 1)]);
-            ImGui::PopStyleColor();
+        const bool outOfKey = app.SceneChordsOutOfKey(cpat);   // written chords never change by themselves when the key / scale changes
+        const int kr = outOfKey ? std::clamp<int>(app.ChordsSrcKey(cpat), 0, kNumKeys - 1) : std::clamp(app.project.randomizerKeyRoot, 0, kNumKeys - 1);
+        const int sc = outOfKey ? std::clamp<int>(app.ChordsSrcScale(cpat), 0, kNumScales - 1) : std::clamp(app.project.randomizerScale, 0, kNumScales - 1);
+        std::string words = std::string(outOfKey ? "written in " : "in ") + kKeyNames[kr] + " " + kScaleNames[sc];
+        const float ty = at.y + sz.y - ImGui::GetTextLineHeight() - 5.0f;
+        ParamCellCenteredText(dl, ImVec2(at.x + 4.0f, ty), ImVec2(at.x + sz.x - 4.0f, ty + ImGui::GetTextLineHeight()), words.c_str(), outOfKey ? vis::kOn : vis::kTextDim);
+        const float x0 = at.x + 10.0f, w = sz.x - 20.0f, y0 = at.y + 10.0f, h = ty - 8.0f - y0;
+        const ImU32 col = vis::kKnobMark[kTabChords];
+        static const int kUp[8] = {0, 1, 2, 3, 0, 1, 2, 3}, kDown[8] = {3, 2, 1, 0, 3, 2, 1, 0}, kUpDown[8] = {0, 1, 2, 3, 2, 1, 0, 1}, kRnd[8] = {2, 0, 3, 1, 3, 0, 1, 2}, kPedal[8] = {0, 1, 0, 2, 0, 3, 0, 1};
+        static const int* const kOrder[5] = {kUp, kDown, kUpDown, kRnd, kPedal};
+        const int* ord = kOrder[std::clamp<int>(cp.order, 0, 4)];
+        auto bar = [&](float x, int row, float len, bool on) { const float y = y0 + h * (0.78f - 0.24f * row); dl->AddRectFilled(ImVec2(x0 + w * x, y), ImVec2(x0 + w * (x + len), y + h * 0.14f), on ? col : ColorAlpha(col, 60), 2.0f); };
+        for (int i = 0; i < 8; ++i) {
+            const bool on = cp.stepLen < 2 || cp.StepPlays(i - cp.rotate);
+            if (arp) bar(i * 0.125f, ord[i], 0.1f, on);
+            else if (figure) for (int k = 0; k < 4; ++k) bar(i * 0.125f, k, 0.1f, on);
         }
-        bool follow = app.project.chordsFollowKey;
-        if (ImGui::Button("ADJUST CHORDS TO SCALE", ImVec2(blockW * 0.58f, 0))) app.AdjustChordsToScale(false);
-        if (ImGui::IsItemHovered()) Hint("Move the chords of this scene to the project key / scale\n(transpose by the key change, then snap to the scale). Undo restores them.");
-        ImGui::SameLine(0, 4);
-        if (ToggleButton("FOLLOW KEY", follow, ImVec2(blockW * 0.38f, 0))) app.project.chordsFollowKey = !follow;
-        if (ImGui::IsItemHovered()) Hint("OFF (default): changing KEY / SCALE leaves written chords as they are.\nON: every scene's chords are re-tuned automatically when KEY / SCALE changes.");
-        if (MiniButton("ADJUST MELODY TOO")) app.AdjustChordsToScale(true);
-        if (ImGui::IsItemHovered()) Hint("Same, but also the three synth tracks of this scene");
+        if (!figure) for (int k = 0; k < 4; ++k) { const float x = strum ? 0.06f * (cp.order == 1 ? 3 - k : k) : 0.0f; bar(x, k, 1.0f - x, true); }
     }
-    if (ImGui::Button("RANDOM", ImVec2(88, 0))) app.RandomizeChordProgression();
-    if (ImGui::IsItemHovered()) Hint("A random progression in the key: held chords, one per even part of the scene. How they are played (ARP, STRUM...) is PLAY in CHORD LAB.");
-    ImGui::SameLine(0, 4);
-    if (ImGui::Button("CLEAR", ImVec2(70, 0))) { app.ClearChordTrack(); app.SetStatus("CHORD TRACK CLEARED"); }
-    BlockEnd(false);
+    auto arpSlot = [](int i) { return i == lk::kArpKnobs ? lk::kArpStepsSlot : i == lk::kArpKnobs + 1 ? lk::kArpRotateSlot : lk::kArpSlot0 + i; };
+    auto wrap = [](int v, int by, int n) { return ((v + (by > 0 ? 1 : -1)) % n + n) % n; };
+    Place(0, 0, arpSlot(0));
+    if (const int d = DiscreteCell("arpmode", "MODE", ChordPlayModeName(cp.mode))) { app.PushUndo(); cp.mode = static_cast<uint8_t>(wrap(cp.mode, d, kNumChordPlayModes)); cp.Clamp(); }
+    if (ImGui::IsItemHovered()) Hint("STACK: the notes together.  ARP: one note after another.  STRUM: the notes rolled in quickly, like a guitar.  RHYTHM: the chord struck again at the RATE.");
+    Place(0, 1, arpSlot(1));
+    FloatCell(app, "arprate", strum ? "SPREAD" : "RATE", static_cast<float>(ChordPlayRateRank(cp.rate)), 0.0f, static_cast<float>(kNumChordPlayRates - 1), 1.0f, ChordPlayRateName(cp.rate),
+              [&](float v) { cp.rate = static_cast<uint8_t>(ChordPlayRateAt(static_cast<int>(std::lround(v)))); cp.Clamp(); }, stack, static_cast<float>(ChordPlayRateRank(1)), true);
+    if (ImGui::IsItemHovered()) Hint("%s", stack ? "RATE is for ARP, STRUM and RHYTHM." : "ARP / RHYTHM: how often a hit comes (T = triplet).  STRUM: the time from the first note to the last.");
+    Place(0, 2, arpSlot(2));
+    std::snprintf(buf, sizeof(buf), "%d%%", cp.gate);
+    FloatCell(app, "arpgate", "GATE", cp.gate, 10.0f, 100.0f, 1.0f, buf, [&](float v) { cp.gate = static_cast<uint8_t>(std::lround(v)); cp.Clamp(); }, false, 100.0f, true);
+    if (ImGui::IsItemHovered()) Hint("How long a note holds: 100 %% = until the next hit (STACK / STRUM: the whole chord), less = shorter, more air.");
+    Place(0, 3, arpSlot(3));
+    std::snprintf(buf, sizeof(buf), "%d", cp.octaves);
+    FloatCell(app, "arpoct", "OCTAVES", cp.octaves, 1.0f, 3.0f, 1.0f, buf, [&](float v) { cp.octaves = static_cast<uint8_t>(std::lround(v)); cp.Clamp(); }, false, 1.0f, true);
+    if (ImGui::IsItemHovered()) Hint("%s", arp ? "ARP climbs this many octaves." : "The chord doubled this many octaves up (6 voices at most).");
+    Place(1, 0, arpSlot(4));
+    if (const int d = DiscreteCell("arporder", "ORDER", ChordPlayOrderName(cp.order), !(arp || strum))) { app.PushUndo(); cp.order = static_cast<uint8_t>(wrap(cp.order, d, kNumChordPlayOrders)); cp.Clamp(); }
+    if (ImGui::IsItemHovered()) Hint("ARP and STRUM: which note comes first. PEDAL returns to the lowest note between the others.");
+    Place(1, 1, arpSlot(5));
+    if (DiscreteCell("arpsmooth", "SMOOTH", cp.smooth ? "ON" : "OFF") != 0) { app.PushUndo(); cp.smooth = !cp.smooth; }
+    if (ImGui::IsItemHovered()) Hint("SMOOTH VOICES: each chord takes the inversion nearest the chord before it, so the voices move as little as they can.");
+    Place(1, 2, arpSlot(6));
+    if (cp.stepLen < 2) std::snprintf(buf, sizeof(buf), "OFF"); else std::snprintf(buf, sizeof(buf), "%d", cp.stepLen);
+    FloatCell(app, "arpsteps", "STEPS", cp.stepLen < 2 ? 1.0f : cp.stepLen, 1.0f, 16.0f, 1.0f, buf,
+              [&](float v) { const int n = static_cast<int>(std::lround(v)); cp.stepLen = static_cast<uint8_t>(n < 2 ? 0 : n); cp.Clamp(); }, !figure, 1.0f, true);
+    if (ImGui::IsItemHovered()) Hint("STEPS: the ARP / RHYTHM figure repeats every so many hits. Which of them rest is drawn in CHORD LAB. OFF = every hit plays.");
+    Place(1, 3, arpSlot(7));
+    const int loop = cp.stepLen >= 2 ? cp.stepLen : 16;
+    std::snprintf(buf, sizeof(buf), "%d", cp.rotate % loop);
+    FloatCell(app, "arprot", "ROTATE", static_cast<float>(cp.rotate % loop), 0.0f, static_cast<float>(loop - 1), 1.0f, buf, [&](float v) { cp.rotate = static_cast<uint8_t>(std::lround(v)); cp.Clamp(); }, !figure, 0.0f, true);
+    if (ImGui::IsItemHovered()) Hint("ROTATE: the ARP / RHYTHM figure starts later around its loop, like EUCLID's ROTATE. 0 = as written.");
 
-    // C2 part 3b: VOICING (triad / 7th, STACK / ARP, arp style and rate, chord length) and the chord editor window are gone: how the
-    // chords are played is PLAY in CHORD LAB (it plays them, it does not write them into the steps), single chords are built there.
-    ImGui::Dummy(ImVec2(1, 4));
-    // (the chord track's sends / insert FX / length live in the SOUND view)
+    // ---- the tools of the progression: two rows of three, in the place of the fours 3 and 4 ----
+    ImVec2 a, b; FourRect(2, a, b);
+    const float gap = 6.0f, right = body_.at.x + body_.w, bw = (right - a.x - 2.0f * gap) / 3.0f, bh = (b.y - a.y - gap) * 0.5f;
+    auto at = [&](int i) { ImGui::SetCursorScreenPos(ImVec2(a.x + (i % 3) * (bw + gap), a.y + (i / 3) * (bh + gap))); return ImVec2(bw, bh); };
+    if (ImGui::Button("OPEN CHORD LAB", at(0))) app.OpenTool(AppState::Tool::ChordLab);
+    if (ImGui::IsItemHovered()) Hint("Build a progression: the palette of the key, START FROM a typical progression, a loop of blocks. Esc closes it.");
+    if (ImGui::Button("ADJUST CHORDS TO SCALE", at(1))) app.AdjustChordsToScale(false);
+    if (ImGui::IsItemHovered()) Hint("Move the chords of this scene to the project key / scale\n(transpose by the key change, then snap to the scale). Undo restores them.");
+    if (ImGui::Button("ADJUST MELODY TOO", at(2))) app.AdjustChordsToScale(true);
+    if (ImGui::IsItemHovered()) Hint("Moves the chords and also the three synth tracks of this scene to the project key / scale.");
+    {
+        const bool follow = app.project.chordsFollowKey;
+        const ImVec2 sz = at(3);
+        if (ToggleButton("FOLLOW KEY", follow, sz)) app.project.chordsFollowKey = !follow;
+        if (ImGui::IsItemHovered()) Hint("OFF (default): changing KEY / SCALE leaves written chords as they are.\nON: every scene's chords are re-tuned automatically when KEY / SCALE changes.");
+    }
+    if (ImGui::Button("RANDOM", at(4))) app.RandomizeChordProgression();
+    if (ImGui::IsItemHovered()) Hint("A random progression in the key: held chords, one per even part of the scene. How they are played is MODE above.");
+    if (ImGui::Button("CLEAR", at(5))) { app.ClearChordTrack(); app.SetStatus("CHORD TRACK CLEARED"); }
+    if (ImGui::IsItemHovered()) Hint("Takes every chord out of this scene. Undo brings them back.");
+    BodyEnd(kTabChords);
 }
 
 // C2 part 3: the 0..1 positions of the SOUND column's CUTOFF (log, 100 Hz..18 kHz) and ATTACK / RELEASE (square root, 0..2000 ms)
@@ -1662,6 +1930,8 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
     keys_ = keys;
     hoverPrev_ = hoverNow_; hoverNow_ = -1;   // C3: the cell the mouse was on last frame takes Up / Down this frame
     cellCounter_ = 0;
+    fourInHand_ = cellFour_[static_cast<size_t>(std::clamp(KeyCell(), 0, kMaxCells - 1))];
+    cellFour_.fill(-1);
     cellSize_ = ImVec2(60.0f, 66.0f);   // C5: taller cells so the knob is big enough to read (the panel has the room)
     // LEFT / RIGHT move the selection through last frame's cell list.
     if (lastCellCount_ > 0) {
@@ -1670,27 +1940,16 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !keys_.up && !keys_.down) pendingUndo_ = false;
 
-    if (app.openChannelTab) {   // C3 part 3: a click on the EQ shape of a MIXER row
-        app.openChannelTab = false;
-        if (t.type == TrackType::Drum) drumTab_ = 1; else if (t.type == TrackType::Sampler) samplerTab_ = 3; else synthTab_ = 3;
-        if (t.type == TrackType::Chord) chordTab_ = 1;
-        selCell_ = 0;
-    }
-    {   // MIDI LEARN: a turned Launchkey knob whose cell is on another tab brings that tab up (its name, as it was learned)
+    narrow_ = stacked_ || ImGui::GetContentRegionAvail().x < 1180.0f;   // too narrow for four fours beside PRESET + OUTPUT: the tabs go under them
+    if (app.openChannelTab) { app.openChannelTab = false; SetTab(kTabEq); }   // C3 part 3: a click on the EQ shape of a MIXER row
+    {   // a turned Launchkey knob whose cell is on another tab brings that tab up: a learned one by its cell, the Launchkey's own by the tab's name
         midimap::State& mg = midimap::G();
-        if (!mg.wantPanelTab.empty()) {
-            const std::string w = mg.wantPanelTab;
-            mg.wantPanelTab.clear();
-            static const char* kSynth[5] = {"OSC", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};
-            static const char* kSampler[5] = {"VOICE", "FILTER", "ENV + LFO", "CHANNEL", "AUTO"};
-            static const char* kDrum[3] = {"VOICE", "CHANNEL", "AUTO"};
-            auto pick = [&](const char* const* names, int n, int* tab) { for (int i = 0; i < n; ++i) if (w == names[i]) { *tab = i; selCell_ = 0; } };
-            if (t.type == TrackType::Drum) pick(kDrum, 3, &drumTab_);
-            else if (t.type == TrackType::Sampler) pick(kSampler, 5, &samplerTab_);
-            else {
-                if (t.type == TrackType::Chord) chordTab_ = w == "CHORDS" ? 0 : 1;
-                pick(kSynth, 5, &synthTab_);
-            }
+        if (!mg.wantPanelTab.empty() || !mg.wantPanelKey.empty()) {
+            const SynthEngineType eng = t.type == TrackType::Synth || t.type == TrackType::Chord ? TrackPatch(app, ti).engineType : SynthEngineType::Subtractive;
+            int tab = SoundTabOfCell(mg.wantPanelKey, t.type, eng);
+            if (tab < 0) tab = SoundTabByName(mg.wantPanelTab, eng);
+            mg.wantPanelTab.clear(); mg.wantPanelKey.clear();
+            if (tab >= 0 && tab != ActiveTab(t) && (tab != kTabChords || (t.type == TrackType::Chord && !soundOnly_))) SetTab(tab);
         }
     }
     midilearn::SetPanelTab("");   // OUTPUT and the header have no tab
@@ -1702,15 +1961,12 @@ void ContextPanel::Draw(AppState& app, const DpadKeys& keys) {
         DrawDrum(app, ti);
     } else if (t.type == TrackType::Sampler) {
         DrawSampler(app, ti);
-    } else if (t.type == TrackType::Chord && chordTab_ == 0) {
-        midilearn::SetPanelTab("CHORDS");
-        DrawChords(app, ti);
-        // sends / insert FX / length for the chord track live in SOUND
     } else {
         DrawSound(app, ti);
     }
 
     lastCellCount_ = cellCounter_;
+    soundOnly_ = false;
     selCell_ = std::clamp(selCell_, 0, std::max(0, cellCounter_ - 1));
     midilearn::SetPanelTab("");
     ImGui::PopID();

@@ -669,7 +669,9 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         if (Segmented("##pmode", &m, kModes, kNumChordPlayModes, (w - 9.0f) / 4.0f)) { cp.mode = static_cast<uint8_t>(m); changed = true; commitStep(); }
         if (ImGui::IsItemHovered()) Hint("STACK: the notes together.  ARP: one note after another.  STRUM: the notes rolled in quickly, like a guitar.  RHYTHM: the chord struck again at the RATE.");
     }
-    const float fy = a.y + 58.0f;
+    // On a low screen (the 7-inch touch layout) the rows stand closer, or the STEPS cells would lie over the preset row of SOUND below.
+    const bool tight = h < 262.0f;
+    const float fy = a.y + (tight ? 48.0f : 58.0f);
     const float cw = (w - 12.0f) / 3.0f;
     const bool arp = cp.mode == static_cast<uint8_t>(ChordPlayMode::Arp);
     const bool stack = cp.mode == static_cast<uint8_t>(ChordPlayMode::Stack);
@@ -706,7 +708,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         if (r.cancelled) cancelled = true;
         if (ImGui::IsItemHovered()) Hint(arp ? "ARP climbs this many octaves." : "The chord doubled this many octaves up (6 voices at most).");
     }
-    const float oy = fy + 52.0f;
+    const float oy = fy + (tight ? 40.0f : 52.0f);
     Text(dl, ImVec2(a.x, oy), vis::kTextDim, "ORDER", 11.0f);
     ImGui::SetCursorScreenPos(ImVec2(a.x, oy + 16));
     {
@@ -717,14 +719,14 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint("ARP and STRUM: which note comes first. UP-DN strums go down every second chord; RND is the same for the same chord every time. PEDAL (ARP): the lowest note comes back between all the others, 1-3-1-5-1-8 (STRUM plays it as UP).");
     }
-    ImGui::SetCursorScreenPos(ImVec2(a.x, oy + 52));
+    ImGui::SetCursorScreenPos(ImVec2(a.x, oy + (tight ? 42.0f : 52.0f)));
     {
         bool sm = cp.smooth;
         if (Check(sm ? "SMOOTH VOICES \xC2\xB7 ON" : "SMOOTH VOICES \xC2\xB7 OFF", &sm, w)) { cp.smooth = sm; changed = true; commitStep(); }
         if (ImGui::IsItemHovered()) Hint("Each chord takes the inversion nearest the chord before it, so the voices move as little as they can.");
     }
     // format 25: STEPS, a pattern of notes and rests for ARP / RHYTHM (the mockup mockups/arp_pedal_steps/)
-    const float sy = oy + 84.0f;
+    const float sy = oy + (tight ? 68.0f : 84.0f);
     const bool stepsUse = arp || cp.mode == static_cast<uint8_t>(ChordPlayMode::Rhythm);
     {
         const char* kStepsHint = "STEPS: the ARP / RHYTHM pattern repeats every %d hits and starts again with each chord. Click a step: note or rest. Drag: paint. Right-click: ALL ON / INVERT / CLEAR. OFF = every hit plays.";
@@ -754,7 +756,7 @@ float ChordLabPanel::DrawPlay(AppState& app, ImDrawList* dl, ImVec2 a, float w, 
         }
         const int n = cp.stepLen >= 2 ? cp.stepLen : 8;
         const bool live = stepsUse && cp.stepLen >= 2;
-        const float cy = sy + 36.0f, ch = 20.0f, gap = 3.0f;
+        const float cy = sy + (tight ? 34.0f : 36.0f), ch = 20.0f, gap = 3.0f;
         const float cellW = (w - gap * (n - 1)) / n;
         const int hitNow = live && app.sequencer.IsPlaying() && app.sequencer.PlayPatternIndex() == scene ? app.sequencer.PerfHitNow(app.chordLane) : -1;
         for (int i = 0; i < n; ++i) {
@@ -1371,7 +1373,7 @@ void ChordLabPanel::Draw(AppState& app, float W, float H) {
     }
     const float colW = narrow ? midW : playW;
     if (showFits) DrawWhatFits(app, dl, ImVec2(o.x + midX, o.y + colTop), midW, H - colTop - 4.0f, jt, blocks, slot);
-    const float soundH = soundColumn_ ? 112.0f : 0.0f;
+    const float soundH = soundColumn_ ? (narrow ? 98.0f : 112.0f) : 0.0f;
     if (showPlay) {
         const float playEnd = DrawPlay(app, dl, ImVec2(o.x + playX, o.y + colTop), colW - 2.0f, H - colTop - 4.0f - soundH, jt, blocks, slot);
         if (soundColumn_) {   // 5 SOUND: the preset and six knobs of the chord instrument, under PLAY

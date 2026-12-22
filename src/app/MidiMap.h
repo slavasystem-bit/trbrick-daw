@@ -255,6 +255,8 @@ struct State {
     // where a turned knob should be brought up (the shell / instrument block read these, then clear them)
     int wantTab = 0, wantTool = -1;
     std::string wantPanelTab;
+    std::string wantPanelKey;                                          // the learned cell itself: the block knows the tab it is on now
+    std::array<int, 8> dawSlots{{-1, -1, -1, -1, -1, -1, -1, -1}};     // the jobs the Launchkey's 8 knobs have now (LaunchkeyDaw.h), -1 = none for the instrument block
 
     // Called once per screen frame, before the panels draw.
     void Tick(double t) {
@@ -354,7 +356,7 @@ private:
         p->at = std::max(p->at, now - kPendingLife * 0.5);   // keeps waiting while the knob keeps turning
         if (Find(b.key) == nullptr && !p->brought) {   // not on the screen: bring it up
             p->brought = true;
-            wantTab = b.tab; wantTool = b.tool; wantPanelTab = b.panelTab;
+            wantTab = b.tab; wantTool = b.tool; wantPanelTab = b.panelTab; wantPanelKey = b.panelTab.empty() ? std::string() : b.key;
         }
     }
 
