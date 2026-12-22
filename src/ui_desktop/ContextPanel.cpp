@@ -518,6 +518,7 @@ void ContextPanel::DrawFx(AppState& app, int ti) {
 
 void ContextPanel::DrawEqTab(AppState& app, int ti) {
     using namespace t8;
+    ti = std::clamp(ti, 0, kNumTracks - 1);   // Draw has clamped it; said here too, or GCC 14 warns of an index past the end
     auto& mt = app.EditMixer().tracks[ti];
     const TrackEqParams ep = TrackEqOf(mt);
     char buf[32];
