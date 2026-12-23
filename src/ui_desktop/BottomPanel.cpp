@@ -17,6 +17,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <utility>
 
 namespace t8::desktop {
 
@@ -60,16 +61,26 @@ void BottomPanel::Draw(AppState& app) {
     ImGui::PopID();
 }
 
-void BottomPanel::DrawStacked(AppState& app) {
+void BottomPanel::DrawTouch(AppState& app, int& page) {
     ImGui::PushID("BottomPanel");   // the same ids as Draw
+    {   // a learned Launchkey pad whose button is on the other page brings that page up (MIDI LEARN); CHORDS is the only one of RANDOM / KIT
+        midimap::State& mg = midimap::G();
+        const bool wasDrawn = touchDrawnAt_ == mg.frame - 1;
+        touchDrawnAt_ = mg.frame;
+        ImGui::PushID("drums");
+        const std::string chords = midilearn::ButtonKey(ImGui::GetID("CHORDS"));
+        ImGui::PopID();
+        for (const midimap::Pending& q : mg.pending) {
+            const midimap::Binding* b = mg.map.BindingOf(q.key);
+            if (!wasDrawn || b == nullptr || !b->button || b->area != "PERFORM" || mg.Find(q.key) != nullptr) continue;
+            page = q.key == chords ? 1 : 0;
+        }
+    }
     {
+        const std::string area = std::exchange(midilearn::C().area, std::string("PERFORM"));   // where a button learned here lives
         SceneLock lock(app.sequencer.PatternMutex(), "RANDOM / LIVE ROWS");
-        DrawRandomKit(app);
-        ImGui::Dummy(ImVec2(1, 4));
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddLine(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y), vis::kLine, 1.0f);
-        ImGui::Dummy(ImVec2(1, 6));
-        DrawLive(app);
+        if (page == 1) DrawRandomKit(app, true); else DrawLiveTouch(app);
+        midilearn::C().area = area;
     }
     DrawBrowsers(app);
     ImGui::PopID();
@@ -309,10 +320,21 @@ void BottomPanel::ApplyBeat(AppState& app, int idx) {
 // RANDOM / KIT
 // ===========================================================================
 
-void BottomPanel::DrawRandomKit(AppState& app) {
+void BottomPanel::DrawRandomKit(AppState& app, bool big) {
+    // `big` (touch): the same four rows, each a finger high
+    const ImVec2 pad0 = ImGui::GetStyle().FramePadding, spacing0 = ImGui::GetStyle().ItemSpacing;
+    const float rowGap = big ? 14.0f : spacing0.y;
+    const float btnH = big ? std::clamp((ImGui::GetContentRegionAvail().y - 3.0f * rowGap - 2.0f) / 4.0f, 34.0f, 58.0f) : 24.0f;
+    const float rowH = big ? btnH : btnH - 2.0f, chipH = big ? btnH : btnH - 6.0f;
+    const float labelW = big ? 54.0f : 40.0f, arrowW = big ? 40.0f : 24.0f, nameW = big ? 162.0f : 120.0f, chipW = big ? 56.0f : 36.0f, chipGap = big ? 8.0f : 3.0f;
+    const float applyW = big ? 84.0f : 50.0f, allW = big ? 84.0f : 40.0f, saveW = big ? 76.0f : 44.0f, clearW = big ? 146.0f : 104.0f, clearGap = big ? 32.0f : 8.0f;
+    const float colW = big ? 111.0f : 68.0f, colGap = big ? 10.0f : 6.0f, gap = big ? 4.0f : 3.0f, applyGap = big ? 12.0f : 6.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad0.x, big ? (btnH - ImGui::GetFontSize()) * 0.5f : pad0.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing0.x, rowGap));
+    auto popupLook = [&] { ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad0); ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, spacing0); };   // the windows opened here keep their own sizes
+    auto afterLabel = [&](float x0) { if (big) { ImGui::SameLine(); ImGui::SetCursorPosX(x0 + labelW); } else ImGui::SameLine(x0 + labelW); };   // big: in line with the B S N T row
     ImGui::BeginGroup();
-    ImGui::TextColored(vis::kHeadingV, "RANDOM / KIT");
-    const float btnH = 24.0f;
+    if (!big) ImGui::TextColored(vis::kHeadingV, "RANDOM / KIT");
 
     // ---- column A: style, kit and typical beat (each a name button that opens a big browser) ----
     ImGui::BeginGroup();
@@ -324,17 +346,17 @@ void BottomPanel::DrawRandomKit(AppState& app) {
         const float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("STYLE");
-        ImGui::SameLine(x0 + 40.0f);
-        if (ArrowKey("##<stylePrev", ImGuiDir_Left, ImVec2(24, btnH - 2))) app.styleIndex = (app.styleIndex - 1 + ns) % ns;
-        ImGui::SameLine(0, 3);
-        if (NameButton("##styleOpen", 120.0f, styles[static_cast<size_t>(app.styleIndex)].name, ImU32(vis::kAccent))) OpenStyleBrowser(app);
+        afterLabel(x0);
+        if (ArrowKey("##<stylePrev", ImGuiDir_Left, ImVec2(arrowW, rowH))) app.styleIndex = (app.styleIndex - 1 + ns) % ns;
+        ImGui::SameLine(0, gap);
+        if (NameButton("##styleOpen", nameW, styles[static_cast<size_t>(app.styleIndex)].name, ImU32(vis::kAccent))) OpenStyleBrowser(app);
         if (ImGui::IsItemHovered()) Hint("Open the style browser: a whole style (beat, kit, groove, sound, bass line, chords) in one place. Nothing changes until APPLY.");
-        ImGui::SameLine(0, 3);
-        if (ArrowKey("##>styleNext", ImGuiDir_Right, ImVec2(24, btnH - 2))) app.styleIndex = (app.styleIndex + 1) % ns;
-        ImGui::SameLine(0, 6);
-        if (ImGui::Button("APPLY##style", ImVec2(50, btnH - 2))) app.ApplyStyle(app.styleIndex);
+        ImGui::SameLine(0, gap);
+        if (ArrowKey("##>styleNext", ImGuiDir_Right, ImVec2(arrowW, rowH))) app.styleIndex = (app.styleIndex + 1) % ns;
+        ImGui::SameLine(0, applyGap);
+        if (ImGui::Button("APPLY##style", ImVec2(applyW, rowH))) app.ApplyStyle(app.styleIndex);
         if (ImGui::IsItemHovered()) Hint("Write the style into this scene with the parts that are lit (B S N T). One Undo step brings everything back.");
-        ImGui::SetCursorPosX(x0 + 40.0f);
+        ImGui::SetCursorPosX(x0 + labelW);
         struct Chip { const char* label; bool* flag; const char* tip; };
         const Chip chips[4] = {
             {"B", &app.styleBeat, "BEAT: drums, swing, groove, kit and the scene length of the style"},
@@ -343,9 +365,9 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             {"T", &app.styleTempo, "TEMPO: the BPM of the style (off by default)"},
         };
         for (int i = 0; i < 4; ++i) {
-            if (i > 0) ImGui::SameLine(0, 3);
+            if (i > 0) ImGui::SameLine(0, chipGap);
             ImGui::PushID(i);
-            if (ToggleButton(chips[i].label, *chips[i].flag, ImVec2(36, btnH - 6), ToggleTab())) *chips[i].flag = !*chips[i].flag;
+            if (ToggleButton(chips[i].label, *chips[i].flag, ImVec2(chipW, chipH), ToggleTab())) *chips[i].flag = !*chips[i].flag;
             if (ImGui::IsItemHovered()) Hint("%s", chips[i].tip);
             ImGui::PopID();
             styleChipsEnd = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMin().y);
@@ -355,7 +377,7 @@ void BottomPanel::DrawRandomKit(AppState& app) {
         const float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("KIT");
-        ImGui::SameLine(x0 + 40.0f);
+        afterLabel(x0);
         const auto& kits = app.KitFolders();
         if (kits.empty()) {
             ImGui::TextDisabled("(no kit folders)");
@@ -369,14 +391,14 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             const std::string shortName = KitShortName(inProject ? playing : kits[static_cast<size_t>(cur)]);
             const std::string name = inProject ? shortName + " (PROJECT)" : shortName;
             const KitInfo* ki = FindKitInfo(shortName);
-            if (ArrowKey("##<kitPrev", ImGuiDir_Left, ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur - 1 + n) % n)]);
-            ImGui::SameLine(0, 3);
-            if (NameButton("##kitOpen", 120.0f, name, ki ? ImU32(vis::kAccent) : ImU32(vis::kTextDim))) OpenKitBrowser(app);
+            if (ArrowKey("##<kitPrev", ImGuiDir_Left, ImVec2(arrowW, rowH))) LoadKit(app, kits[static_cast<size_t>((cur - 1 + n) % n)]);
+            ImGui::SameLine(0, gap);
+            if (NameButton("##kitOpen", nameW, name, ki ? ImU32(vis::kAccent) : ImU32(vis::kTextDim))) OpenKitBrowser(app);
             if (ImGui::IsItemHovered()) Hint("Open the kit browser (categories, search, favorites; click = select, Enter / double-click = load)");
-            ImGui::SameLine(0, 3);
-            if (ArrowKey("##>kitNext", ImGuiDir_Right, ImVec2(24, btnH - 2))) LoadKit(app, kits[static_cast<size_t>((cur + 1) % n)]);
-            ImGui::SameLine(0, 3);
-            if (ImGui::Button("=ALL##kitScenes", ImVec2(40, btnH - 2))) app.SetKitAllScenes(app.SceneKitFolder(app.project.currentPattern));
+            ImGui::SameLine(0, gap);
+            if (ArrowKey("##>kitNext", ImGuiDir_Right, ImVec2(arrowW, rowH))) LoadKit(app, kits[static_cast<size_t>((cur + 1) % n)]);
+            ImGui::SameLine(0, big ? applyGap : gap);
+            if (ImGui::Button("=ALL##kitScenes", ImVec2(allW, rowH))) app.SetKitAllScenes(app.SceneKitFolder(app.project.currentPattern));
             if (ImGui::IsItemHovered()) Hint("The kit belongs to the scene you are editing.\n=ALL: use this scene's kit in every scene.");
         }
     }
@@ -390,30 +412,32 @@ void BottomPanel::DrawRandomKit(AppState& app) {
         const float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("BEAT");
-        ImGui::SameLine(x0 + 40.0f);
-        if (ArrowKey("##<beatPrev", ImGuiDir_Left, ImVec2(24, btnH - 2))) app.rndGenreIndex = (app.rndGenreIndex - 1 + patCount) % patCount;
-        ImGui::SameLine(0, 3);
-        if (NameButton("##beatOpen", 120.0f, label, app.rndGenreIndex <= 0 ? ImU32(vis::kTextDim) : ImU32(vis::kTeal))) OpenBeatBrowser(app);
+        afterLabel(x0);
+        if (ArrowKey("##<beatPrev", ImGuiDir_Left, ImVec2(arrowW, rowH))) app.rndGenreIndex = (app.rndGenreIndex - 1 + patCount) % patCount;
+        ImGui::SameLine(0, gap);
+        if (NameButton("##beatOpen", nameW, label, app.rndGenreIndex <= 0 ? ImU32(vis::kTextDim) : ImU32(vis::kTeal))) OpenBeatBrowser(app);
         if (ImGui::IsItemHovered()) Hint("Open the beat browser (categories, search, favorites; Enter or double-click applies)");
-        ImGui::SameLine(0, 3);
-        if (ArrowKey("##>beatNext", ImGuiDir_Right, ImVec2(24, btnH - 2))) app.rndGenreIndex = (app.rndGenreIndex + 1) % patCount;
-        ImGui::SameLine(0, 6);
-        if (ImGui::Button("APPLY", ImVec2(50, btnH - 2))) ApplyBeat(app, app.rndGenreIndex);
+        ImGui::SameLine(0, gap);
+        if (ArrowKey("##>beatNext", ImGuiDir_Right, ImVec2(arrowW, rowH))) app.rndGenreIndex = (app.rndGenreIndex + 1) % patCount;
+        ImGui::SameLine(0, applyGap);
+        if (ImGui::Button("APPLY", ImVec2(applyW, rowH))) ApplyBeat(app, app.rndGenreIndex);
         if (ImGui::IsItemHovered()) Hint("Replace the drum tracks with the browsed typical beat");
-        ImGui::SameLine(0, 4);
+        ImGui::SameLine(0, big ? 8.0f : 4.0f);
         static char patName[48] = "";
-        if (ImGui::Button("SAVE", ImVec2(44, btnH - 2))) { patName[0] = '\0'; ImGui::OpenPopup("BeatSaveName"); }
+        if (ImGui::Button("SAVE", ImVec2(saveW, rowH))) { patName[0] = '\0'; ImGui::OpenPopup("BeatSaveName"); }
         if (ImGui::IsItemHovered()) Hint("Save the current drum beat under a name (it joins the BEAT list)");
+        popupLook();
         if (NamePrompt("BeatSaveName", patName, sizeof(patName), "BEAT NAME")) app.SaveCurrentAsCustomPattern(patName);
+        ImGui::PopStyleVar(2);
     }
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.16f, 0.16f, 1.0f));
-    ImGui::SetCursorScreenPos(ImVec2(styleChipsEnd.x + 8.0f, styleChipsEnd.y));   // v44.49: beside the B S N T chips (the panel has no room for a row of its own)
-    if (ImGui::Button("CLEAR ALL", ImVec2(104, btnH - 6))) { app.ClearPattern(); app.SetStatus("SCENE CLEARED (ALL INSTRUMENTS)"); }
+    ImGui::SetCursorScreenPos(ImVec2(styleChipsEnd.x + clearGap, styleChipsEnd.y));   // v44.49: beside the B S N T chips (the panel has no room for a row of its own)
+    if (ImGui::Button("CLEAR ALL", ImVec2(clearW, chipH))) { app.ClearPattern(); app.SetStatus("SCENE CLEARED (ALL INSTRUMENTS)"); }
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()) Hint("Clear every track of this scene (Undo brings it back)");
     ImGui::EndGroup();
 
-    ImGui::SameLine(0, 12);
+    if (big) { ImGui::SameLine(); ImGui::SetCursorPosX(std::max(500.0f, ImGui::GetContentRegionMax().x - 4.0f * colW - 3.0f * colGap)); } else ImGui::SameLine(0, 12);
 
     // ---- columns B..: one per part: RANDOM / SIMPLE-COMPLEX / CLEAR ----------
     // melodic parts get a fourth button, OCT: the octaves the randomizer may use (a set; opens a small window above the button)
@@ -431,7 +455,7 @@ void BottomPanel::DrawRandomKit(AppState& app) {
                       auto&& onRandom, auto&& onClear) {
         ImGui::PushID(id);
         ImGui::BeginGroup();
-        if (ImGui::Button(title, ImVec2(68, btnH))) onRandom();
+        if (ImGui::Button(title, ImVec2(colW, btnH))) onRandom();
         if (melodicIndex >= 0) {
             // v44.4: the density button cycles SIMPLE -> COMPLEX -> RHYTHM (a figure with a chosen number of notes per bar; set up under OCT)
             int& mode = app.rndDensityMode[melodicIndex];
@@ -439,25 +463,28 @@ void BottomPanel::DrawRandomKit(AppState& app) {
             static const char* kModeLabel[3] = {"SIMPLE", "COMPLEX", "RHYTHM"};
             const bool rhythm = mode == 2;   // TEST-5: the click below changes `mode`; push and pop must follow the same value
             if (rhythm) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.36f, 0.10f, 1.0f));
-            if (ImGui::Button(kModeLabel[mode], ImVec2(68, btnH - 2))) mode = (mode + 1) % 3;
+            if (ImGui::Button(kModeLabel[mode], ImVec2(colW, rowH))) mode = (mode + 1) % 3;
             if (rhythm) ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) Hint("What RANDOM writes on this part:\nSIMPLE / COMPLEX = a melody (fewer / more notes)\nRHYTHM = a rhythmic figure with a chosen number of notes per bar, even one (a bass line).\nSet it up in the OCT window. Click to switch.");
         } else if (complexFlag != nullptr) {
-            if (ImGui::Button(*complexFlag ? "COMPLEX" : "SIMPLE", ImVec2(68, btnH - 2))) *complexFlag = !*complexFlag;
+            if (ImGui::Button(*complexFlag ? "COMPLEX" : "SIMPLE", ImVec2(colW, rowH))) *complexFlag = !*complexFlag;
         } else if (std::string(id) == "drums") {
             // melody randomizers: follow the chords (chord tones on strong beats) or just the key
-            if (ToggleButton("CHORDS", app.rndChordAware, ImVec2(68, btnH - 2))) app.rndChordAware = !app.rndChordAware;
+            if (ToggleButton("CHORDS", app.rndChordAware, ImVec2(colW, rowH))) app.rndChordAware = !app.rndChordAware;
             if (ImGui::IsItemHovered()) Hint("Melody randomizers (BASS / SYNTH 2 / SYNTH 3):\nCHORDS lit = chord tones of the sounding chord on the strong beats (bass: the root)\nCHORDS off = any note of the key / scale");
         } else {
-            ImGui::Dummy(ImVec2(68, btnH - 2));
+            ImGui::Dummy(ImVec2(colW, rowH));
         }
         if (melodicIndex >= 0) {
             uint8_t& mask = app.project.rndOctaves[static_cast<size_t>(melodicIndex)];
             const std::string lab = octLabel(mask) + "##oct";
-            if (ImGui::Button(lab.c_str(), ImVec2(68, btnH - 2))) ImGui::OpenPopup("OctPopup");
+            if (ImGui::Button(lab.c_str(), ImVec2(colW, rowH))) ImGui::OpenPopup("OctPopup");
             const ImVec2 bmin = ImGui::GetItemRectMin();
             if (ImGui::IsItemHovered()) Hint("Octaves this part may use when you press RANDOM.\nClick to choose (several octaves, with gaps if you like).");
-            ImGui::SetNextWindowPos(ImVec2(bmin.x, bmin.y - 6.0f), ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
+            // touch: these buttons stand at the right edge of the screen, so the window is pinned there and opens to the left
+            if (big) ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + ImGui::GetMainViewport()->WorkSize.x - 8.0f, bmin.y - 6.0f), ImGuiCond_Appearing, ImVec2(1.0f, 1.0f));
+            else ImGui::SetNextWindowPos(ImVec2(bmin.x, bmin.y - 6.0f), ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
+            popupLook();
             if (ImGui::BeginPopup("OctPopup")) {
                 static const char* kPartName[3] = {"BASS", "SYNTH 2", "SYNTH 3"};
                 ImGui::TextColored(vis::kHeadingV, "%s  -  RANDOM OCTAVES", kPartName[melodicIndex]);
@@ -524,10 +551,11 @@ void BottomPanel::DrawRandomKit(AppState& app) {
                 if (ImGui::IsItemHovered()) Hint("Switch this part to RHYTHM and write a figure now");
                 ImGui::EndPopup();
             }
+            ImGui::PopStyleVar(2);
         } else {
-            ImGui::Dummy(ImVec2(68, btnH - 2));
+            ImGui::Dummy(ImVec2(colW, rowH));
         }
-        if (ImGui::Button("CLEAR", ImVec2(68, btnH - 2))) onClear();
+        if (ImGui::Button("CLEAR", ImVec2(colW, rowH))) onClear();
         ImGui::EndGroup();
         ImGui::PopID();
     };
@@ -536,13 +564,14 @@ void BottomPanel::DrawRandomKit(AppState& app) {
            [&] { app.ClearAllDrums(); app.SetStatus("ALL DRUMS CLEARED"); });
     static const char* kMel[3] = {"BASS", "SYNTH 2", "SYNTH 3"};
     for (int i = 0; i < 3; ++i) {
-        ImGui::SameLine(0, 6);
+        ImGui::SameLine(0, colGap);
         column(kMel[i], kMel[i], i, nullptr,
                [&, i] { app.RandomizeMelodicMode(i, app.rndDensityMode[i]); if (app.rndDensityMode[i] < 2) app.SetStatus(std::string("RANDOMIZED ") + kMel[i]); },
                [&, i] { app.ClearSynth(i); app.SetStatus(std::string(kMel[i]) + " CLEARED"); });
     }
     // C2 part 3b: no CHORD column here any more: chords are built in CHORD LAB (the instrument block keeps RANDOM and CLEAR)
     ImGui::EndGroup();
+    ImGui::PopStyleVar(2);
 }
 
 // ===========================================================================
@@ -585,14 +614,212 @@ void BottomPanel::DrawMutePads(AppState& app) {
     }
     DrawGroups(app, brick, ImVec2(o.x + StripWidth() + 10.0f, o.y), 62.0f, 26.0f, 3.0f);
     constexpr float kMineW = 70.0f;   // the performer's own mute buttons, a third column
-    DrawLiveGroups(app, ImVec2(o.x + StripWidth() + 10.0f + 2 * 62.0f + 2 * 3.0f, o.y), kMineW, 26.0f, 3.0f);
+    const ImVec2 mine(o.x + StripWidth() + 10.0f + 2 * 62.0f + 2 * 3.0f, o.y);
+    DrawLiveGroupsAt(app, [&](int slot, int) { return ImVec2(mine.x, mine.y + slot * 29.0f); }, kMineW, 26.0f);
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(StripWidth() + 10.0f + 2 * 62.0f + 2 * 3.0f + kMineW, bh + 3.0f + kSoloH));
     ImGui::EndGroup();
 }
 
-void BottomPanel::DrawLive(AppState& app) {
+// Puts control `i` of a row where it belongs and returns its size: from the table of the touch layout, else (the Mac) `mac` after the one before.
+// The height of a list follows the frame padding, so the table sets that too (the caller pushed it and pops it).
+static ImVec2 PutSlot(const ImVec2* at, const ImVec2* size, int i, ImVec2 mac, float gap) {
+    if (at == nullptr) { if (i > 0) ImGui::SameLine(0, gap); return mac; }
+    ImGui::SetCursorScreenPos(*at);
+    ImGui::GetStyle().FramePadding.y = std::max(0.0f, (size->y - ImGui::GetFontSize()) * 0.5f);
+    return *size;
+}
+
+void BottomPanel::DrawNextBar(AppState& app, ImVec2 size) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 0.0f));
+    if (ToggleButton("NEXT BAR", app.quantizeSwitches, size)) {
+        app.quantizeSwitches = !app.quantizeSwitches;
+        app.SetStatus(app.quantizeSwitches ? "NEXT BAR ON: MUTE, SOLO AND GROUPS WAIT FOR THE NEXT BAR" : "NEXT BAR OFF: MUTE, SOLO AND GROUPS ACT AT ONCE");
+    }
+    ImGui::PopStyleVar();
+    if (ImGui::IsItemHovered()) Hint("NEXT BAR: mute, solo and the group buttons wait for the next bar line (like a fill) instead of acting at once.\nA waiting button pulses; click it again to cancel. Off = real time.  (STUTTER and scenes keep their own timing.)");
+}
+
+// The master filter: left / right = high-pass, up / down = low-pass.
+void BottomPanel::DrawFilterPad(AppState& app, ImVec2 size) {
     auto& mixer = app.engine.GetMixer();
+    ImGui::InvisibleButton("xy", size);
+    bool dragging = ImGui::IsItemActive();
+    ImVec2 p0 = ImGui::GetItemRectMin(), p1 = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, p1, vis::kInset, 8.0f);
+    dl->AddRect(p0, p1, vis::kLineHi, 8.0f);
+    ImVec2 mid((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
+    dl->AddLine(ImVec2(mid.x, p0.y), ImVec2(mid.x, p1.y), vis::kCellHover, 1.0f);
+    dl->AddLine(ImVec2(p0.x, mid.y), ImVec2(p1.x, mid.y), vis::kCellHover, 1.0f);
+    if (dragging) {
+        ImVec2 m = ImGui::GetIO().MousePos;
+        app.SetMasterHpfAmount(std::clamp((m.x - p0.x) / size.x, 0.0f, 1.0f));
+        app.SetMasterLpfAmount(std::clamp((m.y - p0.y) / size.y, 0.0f, 1.0f));
+    }
+    const float inset = 9.0f; // keep the dot (and its ring) inside the pad even at the corners
+    ImVec2 dot(p0.x + inset + mixer.masterHpfAmount * (size.x - 2 * inset), p0.y + inset + mixer.masterLpfAmount * (size.y - 2 * inset));
+    dl->AddCircleFilled(dot, 6.0f, vis::kAccent);
+    dl->AddCircle(dot, 10.0f, vis::kAccentDim, 0, 2.0f);
+    if (dragging || ImGui::IsItemHovered()) Hint("FILTER XY  HPF %.0f%%  LPF %.0f%%", mixer.masterHpfAmount * 100.0f, mixer.masterLpfAmount * 100.0f);
+}
+
+// STUTTER | DENS
+void BottomPanel::DrawStutter(AppState& app, const Slot* slots) {
+    auto& mixer = app.engine.GetMixer();
+    auto put = [&](int i, ImVec2 mac) { return PutSlot(slots ? &slots[i].at : nullptr, slots ? &slots[i].size : nullptr, i, mac, 4.0f); };
+    if (ToggleButton("STUTTER", mixer.repeaterWantOn, put(0, ImVec2(70, 24)))) app.ToggleRepeater();
+    if (mixer.repeaterWantOn != mixer.repeaterOn) {   // armed: waits for the next step / beat on the grid
+        float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 10.0f);
+        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(255, 255, 255, static_cast<int>(90 + 140 * pulse)), 4.0f, 0, 2.0f);
+    }
+    if (ImGui::IsItemHovered()) Hint("Beat repeat of the master output.\nOn / off lands on the next step (next beat for windows of 4+ steps) so the loop stays on the grid.");
+    {
+        // Density = how long a slice of the master the stutter loops, in steps
+        // (1/16 ... 1 step = glitch, 2 / 4 / 6 / 8 steps = beat-repeat).
+        char dens[24];
+        std::snprintf(dens, sizeof(dens), "DENS %s", kRepeaterDensities[std::clamp(mixer.repeaterWantDensity, 0, kNumRepeaterDensities - 1)].label);
+        ImGui::SetNextItemWidth(put(1, ImVec2(84, 0)).x);
+        if (ChoiceBegin("##dens", dens, ImGuiComboFlags_HeightLargest)) {
+            for (int k = 0; k < kNumRepeaterDensities; ++k) {
+                int idx = kRepeaterDensityDisplayOrder[k];
+                char item[32];
+                std::snprintf(item, sizeof(item), "%s%s", kRepeaterDensities[idx].label, idx >= 5 ? "  steps" : (idx == 0 ? "  step" : "  step"));
+                if (ImGui::Selectable(item, mixer.repeaterWantDensity == idx)) {
+                    mixer.repeaterWantDensity = idx;
+                    app.SetStatus(std::string("STUTTER DENSITY: ") + kRepeaterDensities[idx].label);
+                }
+            }
+            ChoiceEnd();
+        }
+        if (ImGui::IsItemHovered()) Hint("Stutter density: length of the looped slice in steps\n(fractions of a step = glitchy, 2 / 4 / 6 / 8 = beat repeat)");
+    }
+}
+
+// rows 2 + 3: FILL and RISER. Built for playing: < > step to the next / previous sound in one click, the name opens the list (where
+// your own samples are added before the show). FILL: BEAT = a generated one-bar drum break, SMPL = one of your own fill samples for
+// the length beside it (drums silent meanwhile). Smaller type so both rows fit next to the mute buttons at 1440 points.
+void BottomPanel::DrawFillRow(AppState& app, const Slot* slots) {
+    auto put = [&](int i, ImVec2 mac) { return PutSlot(slots ? &slots[i].at : nullptr, slots ? &slots[i].size : nullptr, i, mac, 2.0f); };
+    const auto& breaks = AllDrumBreaks();
+    if (ToggleButton(app.liveFillSampleMode ? "SMPL##fillMode" : "BEAT##fillMode", app.liveFillSampleMode, put(0, ImVec2(34, 22)), ToggleTab()))
+        app.liveFillSampleMode = !app.liveFillSampleMode;
+    if (ImGui::IsItemHovered()) Hint("What FILL plays: BEAT = a generated one-bar drum break, SMPL = one of your own samples. Click to switch.");
+    const auto& mine = app.project.liveFillSamples;
+    const int nMine = static_cast<int>(mine.size());
+    auto step = [&](int dir) {
+        if (app.liveFillSampleMode) app.StepLiveFill(dir);
+        else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = ((std::clamp(app.rndBreakIndex, 0, n - 1) + dir) % n + n) % n; }   // 0 = RANDOM
+    };
+    if (ArrowKey("##<fillPrev", ImGuiDir_Left, put(1, ImVec2(14, 22)))) step(-1);
+    if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The previous of your fill samples" : "The previous drum break (RANDOM comes before the first)");
+    ImGui::SetNextItemWidth(put(2, ImVec2(72, 0)).x);
+    if (app.liveFillSampleMode) {
+        const std::string cur = nMine ? app.LiveFillPicked() : std::string("CHOOSE...");
+        if (ChoiceBegin("##fillSmp", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
+            ImGui::TextDisabled("MY FILLS (THIS PROJECT)");
+            int removeAt = -1;
+            for (int i = 0; i < nMine; ++i) {
+                ImGui::PushID(i);
+                const bool missing = app.SampleMissing(mine[static_cast<size_t>(i)]);
+                if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.35f, 0.3f, 1.0f));
+                if (ImGui::Selectable(mine[static_cast<size_t>(i)].c_str(), i == app.liveFillPick)) app.PickLiveFill(i);
+                if (missing) ImGui::PopStyleColor();
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) removeAt = i;
+                if (ImGui::IsItemHovered()) Hint(missing ? "This file is not in the project's samples/ folder any more. Right-click = take it out of the list." : "Click = play this one on FILL.  Right-click = take it out of the list (the file stays).");
+                ImGui::PopID();
+            }
+            if (nMine == 0) ImGui::TextDisabled("  none yet");
+            ImGui::Separator();
+            if (ImGui::Selectable("+ ADD A SAMPLE...")) app.OpenLibrary(AppState::LibTarget::LiveFill);
+            if (ImGui::IsItemHovered()) Hint("Choose from this project's samples, MY LIBRARY or Finder (a file from outside is copied into the project).");
+            ChoiceEnd();
+            if (removeAt >= 0) app.RemoveLiveFillSample(removeAt);
+        }
+        if (ImGui::IsItemHovered()) Hint("%s", nMine ? (cur + ": your fill sample. Click for the list (add / take out).").c_str() : "No fill samples yet: click to add one.");
+    } else {
+        const std::string cur = app.rndBreakIndex <= 0 ? "RANDOM" : breaks[std::min<int>(app.rndBreakIndex - 1, breaks.size() - 1)].name;
+        if (ChoiceBegin("##fill", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::Selectable("RANDOM", app.rndBreakIndex <= 0)) app.rndBreakIndex = 0;
+            for (int i = 0; i < kNumDrumBreaks; ++i) {
+                if (ImGui::Selectable(breaks[i].name, app.rndBreakIndex == i + 1)) app.rndBreakIndex = i + 1;
+            }
+            ChoiceEnd();
+        }
+        if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the drum break FILL plays. Click for the list.").c_str());
+    }
+    if (ArrowKey("##>fillNext", ImGuiDir_Right, put(3, ImVec2(14, 22)))) step(1);
+    if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The next of your fill samples" : "The next drum break");
+    ImGui::BeginDisabled(!app.liveFillSampleMode);   // a drum break is always one bar
+    ImGui::SetNextItemWidth(put(4, ImVec2(46, 0)).x);
+    const int li = app.liveFillSampleMode ? std::clamp(app.liveFillLenIdx, 0, Sequencer::kNumLiveFillLens - 1) : 3;
+    static const char* const kLenShort[Sequencer::kNumLiveFillLens] = {"1/2 B", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS"};
+    if (ChoiceBegin("##fillLen", kLenShort[li], ImGuiComboFlags_NoArrowButton)) {
+        for (int i = 0; i < Sequencer::kNumLiveFillLens; ++i) if (ImGui::Selectable(AppState::kLiveFillLenLabel[i], i == li)) app.liveFillLenIdx = i;
+        ChoiceEnd();
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(app.liveFillSampleMode ? "How long the fill sample plays (fitted to the project tempo; cut there with a short fade). The drums are silent for this time."
+                                                                                              : "A drum break is always one bar. SMPL fills can be 1/2 beat to 2 bars.");
+    const bool pending = app.LiveFillPending();
+    const bool active = app.LiveFillActive();
+    const char* lbl = pending ? "QUEUED###FILL" : active ? "PLAYING###FILL" : "FILL###FILL";
+    if (ToggleButton(lbl, pending || active, put(5, ImVec2(46, 22)), TogglePlaying())) {
+        if (pending) app.CancelLiveFill(); else app.ArmLiveFill();
+    }
+    if (ImGui::IsItemHovered()) Hint(pending ? "Queued for the next bar - click to cancel"
+                                             : app.liveFillSampleMode ? "Play the chosen fill sample from the next bar" : "Queue the selected one-bar drum break at the next bar");
+}
+
+// RISER  < name > | drop bar | trigger
+void BottomPanel::DrawRiserRow(AppState& app, const Slot* slots) {
+    auto put = [&](int i, ImVec2 mac) { return PutSlot(slots ? &slots[i].at : nullptr, slots ? &slots[i].size : nullptr, i, mac, 2.0f); };
+    if (ArrowKey("##<riserPrev", ImGuiDir_Left, put(0, ImVec2(14, 22)))) app.StepLiveRiser(-1);
+    if (ImGui::IsItemHovered()) Hint("The previous riser (RANDOM comes before the first)");
+    const int ri = app.rndRiserIndex - 1;
+    const bool valid = ri >= 0 && ri < RiserPlayer::kMaxSounds && !app.engine.Risers().NameAt(ri).empty();
+    const std::string cur = app.rndRiserIndex <= 0 ? "RANDOM" : valid ? app.engine.Risers().NameAt(ri) : "(NOT LOADED)";
+    ImGui::SetNextItemWidth(put(1, ImVec2(72, 0)).x);
+    if (ChoiceBegin("##riser", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("RANDOM", app.rndRiserIndex <= 0)) app.PickLiveRiser(0);
+        const std::vector<int> list = app.LiveRiserList();
+        bool mineHdr = false;
+        ImGui::TextDisabled("READY-MADE");
+        for (int idx : list) {
+            if (idx >= RiserPlayer::kFirstUser && !mineHdr) { mineHdr = true; ImGui::TextDisabled("MINE (THIS PROJECT)"); }
+            ImGui::PushID(idx);
+            if (ImGui::Selectable(app.engine.Risers().NameAt(idx).c_str(), app.rndRiserIndex == idx + 1)) app.PickLiveRiser(idx + 1);
+            ImGui::PopID();
+        }
+        if (!mineHdr) { ImGui::TextDisabled("MINE (THIS PROJECT)"); ImGui::TextDisabled("  none yet"); }
+        ImGui::Separator();
+        if (ImGui::Selectable("+ ADD A SAMPLE...##riserAdd")) app.OpenLibrary(AppState::LibTarget::LiveRiser);
+        if (ImGui::IsItemHovered()) Hint("Choose from MY LIBRARY or Finder: the file is copied into the project's transitions and its peak lands on the DROP bar.");
+        ChoiceEnd();
+    }
+    if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the riser. Click for the list (built-in, MINE, + ADD A SAMPLE...).").c_str());
+    if (ArrowKey("##>riserNext", ImGuiDir_Right, put(2, ImVec2(14, 22)))) app.StepLiveRiser(1);
+    if (ImGui::IsItemHovered()) Hint("The next riser");
+    {
+        static const char* const kDropLbl[4] = {"1 BAR", "2 BARS", "4 BARS", "8 BARS"};   // v44.48: the word DROP is in the hint
+        ImGui::SetNextItemWidth(put(3, ImVec2(46, 0)).x);
+        if (ChoiceBegin("##riserdrop", kDropLbl[std::clamp(app.riserDropIdx, 0, 3)], ImGuiComboFlags_NoArrowButton)) {
+            for (int i = 0; i < 4; ++i) if (ImGui::Selectable(kDropLbl[i], i == app.riserDropIdx)) app.riserDropIdx = i;
+            ChoiceEnd();
+        }
+        if (ImGui::IsItemHovered()) Hint("DROP: the riser's peak lands exactly on this bar line.\n1 BAR = the next bar line (at least half a second away).");
+    }
+    bool pending = app.sequencer.IsRiserPending();
+    bool active = app.engine.Risers().AnyActive();
+    const char* lbl = pending ? "QUEUED###RISER" : active ? "PLAYING###RISER" : "RISER###RISER";
+    if (ToggleButton(lbl, pending || active, put(4, ImVec2(46, 22)), TogglePlaying())) {
+        if (pending) app.CancelPendingRiser(); else app.TriggerRiser();
+    }
+    if (ImGui::IsItemHovered()) Hint(pending ? "Waiting for its start - click to cancel"
+                                                          : "Build to the drop: the riser starts so that its peak lands on the chosen bar line");
+}
+
+void BottomPanel::DrawLive(AppState& app) {
     ImGui::BeginGroup();
     ImGui::TextColored(vis::kHeadingV, "LIVE");
     if (app.DecksActive()) {   // LIVE decks: the switches below always play deck A
@@ -611,211 +838,113 @@ void BottomPanel::DrawLive(AppState& app) {
     // v44.54: NEXT BAR - lit: a click on a bar, an S or a group button waits and takes effect on the next bar line (like a FILL);
     // off: it acts at once. A waiting button pulses; a second click on it cancels it.
     ImGui::SameLine(0, 14);
-    {
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 0.0f));
-        if (ToggleButton("NEXT BAR", app.quantizeSwitches, ImVec2(74, 16))) {
-            app.quantizeSwitches = !app.quantizeSwitches;
-            app.SetStatus(app.quantizeSwitches ? "NEXT BAR ON: MUTE, SOLO AND GROUPS WAIT FOR THE NEXT BAR" : "NEXT BAR OFF: MUTE, SOLO AND GROUPS ACT AT ONCE");
-        }
-        ImGui::PopStyleVar();
-        if (ImGui::IsItemHovered()) Hint("NEXT BAR: mute, solo and the group buttons wait for the next bar line (like a fill) instead of acting at once.\nA waiting button pulses; click it again to cancel. Off = real time.  (STUTTER and scenes keep their own timing.)");
-    }
+    DrawNextBar(app, ImVec2(74, 16));
 
-    ImGui::BeginGroup(); // XY pad
-    const float kPad = 84.0f;   // v44.48: 92 -> 84 so the instrument bars and their group buttons fit next to it
-    ImGui::InvisibleButton("xy", ImVec2(kPad, kPad));
-    bool dragging = ImGui::IsItemActive();
-    ImVec2 p0 = ImGui::GetItemRectMin(), p1 = ImGui::GetItemRectMax();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p0, p1, vis::kInset, 8.0f);
-    dl->AddRect(p0, p1, vis::kLineHi, 8.0f);
-    ImVec2 mid((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
-    dl->AddLine(ImVec2(mid.x, p0.y), ImVec2(mid.x, p1.y), vis::kCellHover, 1.0f);
-    dl->AddLine(ImVec2(p0.x, mid.y), ImVec2(p1.x, mid.y), vis::kCellHover, 1.0f);
-    if (dragging) {
-        ImVec2 m = ImGui::GetIO().MousePos;
-        app.SetMasterHpfAmount(std::clamp((m.x - p0.x) / kPad, 0.0f, 1.0f));
-        app.SetMasterLpfAmount(std::clamp((m.y - p0.y) / kPad, 0.0f, 1.0f));
-    }
-    const float inset = 9.0f; // keep the dot (and its ring) inside the pad even at the corners
-    ImVec2 dot(p0.x + inset + mixer.masterHpfAmount * (kPad - 2 * inset), p0.y + inset + mixer.masterLpfAmount * (kPad - 2 * inset));
-    dl->AddCircleFilled(dot, 6.0f, vis::kAccent);
-    dl->AddCircle(dot, 10.0f, vis::kAccentDim, 0, 2.0f);
-    if (dragging || ImGui::IsItemHovered()) Hint("FILTER XY  HPF %.0f%%  LPF %.0f%%", mixer.masterHpfAmount * 100.0f, mixer.masterLpfAmount * 100.0f);
+    ImGui::BeginGroup();
+    DrawFilterPad(app, ImVec2(84.0f, 84.0f));   // v44.48: 92 -> 84 so the instrument bars and their group buttons fit next to it
     ImGui::EndGroup();
-
     ImGui::SameLine(0, 10);
     DrawMutePads(app);
-
     ImGui::SameLine(0, 10);
+
     ImGui::BeginGroup();
-    const float btnH = 24.0f;
-
-    // row 1: STUTTER | DENS   (v44.48: MUTE ALL moved to the group buttons next to the instrument bars)
-    if (ToggleButton("STUTTER", mixer.repeaterWantOn, ImVec2(70, btnH))) app.ToggleRepeater();
-    if (mixer.repeaterWantOn != mixer.repeaterOn) {   // armed: waits for the next step / beat on the grid
-        float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 10.0f);
-        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(255, 255, 255, static_cast<int>(90 + 140 * pulse)), 4.0f, 0, 2.0f);
-    }
-    if (ImGui::IsItemHovered()) Hint("Beat repeat of the master output.\nOn / off lands on the next step (next beat for windows of 4+ steps) so the loop stays on the grid.");
-    ImGui::SameLine(0, 4);
-    {
-        // Density = how long a slice of the master the stutter loops, in steps
-        // (1/16 ... 1 step = glitch, 2 / 4 / 6 / 8 steps = beat-repeat).
-        char dens[24];
-        std::snprintf(dens, sizeof(dens), "DENS %s", kRepeaterDensities[std::clamp(mixer.repeaterWantDensity, 0, kNumRepeaterDensities - 1)].label);
-        ImGui::SetNextItemWidth(84);
-        if (ChoiceBegin("##dens", dens, ImGuiComboFlags_HeightLargest)) {
-            for (int k = 0; k < kNumRepeaterDensities; ++k) {
-                int idx = kRepeaterDensityDisplayOrder[k];
-                char item[32];
-                std::snprintf(item, sizeof(item), "%s%s", kRepeaterDensities[idx].label, idx >= 5 ? "  steps" : (idx == 0 ? "  step" : "  step"));
-                if (ImGui::Selectable(item, mixer.repeaterWantDensity == idx)) {
-                    mixer.repeaterWantDensity = idx;
-                    app.SetStatus(std::string("STUTTER DENSITY: ") + kRepeaterDensities[idx].label);
-                }
-            }
-            ChoiceEnd();
-        }
-        if (ImGui::IsItemHovered()) Hint("Stutter density: length of the looped slice in steps\n(fractions of a step = glitchy, 2 / 4 / 6 / 8 = beat repeat)");
-    }
-
-    // rows 2 + 3: FILL and RISER. Built for playing: < > step to the next / previous sound in one click, the name opens the list (where
-    // your own samples are added before the show). FILL: BEAT = a generated one-bar drum break, SMPL = one of your own fill samples for
-    // the length beside it (drums silent meanwhile). Smaller type so both rows fit next to the mute buttons at 1440 points.
-    const auto& breaks = AllDrumBreaks();
-    ImGui::PushFont(nullptr, 11.0f);
+    DrawStutter(app, nullptr);   // v44.48: MUTE ALL moved to the group buttons next to the instrument bars
+    ImGui::PushFont(nullptr, 11.0f);   // smaller type so both rows fit next to the mute buttons at 1440 points
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 4.0f));
-    constexpr float kArrowW = 14.0f, kNameW = 72.0f, kLenW = 46.0f, kGoW = 46.0f, kGap = 2.0f;
-    const ImVec2 kArrow(kArrowW, btnH - 2), kGo(kGoW, btnH - 2);
-    {
-        if (ToggleButton(app.liveFillSampleMode ? "SMPL##fillMode" : "BEAT##fillMode", app.liveFillSampleMode, ImVec2(34, btnH - 2), ToggleTab()))
-            app.liveFillSampleMode = !app.liveFillSampleMode;
-        if (ImGui::IsItemHovered()) Hint("What FILL plays: BEAT = a generated one-bar drum break, SMPL = one of your own samples. Click to switch.");
-        ImGui::SameLine(0, kGap);
-        const auto& mine = app.project.liveFillSamples;
-        const int nMine = static_cast<int>(mine.size());
-        auto step = [&](int dir) {
-            if (app.liveFillSampleMode) app.StepLiveFill(dir);
-            else { const int n = kNumDrumBreaks + 1; app.rndBreakIndex = ((std::clamp(app.rndBreakIndex, 0, n - 1) + dir) % n + n) % n; }   // 0 = RANDOM
-        };
-        if (ArrowKey("##<fillPrev", ImGuiDir_Left, kArrow)) step(-1);
-        if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The previous of your fill samples" : "The previous drum break (RANDOM comes before the first)");
-        ImGui::SameLine(0, kGap);
-        ImGui::SetNextItemWidth(kNameW);
-        if (app.liveFillSampleMode) {
-            const std::string cur = nMine ? app.LiveFillPicked() : std::string("CHOOSE...");
-            if (ChoiceBegin("##fillSmp", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
-                ImGui::TextDisabled("MY FILLS (THIS PROJECT)");
-                int removeAt = -1;
-                for (int i = 0; i < nMine; ++i) {
-                    ImGui::PushID(i);
-                    const bool missing = app.SampleMissing(mine[static_cast<size_t>(i)]);
-                    if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.35f, 0.3f, 1.0f));
-                    if (ImGui::Selectable(mine[static_cast<size_t>(i)].c_str(), i == app.liveFillPick)) app.PickLiveFill(i);
-                    if (missing) ImGui::PopStyleColor();
-                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) removeAt = i;
-                    if (ImGui::IsItemHovered()) Hint(missing ? "This file is not in the project's samples/ folder any more. Right-click = take it out of the list." : "Click = play this one on FILL.  Right-click = take it out of the list (the file stays).");
-                    ImGui::PopID();
-                }
-                if (nMine == 0) ImGui::TextDisabled("  none yet");
-                ImGui::Separator();
-                if (ImGui::Selectable("+ ADD A SAMPLE...")) app.OpenLibrary(AppState::LibTarget::LiveFill);
-                if (ImGui::IsItemHovered()) Hint("Choose from this project's samples, MY LIBRARY or Finder (a file from outside is copied into the project).");
-                ChoiceEnd();
-                if (removeAt >= 0) app.RemoveLiveFillSample(removeAt);
-            }
-            if (ImGui::IsItemHovered()) Hint("%s", nMine ? (cur + ": your fill sample. Click for the list (add / take out).").c_str() : "No fill samples yet: click to add one.");
-        } else {
-            const std::string cur = app.rndBreakIndex <= 0 ? "RANDOM" : breaks[std::min<int>(app.rndBreakIndex - 1, breaks.size() - 1)].name;
-            if (ChoiceBegin("##fill", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
-                if (ImGui::Selectable("RANDOM", app.rndBreakIndex <= 0)) app.rndBreakIndex = 0;
-                for (int i = 0; i < kNumDrumBreaks; ++i) {
-                    if (ImGui::Selectable(breaks[i].name, app.rndBreakIndex == i + 1)) app.rndBreakIndex = i + 1;
-                }
-                ChoiceEnd();
-            }
-            if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the drum break FILL plays. Click for the list.").c_str());
-        }
-        ImGui::SameLine(0, kGap);
-        if (ArrowKey("##>fillNext", ImGuiDir_Right, kArrow)) step(1);
-        if (ImGui::IsItemHovered()) Hint(app.liveFillSampleMode ? "The next of your fill samples" : "The next drum break");
-        ImGui::SameLine(0, kGap);
-        ImGui::BeginDisabled(!app.liveFillSampleMode);   // a drum break is always one bar
-        ImGui::SetNextItemWidth(kLenW);
-        const int li = app.liveFillSampleMode ? std::clamp(app.liveFillLenIdx, 0, Sequencer::kNumLiveFillLens - 1) : 3;
-        static const char* const kLenShort[Sequencer::kNumLiveFillLens] = {"1/2 B", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS"};
-        if (ChoiceBegin("##fillLen", kLenShort[li], ImGuiComboFlags_NoArrowButton)) {
-            for (int i = 0; i < Sequencer::kNumLiveFillLens; ++i) if (ImGui::Selectable(AppState::kLiveFillLenLabel[i], i == li)) app.liveFillLenIdx = i;
-            ChoiceEnd();
-        }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Hint(app.liveFillSampleMode ? "How long the fill sample plays (fitted to the project tempo; cut there with a short fade). The drums are silent for this time."
-                                                                                                  : "A drum break is always one bar. SMPL fills can be 1/2 beat to 2 bars.");
-        ImGui::SameLine(0, kGap);
-        const bool pending = app.LiveFillPending();
-        const bool active = app.LiveFillActive();
-        const char* lbl = pending ? "QUEUED###FILL" : active ? "PLAYING###FILL" : "FILL###FILL";
-        if (ToggleButton(lbl, pending || active, kGo, TogglePlaying())) {
-            if (pending) app.CancelLiveFill(); else app.ArmLiveFill();
-        }
-        if (ImGui::IsItemHovered()) Hint(pending ? "Queued for the next bar - click to cancel"
-                                                 : app.liveFillSampleMode ? "Play the chosen fill sample from the next bar" : "Queue the selected one-bar drum break at the next bar");
-    }
-    // row 3: RISER  < name > | drop bar | trigger
-    {
-        if (ArrowKey("##<riserPrev", ImGuiDir_Left, kArrow)) app.StepLiveRiser(-1);
-        if (ImGui::IsItemHovered()) Hint("The previous riser (RANDOM comes before the first)");
-        ImGui::SameLine(0, kGap);
-        const int ri = app.rndRiserIndex - 1;
-        const bool valid = ri >= 0 && ri < RiserPlayer::kMaxSounds && !app.engine.Risers().NameAt(ri).empty();
-        const std::string cur = app.rndRiserIndex <= 0 ? "RANDOM" : valid ? app.engine.Risers().NameAt(ri) : "(NOT LOADED)";
-        ImGui::SetNextItemWidth(kNameW);
-        if (ChoiceBegin("##riser", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
-            if (ImGui::Selectable("RANDOM", app.rndRiserIndex <= 0)) app.PickLiveRiser(0);
-            const std::vector<int> list = app.LiveRiserList();
-            bool mineHdr = false;
-            ImGui::TextDisabled("READY-MADE");
-            for (int idx : list) {
-                if (idx >= RiserPlayer::kFirstUser && !mineHdr) { mineHdr = true; ImGui::TextDisabled("MINE (THIS PROJECT)"); }
-                ImGui::PushID(idx);
-                if (ImGui::Selectable(app.engine.Risers().NameAt(idx).c_str(), app.rndRiserIndex == idx + 1)) app.PickLiveRiser(idx + 1);
-                ImGui::PopID();
-            }
-            if (!mineHdr) { ImGui::TextDisabled("MINE (THIS PROJECT)"); ImGui::TextDisabled("  none yet"); }
-            ImGui::Separator();
-            if (ImGui::Selectable("+ ADD A SAMPLE...##riserAdd")) app.OpenLibrary(AppState::LibTarget::LiveRiser);
-            if (ImGui::IsItemHovered()) Hint("Choose from MY LIBRARY or Finder: the file is copied into the project's transitions and its peak lands on the DROP bar.");
-            ChoiceEnd();
-        }
-        if (ImGui::IsItemHovered()) Hint("%s", (cur + ": the riser. Click for the list (built-in, MINE, + ADD A SAMPLE...).").c_str());
-        ImGui::SameLine(0, kGap);
-        if (ArrowKey("##>riserNext", ImGuiDir_Right, kArrow)) app.StepLiveRiser(1);
-        if (ImGui::IsItemHovered()) Hint("The next riser");
-        ImGui::SameLine(0, kGap);
-        {
-            static const char* const kDropLbl[4] = {"1 BAR", "2 BARS", "4 BARS", "8 BARS"};   // v44.48: the word DROP is in the hint
-            ImGui::SetNextItemWidth(kLenW);
-            if (ChoiceBegin("##riserdrop", kDropLbl[std::clamp(app.riserDropIdx, 0, 3)], ImGuiComboFlags_NoArrowButton)) {
-                for (int i = 0; i < 4; ++i) if (ImGui::Selectable(kDropLbl[i], i == app.riserDropIdx)) app.riserDropIdx = i;
-                ChoiceEnd();
-            }
-            if (ImGui::IsItemHovered()) Hint("DROP: the riser's peak lands exactly on this bar line.\n1 BAR = the next bar line (at least half a second away).");
-        }
-        ImGui::SameLine(0, kGap);
-        bool pending = app.sequencer.IsRiserPending();
-        bool active = app.engine.Risers().AnyActive();
-        const char* lbl = pending ? "QUEUED###RISER" : active ? "PLAYING###RISER" : "RISER###RISER";
-        if (ToggleButton(lbl, pending || active, kGo, TogglePlaying())) {
-            if (pending) app.CancelPendingRiser(); else app.TriggerRiser();
-        }
-        if (ImGui::IsItemHovered()) Hint(pending ? "Waiting for its start - click to cancel"
-                                                              : "Build to the drop: the riser starts so that its peak lands on the chosen bar line");
-    }
+    DrawFillRow(app, nullptr);
+    DrawRiserRow(app, nullptr);
     ImGui::PopStyleVar();
     ImGui::PopFont();
     ImGui::EndGroup();
     ImGui::EndGroup();
+}
+
+// The LIVE page of PERFORM: a pad with a name per instrument (tap = mute, S under it = solo), the group buttons under them, the filter in the
+// middle, NEXT BAR / STUTTER / FILL / RISER at the right.
+void BottomPanel::DrawLiveTouch(AppState& app) {
+    using namespace instrument_switches;
+    constexpr int brick = -1;
+    const ImVec2 o = ImGui::GetCursorScreenPos(), room(ImGui::GetContentRegionAvail().x, std::max(230.0f, ImGui::GetContentRegionAvail().y));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float leftW = std::floor(room.x * 0.54f), rightW = 252.0f, gap = 7.0f;
+    const int armed = app.ArmedScene();
+    {
+        // while a scene launch waits, the switches mean the scene that is coming (as on the Mac, see DrawMutePads)
+        AppState::ArmScope arm(app, armed);
+        const int half = kNumTracks / 2, scene = app.project.currentPattern;
+        const float groupsH = 56.0f, soloH = 27.0f, blockH = (room.y - groupsH - 12.0f) * 0.5f, padH = blockH - soloH - 4.0f - 8.0f, padW = (leftW - (half - 1) * gap) / half;
+        const bool anySolo = app.SwAnySolo(brick);
+        ImGui::PushFont(nullptr, 14.0f);
+        for (int t = 0; t < kNumTracks; ++t) {
+            const int pos = TrackDisplayPos(t);
+            const ImVec2 p0(o.x + (pos % half) * (padW + gap), o.y + (pos / half) * blockH), p1(p0.x + padW, p0.y + padH);
+            const bool has = app.TrackHasNotes(scene, t), muted = app.SwMuted(brick, t), solo = app.SwSolo(brick, t), silenced = anySolo && !solo;
+            char name[16];
+            std::snprintf(name, sizeof name, "%.8s", TrackDisplayName(app.CurrentPattern().tracks[static_cast<size_t>(t)]).c_str());
+            ImGui::PushID(t);
+            ImGui::SetCursorScreenPos(p0);
+            if (ImGui::InvisibleButton("##bar", ImVec2(padW, padH))) app.LiveSwitch(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t));
+            const bool hov = ImGui::IsItemHovered();
+            DrawBar(dl, t, p0, p1, has, muted, silenced, name);
+            if (hov) dl->AddRect(p0, p1, vis::kLineHi, 3.0f);
+            if (app.SwQueued(AppState::QueuedSwitch::Mute, static_cast<uint16_t>(t))) PendingOutline(p0, p1);
+            if (hov) Hint("%s: %s.  Tap = mute / unmute.  S under the pad = solo.", name, StateWord(has, muted, silenced, solo));
+            if (SoloCell("##solo", ImVec2(p0.x, p1.y + 4.0f), solo, !has, ImVec2(padW, soloH))) app.LiveSwitch(AppState::QueuedSwitch::Solo, static_cast<uint16_t>(t));
+            if (app.SwQueued(AppState::QueuedSwitch::Solo, static_cast<uint16_t>(t))) PendingOutline(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            if (ImGui::IsItemHovered()) Hint("%s solo: only this instrument plays. Press again to bring the others back.", name);
+            ImGui::PopID();
+        }
+        ImGui::PopFont();
+        // the groups in one row; with a button of the performer's own there are two rows, so every name still fits
+        const int n = 6 + LiveGroupsShown(app.project), cols = n <= 7 ? n : 5;
+        const float gy = o.y + room.y - groupsH, bw = (leftW - (cols - 1) * 6.0f) / cols, bh = n <= 7 ? groupsH : (groupsH - 4.0f) * 0.5f;
+        auto at = [&](int k) { return ImVec2(o.x + (k % cols) * (bw + 6.0f), gy + (k / cols) * (bh + 4.0f)); };
+        static constexpr int kPlace[6] = {1, 2, 3, 4, 0, 5};   // MUTE ALL first
+        DrawGroupsAt(app, brick, [&](int i) { return at(kPlace[i]); }, bw, bh, n <= 7 ? 12.0f : 13.0f);
+        DrawLiveGroupsAt(app, [&](int, int shown) { return at(6 + shown); }, bw, bh, n <= 7 ? 12.0f : 13.0f);
+    }
+
+    const float rx = o.x + room.x - rightW, fx = o.x + leftW + 16.0f;
+    const ImVec2 filter(std::max(90.0f, rx - 14.0f - fx), room.y);
+    ImGui::SetCursorScreenPos(ImVec2(fx, o.y));
+    DrawFilterPad(app, filter);
+    dl->AddText(ImVec2(fx + 8.0f, o.y + room.y - ImGui::GetTextLineHeight() - 6.0f), vis::kTextDim, "FILTER");
+
+    // the right column: heights in the proportions of the mockup, whatever room there is
+    const float k = (room.y - 5.0f * 6.0f) / 242.0f;
+    const float hNext = 34.0f * k, hGo = 44.0f * k, hName = 38.0f * k;
+    float y = o.y;
+    const float nextW = armed >= 0 ? 110.0f : rightW;
+    ImGui::SetCursorScreenPos(ImVec2(rx, y));
+    DrawNextBar(app, ImVec2(nextW, hNext));
+    if (armed >= 0) {
+        char t[32]; std::snprintf(t, sizeof t, "NEXT: SCENE %02d", armed + 1);
+        ImGui::SetCursorScreenPos(ImVec2(rx + nextW + 10.0f, y + (hNext - ImGui::GetTextLineHeight()) * 0.5f));
+        ImGui::TextColored(vis::kOnV, "%s", t);
+        if (ImGui::IsItemHovered()) Hint("A scene is waiting for its launch: mute, solo and the group buttons set THAT scene, and sound from its first beat. The scene that plays now is not touched.");
+    }
+    y += hNext + 6.0f;
+    const float goW = 116.0f, x2 = rx + goW + 8.0f, w2 = rightW - goW - 8.0f, arrow = 40.0f;
+    ImGui::PushFont(nullptr, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f));
+    const Slot stutter[2] = {{ImVec2(rx, y), ImVec2(goW, hGo)}, {ImVec2(x2, y), ImVec2(w2, hGo)}};
+    DrawStutter(app, stutter);
+    y += hGo + 6.0f;
+    auto name = [&](float ny, int i) {   // < name >
+        const float x = i == 0 ? rx : i == 1 ? rx + arrow + 4.0f : rx + rightW - arrow;
+        return Slot{ImVec2(x, ny), ImVec2(i == 1 ? rightW - 2.0f * arrow - 8.0f : arrow, hName)};
+    };
+    const float ny1 = y + hGo + 4.0f;
+    const Slot fill[6] = {{ImVec2(x2, y), ImVec2(52.0f, hGo)}, name(ny1, 0), name(ny1, 1), name(ny1, 2), {ImVec2(x2 + 58.0f, y), ImVec2(w2 - 58.0f, hGo)}, {ImVec2(rx, y), ImVec2(goW, hGo)}};
+    DrawFillRow(app, fill);
+    y = ny1 + hName + 8.0f;
+    const float ny2 = y + hGo + 4.0f;
+    const Slot riser[5] = {name(ny2, 0), name(ny2, 1), name(ny2, 2), {ImVec2(x2, y), ImVec2(w2, hGo)}, {ImVec2(rx, y), ImVec2(goW, hGo)}};
+    DrawRiserRow(app, riser);
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(room);
 }
 
 } // namespace t8::desktop

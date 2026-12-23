@@ -23,11 +23,20 @@ class BottomPanel {
 public:
     void Draw(AppState& app);
     void DrawBrowsers(AppState& app);   // v44.26: the kit browser, the beat browser and the kit audition (also needed on TRACK)
-    // Pi touch layout (E3, PERFORM): RANDOM / KIT on top, the LIVE block under it (the Mac puts them side by side).
-    void DrawStacked(AppState& app);
+    // Pi touch layout, PERFORM (approved mockup mockups/touch_perform_mixer, sem 2026-12-23): the same controls at finger size on two pages,
+    // `page` 0 = LIVE, 1 = RANDOM / KIT (the Mac puts them side by side).
+    void DrawTouch(AppState& app, int& page);
 
 private:
-    void DrawRandomKit(AppState& app);
+    // One control of a row: where the touch layout puts it. Without a table (the Mac) the row flows from left to right.
+    struct Slot { ImVec2 at, size; };
+    void DrawRandomKit(AppState& app, bool big = false);
+    void DrawLiveTouch(AppState& app);
+    void DrawNextBar(AppState& app, ImVec2 size);
+    void DrawFilterPad(AppState& app, ImVec2 size);
+    void DrawStutter(AppState& app, const Slot* slots);
+    void DrawFillRow(AppState& app, const Slot* slots);
+    void DrawRiserRow(AppState& app, const Slot* slots);
     void DrawLive(AppState& app);
     void DrawMutePads(AppState& app);
     void OpenKitBrowser(AppState& app);
@@ -39,6 +48,8 @@ private:
     void ApplyBeat(AppState& app, int beatIndex);   // 0 = random, 1.. = typical beats, then the saved ones
     void RunKitAudition(AppState& app);
     void ScheduleKitAudition();
+
+    int touchDrawnAt_ = -10;   // the last frame (midimap::State::frame) PERFORM was drawn in
 
     ListBrowser kitBrowser_, beatBrowser_, styleBrowser_;
     SampleBrowser sampleBrowser_;   // C4b: the one SAMPLES browser (was the MY SAMPLES card browser)

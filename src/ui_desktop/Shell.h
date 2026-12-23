@@ -43,6 +43,7 @@ struct ShellPanels {
         int tab = 0;          // 0 LIVE, 1 SOUND, 2 CHORDS, 3 MIX, 4 TRACK, 5 MENU
         int liveView = 0;     // LIVE: 0 STEPS, 1 NOTES, 2 LANES, 3 PERFORM, 4 DECKS
         int stepsPage = 0;    // STEPS: 0 ALL 12 (the main grid), 1 DRUMS, 2 MELODY
+        int performPage = 0;  // PERFORM: 0 LIVE (the pads), 1 RANDOM / KIT
         int mixView = 0;      // MIX: 0 MIXER, 1 MIX LAB, 2 MASTER FX
         bool songSheet = false;   // the SONG sheet (key, scale, length, swing, grid, launch, groove) is open
         int lastTool = 0;     // the tool open last frame (a key opening CHORD LAB / MIX LAB / MASTER FX moves to its tab)
