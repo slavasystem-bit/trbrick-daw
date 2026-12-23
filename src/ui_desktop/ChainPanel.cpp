@@ -389,23 +389,8 @@ void ChainPanel::Draw(AppState& app) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             Hint(empty ? "Make a loop first (click the squares), then throw it into the track." : "Happy with this loop? It becomes the next brick of the track,\nand the TRACK screen opens to build the track from the bricks.");
     }
-    if (app.sequencer.PendingScene() >= 0 && app.sequencer.IsPlaying()) {   // v44.40: what is waiting, and for how long
-        const int lqv = app.sequencer.LaunchQuantize();
-        const char* qn = lqv == Sequencer::kLaunchBeat ? "BEAT" : (lqv == Sequencer::kLaunchLoop ? "LOOP" : "BAR");
-        const double beats = app.sequencer.BeatsUntilLaunch();
-        const double q = app.sequencer.LaunchQuantumBeats();
-        ImGui::SetCursorPos(ImVec2(cx - 360.0f, rowY + 34.0f));
-        const ImVec2 o = ImGui::GetCursorScreenPos();
-        ImDrawList* cdl = ImGui::GetWindowDrawList();
-        const ImVec2 c(o.x + 9.0f, o.y + 9.0f);
-        cdl->AddCircle(c, 7.0f, IM_COL32(58, 61, 73, 255), 24, 2.4f);
-        const float f = static_cast<float>(std::clamp(1.0 - beats / std::max(0.25, q), 0.0, 1.0));
-        cdl->PathArcTo(c, 7.0f, -1.5708f, -1.5708f + 6.2832f * f, 24);
-        cdl->PathStroke(vis::kAccent, 0, 2.4f);
-        char tb[96];
-        std::snprintf(tb, sizeof(tb), "SCENE %02d launches in %.1f beats (%s)", app.sequencer.PendingScene() + 1, beats, qn);
-        cdl->AddText(ImVec2(o.x + 24.0f, o.y + 2.0f), IM_COL32(190, 194, 208, 255), tb);
-    }
+    const bool launchWaits = app.sequencer.PendingScene() >= 0 && app.sequencer.IsPlaying();
+    float linkEnd = 0.0f;   // right end of the LINK button
     {
         ImGui::SetCursorPos(ImVec2(cx, rowY));
         if (ToggleButton("BANK", proj.ChordBankOn(app.chordLane), ImVec2(kCtrlW - 92.0f, 30.0f)))
@@ -508,6 +493,8 @@ void ChainPanel::Draw(AppState& app) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             Hint("LINK: linked scenes share mute and solo, so you can play across them without anything changing.\nSelect the scenes with Shift+click (a range) or Cmd+click (one by one), then LINK. With a linked scene open and nothing selected: UNLINK takes it out of its group.\nThe mute / solo come from the open scene. Cmd+Z undoes a link, mutes included.");
         ImGui::PopStyleVar();
+        ImGui::SameLine(0, 0);
+        linkEnd = ImGui::GetCursorPosX();
         ImGui::SameLine(0, 10);
         ImGui::SetCursorPosY(textY);
         char info[160] = "";
@@ -515,7 +502,24 @@ void ChainPanel::Draw(AppState& app) {
         if (nSel >= 2) { std::snprintf(info, sizeof(info), "%d SCENES SELECTED - LINK makes them share mute / solo", nSel); infoCol = ImVec4(0.62f, 0.74f, 1.0f, 1.0f); }
         else if (apart) { std::snprintf(info, sizeof(info), "OPEN %02d  -  PLAYING %02d  -  GO launches %02d", proj.currentPattern + 1, app.sequencer.PlayPatternIndex() + 1, proj.currentPattern + 1); infoCol = ImVec4(0.95f, 0.78f, 0.45f, 1.0f); }
         else if (app.SceneGroupOf(proj.currentPattern)) std::snprintf(info, sizeof(info), "LINKED %s: SAME MUTE / SOLO", app.LinkLabel(proj.currentPattern).c_str());
-        if (info[0]) ImGui::TextColored(infoCol, "%s", info);
+        if (info[0] && !(app.touchLayout && launchWaits)) ImGui::TextColored(infoCol, "%s", info);   // 7-inch: one line of room, the launch comes first
+    }
+    if (launchWaits) {   // v44.40: what is waiting, and for how long
+        const int lqv = app.sequencer.LaunchQuantize();
+        const char* qn = lqv == Sequencer::kLaunchBeat ? "BEAT" : (lqv == Sequencer::kLaunchLoop ? "LOOP" : "BAR");
+        const double beats = app.sequencer.BeatsUntilLaunch();
+        const double q = app.sequencer.LaunchQuantumBeats();
+        ImGui::SetCursorPos(ImVec2(std::max(cx - 360.0f, linkEnd + 10.0f), rowY + 34.0f));
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        ImDrawList* cdl = ImGui::GetWindowDrawList();
+        const ImVec2 c(o.x + 9.0f, o.y + 9.0f);
+        cdl->AddCircle(c, 7.0f, IM_COL32(58, 61, 73, 255), 24, 2.4f);
+        const float f = static_cast<float>(std::clamp(1.0 - beats / std::max(0.25, q), 0.0, 1.0));
+        cdl->PathArcTo(c, 7.0f, -1.5708f, -1.5708f + 6.2832f * f, 24);
+        cdl->PathStroke(vis::kAccent, 0, 2.4f);
+        char tb[96];
+        std::snprintf(tb, sizeof(tb), "SCENE %02d launches in %.1f beats (%s)", app.sequencer.PendingScene() + 1, beats, qn);
+        cdl->AddText(ImVec2(o.x + 24.0f, o.y + 2.0f), IM_COL32(190, 194, 208, 255), tb);
     }
 
     // ---- popups (opened outside the per-widget PushID scopes) -----------

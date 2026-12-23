@@ -6,3 +6,4 @@
 - A learned Launchkey pad whose button is on the other PERFORM page brings that page up.
 - The Mac layout is unchanged: the same code draws both, only places and sizes differ.
 - UI test: both PERFORM pages, every pad, S, M, one to three own groups, a learned pad on the hidden page.
+- The "SCENE nn launches in" ring no longer covers the LINK button on the 7-inch screen.
