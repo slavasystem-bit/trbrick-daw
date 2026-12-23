@@ -57,6 +57,8 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
         auto& mt = app.EditMixer().tracks[i];
         Track& t = pat.tracks[i];
         float ry = rowsTop + TrackDisplayPos(i) * layout.rowH;   // CHORD 2 sits right after CHORD
+        // touch: M / S stand right beside the fader (TouchShell), so a muted row looks muted as a whole; on the Mac the step grid shows it
+        const ImU32 rowColor = app.touchLayout && app.TrackIsMuted(i) ? ColorAlpha(TrackColor(i), 90) : TrackColor(i);
         ImGui::PushID(i);
 
         if (app.seqCursorTrack == i) {
@@ -69,7 +71,7 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::SetCursorPos(ImVec2(x, ry + 3.0f));
         float vol = mt.volume;
         {
-            ValueSpec sp = BarSpec(0.0f, 1.0f, 0.8f, volW); sp.height = layout.rowH - 6.0f; sp.meter = mt.peak.load(); sp.color = TrackColor(i); sp.scale = 100.0f;
+            ValueSpec sp = BarSpec(0.0f, 1.0f, 0.8f, volW); sp.height = layout.rowH - 6.0f; sp.meter = mt.peak.load(); sp.color = rowColor; sp.scale = 100.0f;
             const ValueResult r = ValueField("vol", &vol, sp, volW);
             if (r.started) app.PushUndo();
             if (r.changed) { mt.volume = std::clamp(vol, 0.0f, 1.0f); t.volume = mt.volume; }
@@ -86,7 +88,7 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
         ImGui::SetCursorPos(ImVec2(x, ry + 3.0f));
         float pan = mt.pan;
         {
-            ValueSpec sp = BarSpec(-1.0f, 1.0f, 0.0f, kPanW); sp.height = layout.rowH - 6.0f; sp.fromCenter = true; sp.color = TrackColor(i); sp.scale = 100.0f;
+            ValueSpec sp = BarSpec(-1.0f, 1.0f, 0.0f, kPanW); sp.height = layout.rowH - 6.0f; sp.fromCenter = true; sp.color = rowColor; sp.scale = 100.0f;
             const ValueResult r = ValueField("pan", &pan, sp, kPanW);
             if (r.started) app.PushUndo();
             if (r.changed) { mt.pan = std::clamp(pan, -1.0f, 1.0f); t.pan = mt.pan; }
