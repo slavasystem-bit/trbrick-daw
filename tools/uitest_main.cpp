@@ -487,6 +487,18 @@ void TouchTour(Runner& r) {
         }
         app.project.liveGroups = groups;
         t.performPage = 1; fits("PERFORM RANDOM / KIT");
+        std::vector<ImVec2> oct;
+        for (const SeenControl& c : g_lastFrame) if (c.label.find("##oct") != std::string::npos) oct.push_back(c.bb.GetCenter());
+        expect(oct.size() == 3, "an OCT button for BASS, SYNTH 2 and SYNTH 3");
+        for (const ImVec2& at : oct) {   // its window opens inside the screen
+            r.Click(at); r.Frames(4);
+            const auto& open = ImGui::GetCurrentContext()->OpenPopupStack;
+            const ImGuiWindow* w = open.empty() ? nullptr : open.back().Window;
+            expect(w != nullptr, "OCT opens its window");
+            if (w) expect(ImRect(ImVec2(0, 0), r.size).Contains(w->Rect()), "the OCT window lies inside the screen");
+            show("PERFORM RANDOM / KIT, OCT");
+            r.Click(ImVec2(440.0f, 500.0f)); r.Frames(2);   // a tap beside it (the info line) closes it
+        }
         t.performPage = 0;
         go(3, AppState::Tool::None); t.mixView = 0; r.Frames(4);
         eachPad("M", "S", "TouchMixNames", 22.0f);

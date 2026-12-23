@@ -53,12 +53,14 @@ void MixerPanel::Draw(AppState& app, const LiveLayout& layout) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 win = ImGui::GetWindowPos();
 
+    bool anySolo = false;
+    for (int i = 0; i < kNumTracks; ++i) anySolo = anySolo || app.TrackIsSolo(i);
     for (int i = 0; i < kNumTracks; ++i) {
         auto& mt = app.EditMixer().tracks[i];
         Track& t = pat.tracks[i];
         float ry = rowsTop + TrackDisplayPos(i) * layout.rowH;   // CHORD 2 sits right after CHORD
-        // touch: M / S stand right beside the fader (TouchShell), so a muted row looks muted as a whole; on the Mac the step grid shows it
-        const ImU32 rowColor = app.touchLayout && app.TrackIsMuted(i) ? ColorAlpha(TrackColor(i), 90) : TrackColor(i);
+        // touch: M / S stand right beside the fader (TouchShell), so a row that does not sound (muted, or another one is solo) is dim as a whole; on the Mac the step grid shows it
+        const ImU32 rowColor = app.touchLayout && (app.TrackIsMuted(i) || (anySolo && !app.TrackIsSolo(i))) ? ColorAlpha(TrackColor(i), 90) : TrackColor(i);
         ImGui::PushID(i);
 
         if (app.seqCursorTrack == i) {

@@ -481,7 +481,9 @@ void BottomPanel::DrawRandomKit(AppState& app, bool big) {
             if (ImGui::Button(lab.c_str(), ImVec2(colW, rowH))) ImGui::OpenPopup("OctPopup");
             const ImVec2 bmin = ImGui::GetItemRectMin();
             if (ImGui::IsItemHovered()) Hint("Octaves this part may use when you press RANDOM.\nClick to choose (several octaves, with gaps if you like).");
-            ImGui::SetNextWindowPos(ImVec2(bmin.x, bmin.y - 6.0f), ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
+            // touch: these buttons stand at the right edge of the screen, so the window is pinned there and opens to the left
+            if (big) ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + ImGui::GetMainViewport()->WorkSize.x - 8.0f, bmin.y - 6.0f), ImGuiCond_Appearing, ImVec2(1.0f, 1.0f));
+            else ImGui::SetNextWindowPos(ImVec2(bmin.x, bmin.y - 6.0f), ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
             popupLook();
             if (ImGui::BeginPopup("OctPopup")) {
                 static const char* kPartName[3] = {"BASS", "SYNTH 2", "SYNTH 3"};
@@ -893,7 +895,7 @@ void BottomPanel::DrawLiveTouch(AppState& app) {
             ImGui::PopID();
         }
         ImGui::PopFont();
-        // the groups in one row; with two or three buttons of the performer's own there are two rows, so every name still fits
+        // the groups in one row; with a button of the performer's own there are two rows, so every name still fits
         const int n = 6 + LiveGroupsShown(app.project), cols = n <= 7 ? n : 5;
         const float gy = o.y + room.y - groupsH, bw = (leftW - (cols - 1) * 6.0f) / cols, bh = n <= 7 ? groupsH : (groupsH - 4.0f) * 0.5f;
         auto at = [&](int k) { return ImVec2(o.x + (k % cols) * (bw + 6.0f), gy + (k / cols) * (bh + 4.0f)); };

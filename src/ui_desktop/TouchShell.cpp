@@ -329,10 +329,12 @@ void DrawMixerNames(AppState& app, const LiveLayout& layout, float h) {
     const float switchH = std::min(26.0f, layout.rowH - 4.0f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetCursorScreenPos();
+    SceneLock lock(app.sequencer.PatternMutex(), "TOUCH MIX NAMES");
+    bool anySolo = false;
+    for (int ti = 0; ti < kNumTracks; ++ti) anySolo = anySolo || app.TrackIsSolo(ti);
     for (int ti = 0; ti < kNumTracks; ++ti) {
-        SceneLock lock(app.sequencer.PatternMutex(), "TOUCH MIX NAMES");
         const std::string name = TrackDisplayName(app.CurrentPattern().tracks[static_cast<size_t>(ti)]);
-        const bool muted = app.TrackIsMuted(ti), solo = app.TrackIsSolo(ti);
+        const bool muted = app.TrackIsMuted(ti), solo = app.TrackIsSolo(ti), quiet = muted || (anySolo && !solo);
         const float y = o.y + layout.headerH + TrackDisplayPos(ti) * layout.rowH;
         ImGui::SetCursorScreenPos(ImVec2(o.x, y));
         ImGui::PushID(ti);
@@ -350,10 +352,10 @@ void DrawMixerNames(AppState& app, const LiveLayout& layout, float h) {
         ImGui::PopID();
         const bool sel = app.seqCursorTrack == ti;
         if (sel) dl->AddRectFilled(ImVec2(o.x - 2, y), ImVec2(o.x + kNameW - 6.0f, y + layout.rowH - 2.0f), vis::kAccentGlow, 4.0f);
-        dl->AddRectFilled(ImVec2(o.x, y + 3), ImVec2(o.x + 4, y + layout.rowH - 5.0f), muted ? ColorAlpha(TrackColor(ti), 90) : TrackColor(ti), 1.5f);
+        dl->AddRectFilled(ImVec2(o.x, y + 3), ImVec2(o.x + 4, y + layout.rowH - 5.0f), quiet ? ColorAlpha(TrackColor(ti), 90) : TrackColor(ti), 1.5f);
         const float fs = 14.0f;
         dl->PushClipRect(ImVec2(o.x, y), ImVec2(o.x + kNameW - 6.0f, y + layout.rowH), true);   // a long name of the performer's own stops before M
-        dl->AddText(ImGui::GetFont(), fs, ImVec2(o.x + 10, y + (layout.rowH - 2.0f - fs) * 0.5f), muted ? vis::kTextDim : sel ? vis::kAccentHi : vis::kText, name.c_str());
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(o.x + 10, y + (layout.rowH - 2.0f - fs) * 0.5f), quiet ? vis::kTextDim : sel ? vis::kAccentHi : vis::kText, name.c_str());
         dl->PopClipRect();
     }
     ImGui::EndChild();
