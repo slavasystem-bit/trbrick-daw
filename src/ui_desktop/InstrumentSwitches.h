@@ -22,19 +22,19 @@ constexpr float kBarW = 16.0f, kBarGap = 2.0f, kSoloH = 13.0f;   // v44.50: 11 b
 
 inline float StripWidth() { return kNumTracks * (kBarW + kBarGap) - kBarGap; }
 
-// The S button under a bar. `dim`: the instrument has nothing to play. Returns true when it was clicked.
-inline bool SoloCell(const char* id, ImVec2 p0, bool on, bool dim) {
+// The S button under a bar (or, larger, under a pad of the touch layout). `dim`: the instrument has nothing to play. Returns true when it was clicked.
+inline bool SoloCell(const char* id, ImVec2 p0, bool on, bool dim, ImVec2 size = ImVec2(kBarW, kSoloH)) {
     ImGui::SetCursorScreenPos(p0);
-    const bool clicked = ImGui::InvisibleButton(id, ImVec2(kBarW, kSoloH));
+    const bool clicked = ImGui::InvisibleButton(id, size);
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p1(p0.x + kBarW, p0.y + kSoloH);
+    const ImVec2 p1(p0.x + size.x, p0.y + size.y);
     const ImU32 fill = on ? vis::kAccent : (hov ? IM_COL32(52, 56, 70, 255) : IM_COL32(38, 42, 53, 255));
     dl->AddRectFilled(p0, p1, fill, 3.0f);
     if (!on) dl->AddRect(p0, p1, IM_COL32(52, 57, 72, 255), 3.0f);
     const ImU32 tc = on ? IM_COL32(26, 28, 36, 255) : (dim ? IM_COL32(90, 94, 110, 255) : vis::kTextDim);
     const ImVec2 ts = ImGui::CalcTextSize("S");
-    dl->AddText(ImVec2(p0.x + (kBarW - ts.x) * 0.5f, p0.y + (kSoloH - ts.y) * 0.5f), tc, "S");
+    dl->AddText(ImVec2(p0.x + (size.x - ts.x) * 0.5f, p0.y + (size.y - ts.y) * 0.5f), tc, "S");
     return clicked;
 }
 
@@ -52,22 +52,29 @@ inline void DashedRect(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 c) {
 
 // One instrument bar. State: not `has` = an empty slot (outline), `silenced` = off because another instrument is soloed (dim, dashed),
 // `muted` = off by hand (dim), otherwise lit in the colour of the instrument.
-inline void DrawBar(ImDrawList* dl, int t, ImVec2 p0, ImVec2 p1, bool has, bool muted, bool silenced) {
+// `name`: a finger-size pad (touch layout) carries the name in its middle instead of the pictogram.
+inline void DrawBar(ImDrawList* dl, int t, ImVec2 p0, ImVec2 p1, bool has, bool muted, bool silenced, const char* name = nullptr) {
     const ImU32 tc = TrackColor(t);
+    auto face = [&](ImU32 ink) {
+        if (name == nullptr) { DrawInstrumentGlyph(dl, t, ImVec2((p0.x + p1.x) * 0.5f, p0.y + 11.0f), 14.0f, ink); return; }
+        const float fs = 15.0f;
+        const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0.0f, name);
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(std::max(p0.x + 2.0f, (p0.x + p1.x - ts.x) * 0.5f), (p0.y + p1.y - ts.y) * 0.5f), ink, name);
+    };
     if (!has) {
         dl->AddRect(p0, p1, IM_COL32(60, 64, 82, 255), 3.0f);
-        DrawInstrumentGlyph(dl, t, ImVec2((p0.x + p1.x) * 0.5f, p0.y + 11.0f), 14.0f, IM_COL32(80, 84, 100, 255));
+        face(name ? vis::kTextDim : IM_COL32(80, 84, 100, 255));
         return;
     }
     if (silenced || muted) {
         dl->AddRectFilled(p0, p1, ColorAlpha(tc, silenced ? 26 : 38), 3.0f);
         if (silenced) DashedRect(dl, p0, p1, ColorAlpha(tc, 110));   // switched off by a solo, not by hand
         else dl->AddRect(p0, p1, ColorAlpha(tc, 100), 3.0f);
-        DrawInstrumentGlyph(dl, t, ImVec2((p0.x + p1.x) * 0.5f, p0.y + 11.0f), 14.0f, ColorAlpha(tc, 170));
+        face(ColorAlpha(tc, 170));
         return;
     }
     dl->AddRectFilled(p0, p1, ColorAlpha(tc, 235), 3.0f);
-    DrawInstrumentGlyph(dl, t, ImVec2((p0.x + p1.x) * 0.5f, p0.y + 11.0f), 14.0f, IM_COL32(18, 20, 26, 235));
+    face(IM_COL32(18, 20, 26, 235));
 }
 
 inline const char* StateWord(bool has, bool muted, bool silenced, bool solo) {
@@ -77,8 +84,9 @@ inline const char* StateWord(bool has, bool muted, bool silenced, bool solo) {
     return muted ? "OFF" : "ON";
 }
 
-// The six group buttons in two columns of three, top left at `origin`. Returns the size they take.
-inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, float bh, float gap, float fontSize = 11.0f) {
+// The six group buttons; `at(i)` = the place of button i.
+template <class At>
+inline void DrawGroupsAt(AppState& app, int brick, At&& at, float bw, float bh, float fontSize = 11.0f) {
     struct G { const char* label; uint16_t bits; const char* tip; };
     static const G kGroups[6] = {
         {"ALL DRUMS", kMuteDrums, "ALL DRUMS: kick, snare, clap, both hats and perc off or on together."},
@@ -91,8 +99,7 @@ inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, floa
     ImGui::PushFont(nullptr, fontSize);   // the longest word, ALL DRUMS, has to fit in the button
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, 2.0f));
     for (int i = 0; i < 6; ++i) {
-        const int col = i % 2, row = i / 2;
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + col * (bw + gap), origin.y + row * (bh + gap)));
+        ImGui::SetCursorScreenPos(at(i));
         ImGui::PushID(i);
         const G& g = kGroups[i];
         bool hit = false;
@@ -114,6 +121,10 @@ inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, floa
     }
     ImGui::PopStyleVar();
     ImGui::PopFont();
+}
+// In two columns of three, top left at `origin`. Returns the size they take.
+inline ImVec2 DrawGroups(AppState& app, int brick, ImVec2 origin, float bw, float bh, float gap, float fontSize = 11.0f) {
+    DrawGroupsAt(app, brick, [&](int i) { return ImVec2(origin.x + (i % 2) * (bw + gap), origin.y + (i / 2) * (bh + gap)); }, bw, bh, fontSize);
     return ImVec2(2 * bw + gap, 3 * bh + 2 * gap);
 }
 
@@ -130,19 +141,30 @@ inline std::string LiveGroupAutoName(uint16_t bits) {
 }
 inline std::string LiveGroupLabel(const Project::LiveGroup& g) { return g.name.find_first_not_of(' ') == std::string::npos ? LiveGroupAutoName(g.bits) : g.name; }
 
-// The performer's own mute buttons of LIVE: one column of Project::kNumLiveGroups next to the six group buttons. A set button mutes /
+// How many buttons DrawLiveGroupsAt shows: the set ones and, while a slot is free, "+ GROUP".
+inline int LiveGroupsShown(const Project& p) {
+    int n = 0;
+    for (const Project::LiveGroup& g : p.liveGroups) if (g.bits != 0) ++n;
+    return std::min(n + 1, static_cast<int>(Project::kNumLiveGroups));
+}
+
+// The performer's own mute buttons of LIVE: Project::kNumLiveGroups next to the six group buttons. A set button mutes /
 // brings back its instruments in one press (through LiveSwitch, so NEXT BAR waits for the bar line like the other groups); right-click
-// changes it. The first free slot is "+ GROUP", which opens the same little editor. Returns the size it takes.
-inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, float gap, float fontSize = 11.0f) {
+// changes it. The first free slot is "+ GROUP", which opens the same little editor. `at(slot, shown)` = the place of a button: its slot,
+// and how many buttons were drawn before it.
+template <class At>
+inline void DrawLiveGroupsAt(AppState& app, At&& at, float bw, float bh, float fontSize = 11.0f) {
     static int editing = -1;   // the slot the editor is open for
     using QS = AppState::QueuedSwitch;
     ImGui::PushFont(nullptr, fontSize);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, 2.0f));
     bool shownAdd = false;
+    int shown = 0;
     const ImGuiID popupId = ImGui::GetID("##liveGroupEdit");   // opened from inside the PushID of a slot, begun outside it
     for (int i = 0; i < Project::kNumLiveGroups; ++i) {
         const Project::LiveGroup& g = app.project.liveGroups[static_cast<size_t>(i)];
-        ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + i * (bh + gap)));
+        if (g.bits == 0 && shownAdd) continue;
+        ImGui::SetCursorScreenPos(at(i, shown++));
         ImGui::PushID(100 + i);
         if (g.bits != 0) {
             const std::string label = LiveGroupLabel(g) + "##lg";
@@ -155,7 +177,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
                 for (int t : kTrackOrder) if (g.bits & (1u << t)) { if (!who.empty()) who += ", "; who += TrackNameShort(t); }
                 Hint("%s: %s off or on together.  Right-click = change or delete this button.", LiveGroupLabel(g).c_str(), who.c_str());
             }
-        } else if (!shownAdd) {
+        } else {
             shownAdd = true;
             ImGui::PushStyleColor(ImGuiCol_Text, vis::kTextDim);
             if (ImGui::Button("+ GROUP##lgAdd", ImVec2(bw, bh))) { editing = i; ImGui::OpenPopup(popupId); }
@@ -170,7 +192,7 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
     // The editor: which instruments, or the ones muted now; the name (empty = made from the instruments); DONE / DELETE. Every change is
     // stored at once, so closing it any way keeps what is shown.
     if (ImGui::BeginPopup("##liveGroupEdit")) {
-        if (editing < 0 || editing >= Project::kNumLiveGroups) { ImGui::CloseCurrentPopup(); ImGui::EndPopup(); return ImVec2(bw, Project::kNumLiveGroups * bh + (Project::kNumLiveGroups - 1) * gap); }
+        if (editing < 0 || editing >= Project::kNumLiveGroups) { ImGui::CloseCurrentPopup(); ImGui::EndPopup(); return; }
         const Project::LiveGroup cur = app.project.liveGroups[static_cast<size_t>(editing)];
         uint16_t bits = cur.bits;
         ImGui::TextDisabled("WHAT THIS BUTTON MUTES:");
@@ -212,7 +234,6 @@ inline ImVec2 DrawLiveGroups(AppState& app, ImVec2 origin, float bw, float bh, f
         if (ImGui::Button("DELETE##lg", ImVec2(70, 0))) { app.SetLiveGroup(editing, 0, std::string()); app.SetStatus("MY GROUP BUTTON DELETED"); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
-    return ImVec2(bw, Project::kNumLiveGroups * bh + (Project::kNumLiveGroups - 1) * gap);
 }
 
 } // namespace t8::desktop::instrument_switches

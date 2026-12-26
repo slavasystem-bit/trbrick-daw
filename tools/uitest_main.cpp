@@ -440,7 +440,83 @@ void TouchTour(Runner& r) {
             go(0, AppState::Tool::None); t.liveView = v; app.liveDecks = v == 4; app.seqCursorTrack = track;
             show(std::string("LIVE ") + kLive[v] + " " + TrackNameText(track));
         }
-    app.liveDecks = false; t.liveView = 0;
+    app.liveDecks = false;
+    {   // PERFORM (mockup touch_perform_mixer): two pages, nothing scrolls, every pad mutes and solos; also with own groups and a scene waiting
+        t.liveView = 3; t.performPage = 0;
+        auto expect = [&](bool ok, const char* what) { if (!ok) { ++g_fit.problems; std::fprintf(stderr, "UITEST FAIL: %s: %s\n", g_phase.c_str(), what); } };
+        auto fits = [&](const std::string& name) {
+            show(name);
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->WasActive && std::strstr(w->Name, "TouchPerform")) expect(w->ScrollMax.x <= 0.0f && w->ScrollMax.y <= 0.0f, "the page is larger than its box");
+        };
+        auto pads = [&](const char* label, const char* window) {
+            std::vector<ImRect> v;
+            for (const SeenControl& c : g_lastFrame) {
+                const ImGuiWindow* w = ImGui::FindWindowByID(c.window);
+                if (w && std::strstr(w->Name, window) && c.label == label) v.push_back(c.bb);
+            }
+            return v;
+        };
+        auto count = [&](bool solo) { int n = 0; for (int i = 0; i < kNumTracks; ++i) n += (solo ? app.TrackIsSolo(i) : app.TrackIsMuted(i)) ? 1 : 0; return n; };
+        auto eachPad = [&](const char* mute, const char* solo, const char* window, float minH) {
+            const std::vector<ImRect> m = pads(mute, window), s = pads(solo, window);
+            expect(m.size() == static_cast<size_t>(kNumTracks) && s.size() == m.size(), "a mute and a solo for each of the 12 instruments");
+            for (const ImRect& b : m) {
+                expect(b.GetHeight() >= minH, "a mute is too low for a finger");
+                const int was = count(false);
+                r.Click(b.GetCenter()); r.Frames(2);
+                expect(std::abs(count(false) - was) == 1, "a tap mutes or unmutes one instrument");
+                r.Click(b.GetCenter()); r.Frames(2);
+                expect(count(false) == was, "a second tap takes it back");
+            }
+            for (const ImRect& b : s) {
+                const int was = count(true);
+                r.Click(b.GetCenter()); r.Frames(2);
+                expect(count(true) != was, "S solos the instrument");
+                r.Click(b.GetCenter()); r.Frames(2);
+            }
+        };
+        const bool nextBar = app.quantizeSwitches;
+        app.quantizeSwitches = false;
+        fits("PERFORM LIVE");
+        eachPad("##bar", "##solo", "TouchPerform", 50.0f);
+        const auto groups = app.project.liveGroups;
+        for (int n = 1; n <= Project::kNumLiveGroups; ++n) {
+            app.project.liveGroups[static_cast<size_t>(n - 1)].bits = static_cast<uint16_t>(3u << n);
+            fits("PERFORM LIVE, own groups " + std::to_string(n));
+        }
+        app.project.liveGroups = groups;
+        t.performPage = 1; fits("PERFORM RANDOM / KIT");
+        std::vector<ImVec2> oct;
+        for (const SeenControl& c : g_lastFrame) if (c.label.find("##oct") != std::string::npos) oct.push_back(c.bb.GetCenter());
+        expect(oct.size() == 3, "an OCT button for BASS, SYNTH 2 and SYNTH 3");
+        for (const ImVec2& at : oct) {   // its window opens inside the screen
+            r.Click(at); r.Frames(4);
+            const auto& open = ImGui::GetCurrentContext()->OpenPopupStack;
+            const ImGuiWindow* w = open.empty() ? nullptr : open.back().Window;
+            expect(w != nullptr, "OCT opens its window");
+            if (w) expect(ImRect(ImVec2(0, 0), r.size).Contains(w->Rect()), "the OCT window lies inside the screen");
+            show("PERFORM RANDOM / KIT, OCT");
+            r.Click(ImVec2(440.0f, 500.0f)); r.Frames(2);   // a tap beside it (the info line) closes it
+        }
+        t.performPage = 0;
+        go(3, AppState::Tool::None); t.mixView = 0; r.Frames(4);
+        eachPad("M", "S", "TouchMixNames", 22.0f);
+        app.quantizeSwitches = nextBar;
+        // a learned Launchkey pad whose button is on the other page brings its page up and presses it
+        go(0, AppState::Tool::None); t.liveView = 3; t.performPage = 0; r.Frames(4);
+        midimap::State& mg = midimap::G();
+        for (const SeenControl& c : g_lastFrame) if (c.label == "NEXT BAR") {
+            midimap::Binding b; b.key = midilearn::ButtonKey(c.id); b.label = "NEXT BAR"; b.area = "PERFORM"; b.tab = 2;
+            mg.map.BindPad(0, 0, b);
+        }
+        t.performPage = 1; r.Frames(4);
+        mg.Press(0, 0); r.Frames(4);
+        expect(t.performPage == 0 && app.quantizeSwitches != nextBar, "a learned pad opens its page and presses its button");
+        app.quantizeSwitches = nextBar;
+        mg.map.ResetAll();
+        go(0, AppState::Tool::None); t.liveView = 0;
+    }
     for (int page = 1; page < 3; ++page) { t.stepsPage = page; show("LIVE STEPS page " + std::to_string(page)); }
     t.stepsPage = 0;
     t.songSheet = true; show("SONG sheet"); t.songSheet = false;

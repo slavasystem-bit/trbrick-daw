@@ -197,12 +197,18 @@ void DrawLive(AppState& app, ShellPanels& p, float h) {
     ImGui::PushFont(nullptr, kTouchFont);
     static const char* const kViews[5] = {"STEPS", "NOTES", "LANES", "PERFORM", "DECKS"};
     if (TouchSegments("##touchLiveView", &t.liveView, kViews, 5, 88.0f)) app.liveDecks = t.liveView == 4;
-    if (ImGui::IsItemHovered()) Hint("What fills the screen: STEPS (the grid), NOTES (piano roll), LANES (velocity, nudge, swing), PERFORM (RANDOM / KIT and the LIVE pads), DECKS (A NOW / B NEXT).");
+    if (ImGui::IsItemHovered()) Hint("What fills the screen: STEPS (the grid), NOTES (piano roll), LANES (velocity, nudge, swing), PERFORM (the LIVE pads, and RANDOM / KIT), DECKS (A NOW / B NEXT).");
     if (t.liveView == 0) {
         ImGui::SameLine(0, 18);
         static const char* const kPages[3] = {"ALL 12", "DRUMS", "MELODY"};
         TouchSegments("##touchStepsPage", &t.stepsPage, kPages, 3, 80.0f);
         if (ImGui::IsItemHovered()) Hint("ALL 12: every instrument at once. DRUMS: the six drums as big rows. MELODY: bass, synths, chords and sampler as big rows.");
+    }
+    if (t.liveView == 3) {
+        ImGui::SameLine(0, 18);
+        static const char* const kPages[2] = {"LIVE", "RANDOM \xC2\xB7 KIT"};
+        TouchSegments("##touchPerformPage", &t.performPage, kPages, 2, 118.0f);
+        if (ImGui::IsItemHovered()) Hint("LIVE: mute, solo, filter, stutter, fill and riser. RANDOM / KIT: styles, kits, beats and the randomizers.");
     }
     ImGui::PopFont();
 
@@ -246,8 +252,8 @@ void DrawLive(AppState& app, ShellPanels& p, float h) {
         break;
     }
     case 3:
-        BeginBox("TouchPerform", rest, ImVec2(10, 6), ImGuiWindowFlags_None);
-        p.bottomPanel.DrawStacked(app);   // RANDOM / KIT over the LIVE block (it also draws the kit and beat browsers)
+        BeginBox("TouchPerform", rest, ImVec2(10, 8));
+        p.bottomPanel.DrawTouch(app, t.performPage);   // it also draws the kit and beat browsers
         EndBox();
         break;
     default: {
@@ -316,28 +322,41 @@ void DrawChords(AppState& app, ShellPanels& p, float h) {
     ImGui::PopStyleVar();
 }
 
-// The names of the mixer rows (touch = select the instrument), lined up with MixerPanel's rows.
+// The names of the mixer rows (touch = select the instrument) with M and S, the same switches as beside the step grid; lined up with MixerPanel's rows.
 void DrawMixerNames(AppState& app, const LiveLayout& layout, float h) {
-    ImGui::BeginChild("TouchMixNames", ImVec2(118.0f, h), ImGuiChildFlags_Borders, kFixed);
+    ImGui::BeginChild("TouchMixNames", ImVec2(216.0f, h), ImGuiChildFlags_Borders, kFixed);
+    constexpr float kNameW = 92.0f, kSwitchW = 46.0f;
+    const float switchH = std::min(26.0f, layout.rowH - 4.0f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetCursorScreenPos();
+    SceneLock lock(app.sequencer.PatternMutex(), "TOUCH MIX NAMES");
+    bool anySolo = false;
+    for (int ti = 0; ti < kNumTracks; ++ti) anySolo = anySolo || app.TrackIsSolo(ti);
     for (int ti = 0; ti < kNumTracks; ++ti) {
-        std::string name;
-        {
-            SceneLock lock(app.sequencer.PatternMutex(), "TOUCH MIX NAMES");
-            name = TrackDisplayName(app.CurrentPattern().tracks[static_cast<size_t>(ti)]);
-        }
+        const std::string name = TrackDisplayName(app.CurrentPattern().tracks[static_cast<size_t>(ti)]);
+        const bool muted = app.TrackIsMuted(ti), solo = app.TrackIsSolo(ti), quiet = muted || (anySolo && !solo);
         const float y = o.y + layout.headerH + TrackDisplayPos(ti) * layout.rowH;
         ImGui::SetCursorScreenPos(ImVec2(o.x, y));
         ImGui::PushID(ti);
-        if (ImGui::InvisibleButton("##mixName", ImVec2(ImGui::GetContentRegionAvail().x, layout.rowH - 2.0f))) app.seqCursorTrack = ti;
+        if (ImGui::InvisibleButton("##mixName", ImVec2(kNameW, layout.rowH - 2.0f))) app.seqCursorTrack = ti;
         if (ImGui::IsItemHovered()) Hint("%s: touch to select it (SOUND shows its sound).", name.c_str());
+        const float by = y + std::floor((layout.rowH - 2.0f - switchH) * 0.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+        ImGui::SetCursorScreenPos(ImVec2(o.x + kNameW, by));
+        if (ToggleButton("M", muted, ImVec2(kSwitchW, switchH), ToggleRed())) ToggleTrackMute(app, ti);
+        if (ImGui::IsItemHovered()) Hint("M: mute %s in this scene.", name.c_str());
+        ImGui::SetCursorScreenPos(ImVec2(o.x + kNameW + kSwitchW + kTouchGap, by));
+        if (ToggleButton("S", solo, ImVec2(kSwitchW, switchH))) ToggleTrackSolo(app, ti);
+        if (ImGui::IsItemHovered()) Hint("S: solo %s in this scene. Press again to bring the others back.", name.c_str());
+        ImGui::PopStyleVar();
         ImGui::PopID();
         const bool sel = app.seqCursorTrack == ti;
-        if (sel) dl->AddRectFilled(ImVec2(o.x - 2, y), ImVec2(o.x + 110, y + layout.rowH - 2.0f), vis::kAccentGlow, 4.0f);
-        dl->AddRectFilled(ImVec2(o.x, y + 3), ImVec2(o.x + 4, y + layout.rowH - 5.0f), TrackColor(ti), 1.5f);
+        if (sel) dl->AddRectFilled(ImVec2(o.x - 2, y), ImVec2(o.x + kNameW - 6.0f, y + layout.rowH - 2.0f), vis::kAccentGlow, 4.0f);
+        dl->AddRectFilled(ImVec2(o.x, y + 3), ImVec2(o.x + 4, y + layout.rowH - 5.0f), quiet ? ColorAlpha(TrackColor(ti), 90) : TrackColor(ti), 1.5f);
         const float fs = 14.0f;
-        dl->AddText(ImGui::GetFont(), fs, ImVec2(o.x + 10, y + (layout.rowH - 2.0f - fs) * 0.5f), sel ? vis::kAccentHi : vis::kText, name.c_str());
+        dl->PushClipRect(ImVec2(o.x, y), ImVec2(o.x + kNameW - 6.0f, y + layout.rowH), true);   // a long name of the performer's own stops before M
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(o.x + 10, y + (layout.rowH - 2.0f - fs) * 0.5f), quiet ? vis::kTextDim : sel ? vis::kAccentHi : vis::kText, name.c_str());
+        dl->PopClipRect();
     }
     ImGui::EndChild();
 }
@@ -347,7 +366,7 @@ void DrawMix(AppState& app, ShellPanels& p, float h) {
     ImGui::PushFont(nullptr, kTouchFont);
     static const char* const kViews[3] = {"MIXER", "MIX LAB", "MASTER FX"};
     if (TouchSegments("##touchMixView", &t.mixView, kViews, 3, 110.0f)) app.OpenTool(ToolFor(t));
-    if (ImGui::IsItemHovered()) Hint("MIXER: level and pan of every instrument (mute and solo: LIVE). MIX LAB: where they fight for the same frequencies. MASTER FX: delay, reverb, sidechain and the master chain.");
+    if (ImGui::IsItemHovered()) Hint("MIXER: level, pan, mute and solo of every instrument. MIX LAB: where they fight for the same frequencies. MASTER FX: delay, reverb, sidechain and the master chain.");
     if (t.mixView == 1) {
         ImGui::SameLine(0, 18);
         const DraftAct act = DrawDraftStrip(p.mixLabPanel.DraftView(app), kTouchGap, kTouchDangerGap);
